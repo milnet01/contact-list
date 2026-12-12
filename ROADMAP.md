@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: CL=129 -->
+<!-- ants-roadmap-id-high-water: CL=290 -->
 
 # Contact List — Roadmap
 
@@ -9,6 +9,1838 @@ Forward-looking work for Contact List. Status legend: 📋 planned · 🚧 in-pr
 
 See [DESIGN.md](DESIGN.md) for the architecture, data model, and the security /
 efficiency / coding standards every item must comply with.
+
+## 1.3.1 — Fixes from the 2026-12-12 full review
+
+- 📋 [CL-0130] **Any web page can control the app through DNS rebinding, because the Host header is not checked.**
+  Review type: Codebase.
+  app.py:103 and config.py set no TRUSTED_HOSTS: Host evil.example:5002 got
+  200 on /contacts, /contacts/export and /sync routes. DESIGN.md §6.3 trusts
+  the loopback bind alone. Fix: TRUSTED_HOSTS = ['127.0.0.1', 'localhost'];
+  reword §6.3 in the same commit. Proof test: Host evil.example:5002 gets
+  400; 127.0.0.1:5002 gets 200.
+  Severity: security. Batch: SEC-1.
+  **Layman:** A malicious website could read, change or delete every contact by pretending to be this app.
+  Kind: security.
+  Source: review-2026-12-12 RC-01; DESIGN §6.3 doc half.
+
+- 📋 [CL-0131] **The session cookie is shared with every other program on 127.0.0.1.**
+  Review type: Codebase.
+  config.py:264 keeps the default cookie name session; cookies ignore ports,
+  so another local server can read the signed CSRF token or overwrite it.
+  Fix: SESSION_COOKIE_NAME = 'contact_list_session'; _check_csrf refuses an
+  unsafe request with a foreign Origin. Proof test: cookie name checked; a
+  POST with a foreign Origin gets 403.
+  Severity: security. Batch: SEC-1.
+  **Layman:** Another program on this computer could borrow the app's cookie to make changes, or lock you out of saving.
+  Kind: security.
+  Source: review-2026-12-12 RC-02.
+
+- 📋 [CL-0132] **Any website can probe which contacts have photos, because responses carry no Cross-Origin-Resource-Policy.**
+  Review type: Codebase.
+  app.py:217 _security_headers sets no CORP header, so a foreign page can
+  load /contacts/<id>/photo as an image and learn which ids have photos.
+  Fix: add Cross-Origin-Resource-Policy: same-origin. Proof test: every
+  response carries that header.
+  Severity: security. Batch: SEC-1.
+  **Layman:** A website could tell which of your contacts have photos.
+  Kind: security.
+  Source: review-2026-12-12 RC-05.
+
+- 📋 [CL-0133] **The database file is readable by other users of the computer on source runs.**
+  Review type: Codebase.
+  db.py:14 creates contacts.db with the umask (probe: 0644); photos and
+  token are 0600. Frozen builds keep it in the 0700 folder, so only source
+  runs are exposed. Fix: os.chmod(DATABASE, 0o600) in init_db, best effort.
+  Proof test: create_app on a scratch DB leaves it mode 0600.
+  Severity: security. Batch: SEC-1.
+  **Layman:** Other people with an account on this computer could read your contacts file.
+  Kind: security.
+  Source: review-2026-12-12 RC-09.
+
+- 📋 [CL-0134] **Pillow is capped below 13.0, the release that fixes 42 known advisories.**
+  Review type: Debt.
+  requirements.txt:11 pins pillow>=12.0,<13.0 with no DESIGN §3 register
+  row; pip-audit lists 42 advisories on 12.3.0, all fixed in 13.0.0. The
+  suite passes on 13.0.0 (605). Fix: pillow>=13.0,<14.0; note it in §3.
+  Proof test: pip-audit on a fresh venv reports no pillow advisory;
+  tests/test_photos.py green.
+  Severity: security. Batch: SEC-2.
+  **Layman:** The library that reads your photos has known security holes that a newer version closes, and the app is blocked from using it.
+  Kind: security.
+  Source: review-2026-12-12 DEP pillow; RC-07 context; DESIGN §3 (F166 part).
+
+- 📋 [CL-0135] **A tiny image file can make the app use hundreds of MB of memory when a photo is saved.**
+  Review type: Codebase.
+  photos.py:87 generate_thumbnail: a 164 KB 13000x13000 PNG passes the size
+  and magic checks; Pillow only warns, RSS rose 160 MB. The thumbnails spec
+  §6 (:263-265) wrongly says Pillow raises. Fix: refuse width*height over a
+  set limit before decode; correct the spec. Proof test: that PNG raises
+  ValueError without load() being called.
+  Severity: security. Batch: SEC-2.
+  **Layman:** A small booby-trapped picture could make the app swallow a lot of memory.
+  Kind: security.
+  Source: review-2026-12-12 RC-07; spec doc half.
+
+- 📋 [CL-0136] **A from-source install never upgrades the web server and other libraries that have security fixes.**
+  Review type: Debt.
+  run.sh:54 runs pip install -r without --upgrade and the floors in
+  requirements.txt are below the fixed versions (werkzeug 3.1.9, urllib3
+  2.8, pyasn1 0.6.5, certifi 2026.10.18), so an old venv keeps the holes.
+  Fix: raise the floors, or have run.sh upgrade only-if-needed. Proof test:
+  pip-audit clean on a venv run.sh upgraded from the old one.
+  Severity: security. Batch: SEC-2.
+  **Layman:** Running the app from its source keeps old, vulnerable copies of the libraries it relies on.
+  Kind: security.
+  Source: review-2026-12-12 DEP werkzeug, urllib3, pyasn1, oauthlib, certifi.
+
+- 📋 [CL-0137] **The dev-only npm lockfile carries a critical and a moderate advisory.**
+  Review type: Debt.
+  package-lock.json: cross-spawn 7.0.6 (critical, Windows command injection)
+  and @eslint/config-array via minimatch (moderate); npm audit says a fix is
+  available. Nothing ships. Fix: npm update, commit package-lock.json. Proof
+  test: npm audit exits 0 and scripts/gate.sh js passes.
+  Severity: security. Batch: SEC-2.
+  **Layman:** A developer tool used only for checking the code has known holes with an easy update.
+  Kind: security.
+  Source: review-2026-12-12 DEP cross-spawn, eslint/minimatch.
+
+- 📋 [CL-0138] **.gitignore does not cover Google key downloads or exported contact files.**
+  Review type: Codebase.
+  .gitignore:12 ignores only credentials.json, token.json and contacts.db*;
+  client_secret_<id>.json (Google's download name), *.vcf, *.csv and other
+  *.db files are not ignored, and none is tracked today. Fix: add
+  client_secret*.json, *.db, *.db-*, *.vcf, *.csv. Proof test: a test
+  running git check-ignore -q on those names.
+  Severity: security. Batch: SEC-2.
+  **Layman:** A Google key or an exported contacts file could be committed and published by accident.
+  Kind: security.
+  Source: review-2026-12-12 02 lane G (.gitignore:12).
+
+- 📋 [CL-0139] **CSV export does not quote fields, so a semicolon-splitting spreadsheet can see a formula.**
+  Review type: Codebase.
+  routes/import_export.py:52: a contact named x;=1+1 exports unquoted, and a
+  spreadsheet splitting on ; starts a cell =1+1 that _csv_safe never saw.
+  Fix: csv.writer(buf, quoting=csv.QUOTE_ALL). Proof test: exporting that
+  contact gives a line containing "x;=1+1".
+  Severity: security. Batch: SEC-3.
+  **Layman:** A booby-trapped contact name could run a spreadsheet formula when an export is opened.
+  Kind: security.
+  Source: review-2026-12-12 RC-06.
+
+- 📋 [CL-0140] **The CSV formula-injection guard is only half tested: tab and CR leaders can be removed unnoticed.**
+  Review type: Test.
+  tests/test_import_export.py:13-36 (guard at routes/import_export.py:83):
+  cutting _CSV_FORMULA_LEADERS to ('=','@') still passes the class.
+  Untested: tab, CR, '+cmd', '-cmd|x', None, ''. Fix: one parametrized test
+  with those cases. Proof test: it fails when tab or CR is removed from the
+  tuple (mutation run).
+  Severity: security. Batch: SEC-3.
+  **Layman:** The check that stops a hostile name running as a spreadsheet formula could be broken without any test noticing.
+  Kind: audit-fix.
+  Source: review-2026-12-12 RT-05.
+
+- 📋 [CL-0141] **The Google sign-in listener uses the name "localhost" instead of 127.0.0.1.**
+  Review type: Codebase.
+  google_auth.py:33 calls run_local_server with default host='localhost';
+  RFC 8252 §8.3 advises against it and the app binds 127.0.0.1 for that
+  reason (CL-0021). Fix: run_local_server(host='127.0.0.1', port=0, ...).
+  Proof test: with InstalledAppFlow patched, google_auth.main() passes
+  host='127.0.0.1'.
+  Severity: security. Batch: SEC-3.
+  **Layman:** The Google sign-in step listens on a name another program could claim, rather than the fixed local address.
+  Kind: security.
+  Source: review-2026-12-12 RC-03 (localhost part); 02 lane E.
+
+- 📋 [CL-0142] **A non-ASCII CSRF token gives an error page instead of "Forbidden".**
+  Review type: Codebase.
+  app.py:110 compares str tokens with hmac.compare_digest; POST /contacts
+  with _csrf_token=é returned 500 (TypeError). Fix: compare token.encode()
+  with expected.encode(). Proof test: that POST returns 403.
+  Severity: bug. Batch: SEC-1.
+  **Layman:** A malformed request crashes instead of being politely refused.
+  Kind: fix.
+  Source: review-2026-12-12 RC-21 (app.py:110).
+
+- 📋 [CL-0143] **Google sign-in in the Linux download may fail to open the browser and hides the link.**
+  Review type: Codebase.
+  routes/sync.py:65 runs the auth child with the bundle's LD_LIBRARY_PATH;
+  google_auth.py:33 opens the browser through stdlib webbrowser, the path
+  browser.py says dies on a symbol-lookup error; output is captured, so the
+  URL is hidden. Fix: open_browser=False plus browser.open_url. Proof test:
+  frozen-Linux unit test asserts browser.open_url is used.
+  Severity: bug. Batch: SEC-3.
+  **Layman:** On the Linux download, signing in to Google may fail with nothing on screen to explain it.
+  Kind: fix.
+  Source: review-2026-12-12 RC-03; 02 lane E (google_auth.py:33).
+
+- 📋 [CL-0144] **A CSV between about 500 KB and the 1 MiB limit previews fine, then fails with a bare 413 on Import.**
+  Review type: Codebase.
+  config.py:254-259 leaves Flask's MAX_FORM_MEMORY_SIZE at 500000, which
+  caps the csv_text field even as multipart; app.py has no 413 handler. Fix:
+  set it above MAX_IMPORT_BYTES (2x for CRLF) and add a friendly 413
+  handler. Proof test: upload a ~900 KB CSV then POST
+  /contacts/import/apply; expect 200 and rows imported.
+  Severity: bug. Batch: BUG-1.
+  **Layman:** Importing a medium-sized spreadsheet looks fine at first, then fails with an error at the last step.
+  Kind: fix.
+  Source: review-2026-12-12 RC-11; RC-F (import.html:38); CL-0097 missed case.
+
+- 📋 [CL-0145] **Import merges a different person who shares a name into an existing contact.**
+  Review type: Codebase.
+  models.py:1157 _find_import_match falls back to a name match even when the
+  row has an email; importing John Smith <john2@y.com> updated the John
+  Smith <john1@x.com> contact and dropped john2. Spec import-export §2.5
+  allows the name match only without an email. Fix: name match only when
+  email is empty. Proof test: the second import returns created.
+  Severity: bug. Batch: BUG-1.
+  **Layman:** Importing a list can merge two different people who share a name and lose one person's details.
+  Kind: fix.
+  Source: review-2026-12-12 RC-12.
+
+- 📋 [CL-0146] **Import can push a contact past the 50 custom-field limit, after which its edits are refused.**
+  Review type: Codebase.
+  models.py:1232 _fill_existing adds every new field; a contact with 50
+  fields reached 51 and the edit form then answered 400. Fix: trim to the
+  room left and warn about what was dropped, as _import_rows does for one
+  row. Proof test: after that import the contact has 50 fields and the
+  summary carries a warning.
+  Severity: bug. Batch: BUG-1.
+  **Layman:** Importing can overfill a contact so you can no longer save changes to it.
+  Kind: fix.
+  Source: review-2026-12-12 RC-16; extends CL-0118.
+
+- 📋 [CL-0147] **Import stores emails and phones without the form's checks or formatting.**
+  Review type: Codebase.
+  models.py:1123-1131 and importer.py:138-139 store values as typed: email
+  'a@b.com; c@d.com' was kept, and saving that contact then fails 400;
+  phones skip format_phone. Fix: apply the form's email/phone checks and
+  format_phone; a bad value becomes Email 2/Phone 2 with a warning. Proof
+  test: that row imports, warns, and its edit form saves unchanged.
+  Severity: bug. Batch: BUG-1.
+  **Layman:** Imported contacts can hold an email the app itself rejects, so you can't save them without fixing it first.
+  Kind: fix.
+  Source: review-2026-12-12 RC-18 (models.py:1131); VD-03.
+
+- 📋 [CL-0148] **A CSV contact type of "Company" is silently imported as a person.**
+  Review type: Codebase.
+  importer.py:154 compares the type case-sensitively: 'Company' became
+  individual, 'company' became company. Spec §2.5 promises a warning for a
+  coerced type; none exists. Fix: compare type_val.strip().lower() and warn
+  on coerced types. Proof test: apply_mapping with 'Company' gives company;
+  an unknown type gives a warning.
+  Severity: bug. Batch: BUG-1.
+  **Layman:** Companies in an imported spreadsheet can be filed as people without notice.
+  Kind: fix.
+  Source: review-2026-12-12 RC-18 (importer.py:154); 04/RR-47.
+
+- 📋 [CL-0149] **Submitting the same import twice at once creates duplicate contacts.**
+  Review type: Codebase.
+  models.py:1133 runs _find_import_match before its write transaction; two
+  threads importing the same 400 rows left 472 contacts. Spec §2.7 says
+  create-or-update is atomic. Fix: BEGIN IMMEDIATE before the match lookup.
+  Proof test: two concurrent import_contact loops over the same 400 rows
+  leave 400 contacts.
+  Severity: bug. Batch: BUG-1.
+  **Layman:** Double-clicking Import can create the same people twice.
+  Kind: fix.
+  Source: review-2026-12-12 RC-24 (models.py:1134).
+
+- 📋 [CL-0150] **Folded vCard text can produce a false "card had no usable name" warning.**
+  Review type: Codebase.
+  routes/import_export.py:115 _count_vcard_blocks counts raw BEGIN:VCARD
+  lines; a folded NOTE continuation ' BEGIN:VCARD tail' counted 2 blocks
+  against 1 parsed. Fix: have vcard.parse return the dropped count. Proof
+  test: importing that file shows no skipped-card warning.
+  Severity: bug. Batch: BUG-1.
+  **Layman:** The import summary can claim a card was skipped when nothing was.
+  Kind: fix.
+  Source: review-2026-12-12 RC-24 (routes/import_export.py:115).
+
+- 📋 [CL-0151] **vCard 4.0 phone numbers keep a "tel:" prefix that the form then rejects.**
+  Review type: Codebase.
+  vcard.py:352: TEL;VALUE=uri:tel:+1-555-555-5555;ext=12 is stored as
+  tel:+1-555-555-5555;ext=12, which _PHONE_RE rejects, so editing that
+  contact fails. Fix: strip a leading tel: and turn ;ext= into an accepted
+  form (or a custom field). Proof test: vcard.parse of that card yields a
+  phone the form accepts.
+  Severity: bug. Batch: BUG-2.
+  **Layman:** Phone numbers from some newer address-book files arrive in a form the app then refuses to save.
+  Kind: fix.
+  Source: review-2026-12-12 RC-18 (vcard.py:352).
+
+- 📋 [CL-0152] **A vCard with an unusual CHARSET crashes the import with an error page.**
+  Review type: Codebase.
+  vcard.py:241 decodes QUOTED-PRINTABLE with the named charset; CHARSET=idna
+  raised UnicodeError and POST /contacts/import returned 500. Spec §6 says
+  malformed files never 500. Fix: catch (LookupError, UnicodeError) and fall
+  back to UTF-8. Proof test: vcard.parse of that card returns one contact;
+  the upload shows the summary.
+  Severity: bug. Batch: BUG-2.
+  **Layman:** Importing a slightly unusual contacts file can show an error page.
+  Kind: fix.
+  Source: review-2026-12-12 RC-21 (vcard.py:241).
+
+- 📋 [CL-0153] **A vCard organisation with a department keeps a stray semicolon.**
+  Review type: Codebase.
+  vcard.py:339: ORG:Acme;Sales is stored as 'Acme;Sales'. Fix: split with
+  _split_structured and join the non-empty parts with ', '. Proof test:
+  parsing that card gives organization 'Acme, Sales'.
+  Severity: bug. Batch: BUG-2.
+  **Layman:** Company names from some contact files show a stray semicolon.
+  Kind: fix.
+  Source: review-2026-12-12 RC-24 (vcard.py:339).
+
+- 📋 [CL-0154] **Searching for a phone number the way it was typed finds nothing.**
+  Review type: Codebase.
+  models.py:210 matches phone LIKE ?; a number saved as 082 123 4567 is
+  stored +27 82 123 4567, so 0821234567, 082 123 4567 and +27821234567 all
+  found 0. README and DESIGN promise phone search. Fix: when the query
+  parses as a phone, also match contact_lookup.phone_key. Proof test:
+  searching 0821234567 returns the contact.
+  Severity: bug. Batch: BUG-2.
+  **Layman:** Typing a phone number into search does not find the person you saved with it.
+  Kind: fix.
+  Source: review-2026-12-12 VD-01.
+
+- 📋 [CL-0155] **A very long search makes the list page crash.**
+  Review type: Codebase.
+  models.py:204: GET /contacts?q=<60000 chars> returned 500 (LIKE pattern
+  too complex). Fix: cut q to a set length (e.g. 200) in the route or
+  _build_contact_query. Proof test: that GET returns 200.
+  Severity: bug. Batch: BUG-2.
+  **Layman:** A very long search text crashes the contacts page.
+  Kind: fix.
+  Source: review-2026-12-12 RC-26 (models.py:204).
+
+- 📋 [CL-0156] **Accented names in a different case are not matched as duplicates or by search.**
+  Review type: Codebase.
+  models.py:378 (find_duplicates), :1159 (import match) and :210 (search)
+  rely on NOCASE/LIKE, which fold ASCII only: with Élodie stored,
+  find_duplicates('élodie') and search 'élod' found nothing. Fix: store a
+  casefold() name key in contact_lookup (migration) and compare on it. Proof
+  test: find_duplicates(db, 'élodie') warns about Élodie.
+  Severity: bug. Batch: BUG-2.
+  **Layman:** Names with accents are missed when typed in a different case.
+  Kind: fix.
+  Source: review-2026-12-12 RC-26 (models.py:378).
+
+- 📋 [CL-0157] **Editing a contact whose synced custom value is over 500 characters gives an error page.**
+  Review type: Codebase.
+  models.py:872 refuses custom values over 500 chars and
+  routes/contacts.py:472 does not catch the ValueError: saving such a
+  contact unchanged gave 500. CL-0115 covered core fields only. Fix: allow
+  an unchanged stored value; other overruns become a form error. Proof test:
+  unchanged POST gives 302; a new 600-char value gives 400.
+  Severity: bug. Batch: BUG-3.
+  **Layman:** Some contacts brought in from Google cannot be edited at all; saving shows an error page.
+  Kind: fix.
+  Source: review-2026-12-12 RC-15; extends CL-0115.
+
+- 📋 [CL-0158] **Line breaks are counted twice, so a note just under the limit is refused.**
+  Review type: Codebase.
+  routes/contacts.py:144 validate_core_fields measures the browser's CRLF
+  text: a 1999-char note with 19 breaks measured 2018 and was refused. Used
+  by the form and merge. Fix: normalise \r\n to \n on notes before the
+  checks and before storing. Proof test: validate_core_fields with that note
+  returns no error.
+  Severity: bug. Batch: BUG-3.
+  **Layman:** A long note that fits the limit on screen is rejected when you save it.
+  Kind: fix.
+  Source: review-2026-12-12 RC-18 (CRLF part).
+
+- 📋 [CL-0159] **Merge refuses a long Google-synced name or note that the edit form accepts.**
+  Review type: Codebase.
+  routes/merge.py:149 calls validate_core_fields with no stored row, so
+  CL-0115's exemption for stored uncapped values does not apply. Read, not
+  run. Fix: pass the row the chosen value came from as stored. Proof test:
+  two contacts, one with a 2500-char note set by SQL; merging with that note
+  succeeds.
+  Severity: bug. Batch: BUG-3.
+  **Layman:** Merging two contacts fails if one has a very long note that came from Google.
+  Kind: fix.
+  Source: review-2026-12-12 RC-18 (routes/merge.py:149).
+
+- 📋 [CL-0160] **A zero-padded very long id still crashes bulk delete.**
+  Review type: Codebase.
+  routes/contacts.py:116 selected_ids: int() of '0'*5000+'1' hits Python's
+  4300-digit limit (leading zeros count); POST /contacts/bulk-delete
+  returned 500. The earlier length-guard fix missed this. Fix:
+  int(v.lstrip('0') or '0') after the guard. Proof test:
+  selected_ids(['0'*5000+'1']) == [1] and the POST redirects.
+  Severity: bug. Batch: BUG-3.
+  **Layman:** A tampered request can crash the delete action.
+  Kind: fix.
+  Source: review-2026-12-12 RC-21 (routes/contacts.py:116).
+
+- 📋 [CL-0161] **A huge contact id in a merge request gives an error page.**
+  Review type: Codebase.
+  routes/merge.py:139: loser_id of 30 nines returned 500 (OverflowError
+  converting to SQLite INTEGER). Fix: parse ids with selected_ids (bounded)
+  and refuse the request when the count changes. Proof test: that POST
+  redirects with "Invalid merge request".
+  Severity: bug. Batch: BUG-3.
+  **Layman:** A tampered request can crash the merge page.
+  Kind: fix.
+  Source: review-2026-12-12 RC-24 (routes/merge.py:139).
+
+- 📋 [CL-0162] **Merging silently drops tags past 50.**
+  Review type: Codebase.
+  routes/merge.py:121: _normalize_tags of 60 tags returns 50 and the preview
+  says nothing, while too many custom fields refuse the merge (CL-0118).
+  Fix: warn or refuse when the tag union exceeds MAX_TAGS. Proof test: two
+  contacts with 30 distinct tags each; the merge preview shows a warning.
+  Severity: bug. Batch: BUG-3.
+  **Layman:** Merging two contacts with many tags quietly loses some tags.
+  Kind: fix.
+  Source: review-2026-12-12 RC-24 (routes/merge.py:121).
+
+- 📋 [CL-0163] **The duplicate-name note after a successful save is shown in the red error style.**
+  Review type: Codebase.
+  routes/contacts.py:395 flashes the note as category error;
+  style.css:311-320 has only .flash-success and .flash-error. Fix: add a
+  .flash-warning style with theme colours and use it here. Proof test:
+  saving a contact with a duplicate name renders flash-warning, not
+  flash-error.
+  Severity: bug. Batch: BUG-3.
+  **Layman:** After saving, a harmless note appears in red as if something failed.
+  Kind: review-fix.
+  Source: review-2026-12-12 04/RR-24.
+
+- 📋 [CL-0164] **A locked photo file turns a successful merge or delete into an error page.**
+  Review type: Codebase.
+  routes/merge.py:206 and routes/contacts.py:496, 510 call
+  photos.delete_photo after commit; it catches only FileNotFoundError, so a
+  PermissionError gave 500 after the change worked. Fix: catch and log
+  OSError there. Proof test: with delete_photo raising PermissionError,
+  merge/apply redirects with the success flash.
+  Severity: bug. Batch: BUG-4.
+  **Layman:** After merging or deleting, an error page can appear even though the change worked.
+  Kind: fix.
+  Source: review-2026-12-12 RC-24 (routes/merge.py:206); missed case of closed-data.md row.
+
+- 📋 [CL-0165] **A failed thumbnail write keeps showing the old picture.**
+  Review type: Codebase.
+  photos.py:187 _write_thumbnail: when the write fails, avatar_filename
+  (:234) still prefers the old <id>_thumb file of the same extension (probe:
+  red stayed after saving blue). The docstring's fallback claim is false.
+  Fix: remove the existing thumbnail on failure. Proof test: after the
+  failed write the avatar served is the new picture.
+  Severity: bug. Batch: BUG-4.
+  **Layman:** If saving a small version of a photo fails, the old photo keeps showing.
+  Kind: fix.
+  Source: review-2026-12-12 RC-25 (photos.py:187).
+
+- 📋 [CL-0166] **The old photo file is deleted before the database records the new one.**
+  Review type: Codebase.
+  photos.py:216 save_photo deletes the old-extension file before
+  routes/contacts.py:328-339 runs set_contact_photo; if that fails, the row
+  names a missing file. Read, not run. Fix: delete the old file after the
+  database commit. Proof test: with set_contact_photo raising, the old photo
+  still exists and still shows.
+  Severity: bug. Batch: BUG-4.
+  **Layman:** A failed photo change can leave a contact pointing at a picture that is gone.
+  Kind: fix.
+  Source: review-2026-12-12 RC-25 (photos.py:216).
+
+- 📋 [CL-0167] **Two copies starting together on a new database can crash on start-up.**
+  Review type: Codebase.
+  db.py:63 and models.py:153: two processes running create_app on a fresh DB
+  failed 3 of 8 trials (UNIQUE constraint on schema_version, database is
+  locked). Fix: run the migration loop inside BEGIN IMMEDIATE, re-reading
+  schema_version (or INSERT OR IGNORE). Proof test: a schema_version row
+  inserted after applied is read still lets init_db finish.
+  Severity: bug. Batch: BUG-4.
+  **Layman:** Starting the app twice at the same moment on a fresh install can make one copy crash.
+  Kind: fix.
+  Source: review-2026-12-12 RC-23 (db.py:63).
+
+- 📋 [CL-0168] **Changing the phone region can leave duplicate detection stale with no retry.**
+  Review type: Codebase.
+  settings.py:147-156 commits the new region before
+  models.rebuild_phone_keys runs; if the rebuild fails, re-saving the same
+  region skips it (:149). Read, not run. Fix: do the upsert and the rebuild,
+  including its read, in one write transaction. Proof test: with
+  rebuild_phone_keys raising, the region setting is unchanged.
+  Severity: bug. Batch: BUG-4.
+  **Layman:** After a failed region change, duplicate-number warnings can stay wrong until something else triggers a rebuild.
+  Kind: fix.
+  Source: review-2026-12-12 RC-17.
+
+- 📋 [CL-0169] **The Google sign-in file is rewritten in place, so a failed write wipes the sign-in.**
+  Review type: Codebase.
+  config.py:57 write_private_text opens with O_TRUNC then writes
+  (token.json, via google_sync.py:156 and google_auth.py:36); a failing
+  write left 0 bytes, so Disconnect can no longer revoke. Fix: write a 0600
+  temp file in the same folder, fsync, os.replace. Proof test: make the
+  write fail after open; the old content is intact.
+  Severity: bug. Batch: BUG-4.
+  **Layman:** A crash or full disk while saving can silently disconnect Google.
+  Kind: fix.
+  Source: review-2026-12-12 RC-04 (lanes A, D).
+
+- 📋 [CL-0170] **An empty CONTACT_LIST_DB setting silently uses a throwaway database.**
+  Review type: Codebase.
+  config.py:243: with CONTACT_LIST_DB set but empty, Config.DATABASE is ''
+  and SQLite opens a new temporary database for each connection, so contacts
+  vanish. Fix: os.environ.get('CONTACT_LIST_DB') or the default path. Proof
+  test: with the variable empty, Config.DATABASE is the default path.
+  Severity: bug. Batch: BUG-4.
+  **Layman:** A blank setting makes the app forget every contact you add.
+  Kind: fix.
+  Source: review-2026-12-12 RC-23 (config.py:243).
+
+- 📋 [CL-0171] **Two syncs at once create the same contacts twice on Google.**
+  Review type: Codebase.
+  google_sync.py:241 has no lock and the create loop (:652-664) trusts a
+  stale snapshot: a contact linked meanwhile was created again, its
+  google_id overwritten. Fix: a module lock around sync_contacts (flash "A
+  sync is already running"); skip rows already linked. Proof test: a stale
+  list sends no create; a second /sync/start is refused.
+  Severity: bug. Batch: BUG-5.
+  **Layman:** Pressing Sync twice, or from two tabs, can put duplicate copies of your contacts into Google.
+  Kind: fix.
+  Source: review-2026-12-12 RC-13.
+
+- 📋 [CL-0172] **A company created in the app turns into a person after it syncs back from Google.**
+  Review type: Codebase.
+  google_sync.py:543-548 pushes no organizations, and the classifier at :876
+  sets individual when Google's echo has a name but no organization. Fix: in
+  the update branch keep the local type when Google's copy has no
+  organizations; record the rule in sync spec §6. Proof test: _upsert_person
+  with a names-only person keeps a linked company as company.
+  Severity: bug. Batch: BUG-5.
+  **Layman:** A company you add in the app becomes a person after the next Google sync.
+  Kind: fix.
+  Source: review-2026-12-12 RC-14; spec §6.
+
+- 📋 [CL-0173] **Deleting a contact while a sync runs brings it back, or crashes the sync.**
+  Review type: Codebase.
+  google_sync.py:639-645 sends a dirty row whose contact is gone to the
+  update path: Google-wins re-inserted it; the no-time and get-error paths
+  raised a FOREIGN KEY error (:694, :707, :738), so /sync/start returned 500
+  and the baseline never saved. Fix: skip a dirty row with no current
+  contact. Proof test: all three paths, no re-create and no exception.
+  Severity: bug. Batch: BUG-5.
+  **Layman:** Deleting a contact during a sync can bring it back or make the sync fail.
+  Kind: fix.
+  Source: review-2026-12-12 RC-25 (google_sync.py:707); verifier new case.
+
+- 📋 [CL-0174] **A slow server can overrun the 30-second photo download limit.**
+  Review type: Codebase.
+  google_sync.py:784-787 checks the deadline only between resp.read() calls;
+  a server sending a byte every 0.5 s blocked one read 6 s past a 1 s
+  budget. Fix: read with resp.read1() so the deadline is checked between
+  socket reads, or shrink the socket timeout. Proof test: a local trickle
+  server with a 1 s budget raises TimeoutError within about 1.5 s.
+  Severity: bug. Batch: BUG-5.
+  **Layman:** A slow photo download can stall a sync far longer than intended.
+  Kind: fix.
+  Source: review-2026-12-12 RC-25 (google_sync.py:787).
+
+- 📋 [CL-0175] **A long list of names in the sync report can make the report vanish.**
+  Review type: Codebase.
+  routes/sync.py:125-130 flashes every no_time_google name; 300 names made a
+  5458-byte session cookie, past the 4093 browsers keep, so the report is
+  dropped. Unlikely (about 220 names). Fix: name the first 10 and add "and N
+  more" (full list to the log). Proof test: 300 names keep Set-Cookie under
+  4093 bytes and the flash says "and 290 more".
+  Severity: bug. Batch: BUG-5.
+  **Layman:** After a very large sync, the summary of what happened may not appear.
+  Kind: fix.
+  Source: review-2026-12-12 RC-25 (routes/sync.py:129).
+
+- 📋 [CL-0176] **A test sends a real request to Google's sign-out server on every run.**
+  Review type: Test.
+  tests/test_hardening.py:648 (disconnect during an outage) patches only
+  Credentials.refresh, so the revoke reaches oauth2.googleapis.com. Fix:
+  patch urllib.request.urlopen as its siblings do; assert the call. Proof
+  test: a recording urlopen sees one revoke call; before the fix a socket
+  guard sees a real lookup.
+  Severity: bug. Batch: BUG-5.
+  **Layman:** One test quietly contacts Google every time the tests run; it should stay on this computer.
+  Kind: audit-fix.
+  Source: review-2026-12-12 RT-01.
+
+- 📋 [CL-0177] **A tray that fails after it starts leaves the app running with no icon and no browser tab.**
+  Review type: Codebase.
+  tray.py:80-83 _on_ready runs in pystray's setup thread; a raise there
+  never reaches run_tray (:98), so launcher.py:204-223's fallback that opens
+  the page never fires. Not the CL-0095 no-host case. Fix: catch in
+  _on_ready, icon.stop(), re-raise from run_tray. Proof test: a fake Icon
+  whose setup raises makes run_tray raise.
+  Severity: bug. Batch: BUG-6.
+  **Layman:** If the tray icon breaks while starting, the app runs invisibly with no way to reach it.
+  Kind: fix.
+  Source: review-2026-12-12 02 lane E (silent tray failure); related CL-0095.
+
+- 📋 [CL-0178] **A lost port race or a refused port ends the app silently.**
+  Review type: Codebase.
+  launcher.py:141-151 wraps make_server in except Exception, but a taken
+  port raises SystemExit(1); on a windowed frozen build nothing is logged,
+  and the comment at :143-147 says it is caught. Fix: catch (Exception,
+  SystemExit), log, return 1; fix the comment. Proof test: make_server
+  raising SystemExit(1) makes main() return 1 and log.
+  Severity: bug. Batch: BUG-6.
+  **Layman:** If the port is taken at the wrong moment, the app quits without saying why.
+  Kind: fix.
+  Source: review-2026-12-12 RC-22; 02 lane E (launcher.py:149).
+
+- 📋 [CL-0179] **A managed start on a busy default port opens a browser, which the spec says managed starts never do.**
+  Review type: Codebase.
+  launcher.py:105-118 opens the page on hand-off even with LWSM_MANAGED=1;
+  tray-delivery spec INV-9 says a managed start opens no browser, INV-5 says
+  the hand-off does. Recommend INV-9 wins: skip the open when managed, and
+  note it in the spec. Proof test: LWSM_MANAGED=1, port busy, no PORT: no
+  open_url call.
+  Severity: bug. Batch: BUG-6.
+  **Layman:** When a process manager starts the app, a browser tab can pop up that should not.
+  Kind: fix.
+  Source: review-2026-12-12 02 lane E (launcher.py:117).
+
+- 📋 [CL-0180] **run.sh deletes a working venv before it knows the rebuild will work.**
+  Review type: Codebase.
+  run.sh:14-20, :29: on the one-time rebuild (old-style venv or dead base
+  Python) it removes venv/ first; with the package index down the install
+  failed and the app could not start. The message at :18 also misnames the
+  dead-interpreter case. Fix: move to venv.old, restore on failure; reword
+  :18. Proof test: stub-index shell test keeps a runnable venv/.
+  Severity: bug. Batch: BUG-6.
+  **Layman:** A failed update while offline can leave the app unable to start from source.
+  Kind: fix.
+  Source: review-2026-12-12 RC-26; 02 lane E (run.sh:19); 04/RR-60.
+
+- 📋 [CL-0181] **Launcher tests break when PORT is set in the shell, and leak PYSTRAY_BACKEND to later tests.**
+  Review type: Test.
+  tests/test_packaging.py:46, 61, 89, 102 fail under PORT=5555;
+  launcher.main (launcher.py:136) leaves PYSTRAY_BACKEND set for later
+  tests, also via test_port.py and two other launcher test files. Fix: a
+  conftest autouse fixture delenv-ing PORT, CONTACT_LIST_PORT, LWSM_MANAGED,
+  PYSTRAY_BACKEND. Proof test: a PORT=5555 run.
+  Severity: bug. Batch: BUG-6.
+  **Layman:** Some tests fail or affect other tests depending on settings in the shell that runs them.
+  Kind: audit-fix.
+  Source: review-2026-12-12 RT-03, RT-04.
+
+- 📋 [CL-0182] **A leftover PYTEST_ADDOPTS can narrow the tests yet still record a full pass.**
+  Review type: Codebase.
+  local-ci.sh:139 appends to an inherited PYTEST_ADDOPTS and :207-209 then
+  record the tree as fully tested for pre-push; with -k vcard 44 ran and 561
+  were deselected, exit 0. Fix: replace the inherited value, or refuse to
+  record a pass when it was set. Proof test: run the leg with
+  PYTEST_ADDOPTS=-k nothing; no pass is recorded.
+  Severity: bug. Batch: BUG-7.
+  **Layman:** The pre-push check could wave through code that was only partly tested.
+  Kind: fix.
+  Source: review-2026-12-12 RC-27; 02 lane G (local-ci.sh:139).
+
+- 📋 [CL-0183] **Moving a code file under docs/ or renaming it to .md counts as a documentation-only push.**
+  Review type: Codebase.
+  .githooks/pre-push:79 runs git diff --name-only with rename detection, so
+  git mv code.py docs/code.md lists only docs/code.md and local CI is
+  skipped. Fix: add --no-renames. Proof test: in a temp repo, renaming a .py
+  to docs/x.md is classified as a code change.
+  Severity: bug. Batch: BUG-7.
+  **Layman:** A code change disguised as a rename could skip the tests before pushing.
+  Kind: fix.
+  Source: review-2026-12-12 RC-27; 02 lane G (.githooks/pre-push:79).
+
+- 📋 [CL-0184] **Stopping local-ci.sh with TERM also kills the program that started it.**
+  Review type: Codebase.
+  local-ci.sh:145 runs kill -TERM 0, which reaches the caller's process
+  group (pre-push, git push, a wrapper): the probe's caller exited 143. Fix:
+  record the leg PIDs and kill their trees, or start legs with setsid and
+  signal those groups. Proof test: a caller script survives a TERM sent to
+  local-ci.sh.
+  Severity: bug. Batch: BUG-7.
+  **Layman:** Cancelling the local checks can also cancel whatever started them.
+  Kind: fix.
+  Source: review-2026-12-12 RC-27; 02 lane G (local-ci.sh:145).
+
+- 📋 [CL-0185] **A birthday test fails every May.**
+  Review type: Test.
+  tests/test_routes.py:755 test_date_follows_the_date_format_setting: for
+  dmy the short and long month names are both 'May', so one assert needs it
+  present and another absent. Logic only, not run in May. Fix: skip the %B
+  check when %B equals %b, or freeze the date. Proof test: the test with a
+  patched May date fails before and passes after.
+  Severity: bug. Batch: BUG-7.
+  **Layman:** One test will fail every May for no real reason.
+  Kind: audit-fix.
+  Source: review-2026-12-12 RT-02.
+
+- 📋 [CL-0186] **Custom-field values and Google addresses lose their line breaks when a contact is edited and saved.**
+  Review type: Codebase.
+  templates/contact_form.html:112 renders cf_value as a single-line input; a
+  Google address (google_sync.py:928-932) loses its breaks on save, becomes
+  'Street 1City', and the next sync pushes that. Fix: a textarea rows=1
+  (also in the template row), styled like the inputs. Proof test: a custom
+  value 'a\nb' round-trips the edit form unchanged.
+  Severity: bug. Batch: FE-1.
+  **Layman:** Editing a contact can squash a multi-line address into one line and send that to Google.
+  Kind: fix.
+  Source: review-2026-12-12 RC-F open question (contact_form.html:112); RC-D (Google addresses).
+
+- 📋 [CL-0187] **Card view and the narrow-screen layout hide Select all, Select group and the sort links.**
+  Review type: Codebase.
+  static/style.css:1061 and :1152 set thead display:none, which holds
+  select-all (contacts.html:101), the Name/Type sort links (:103-105) and
+  group-select (_macros.html:88). Fix: keep those controls in a compact bar
+  (labels visually hidden), or add them to the card-view toolbar. Proof
+  test: card view still renders select-all and sort links; a CSS scrape.
+  Severity: bug. Batch: FE-1.
+  **Layman:** In card view you cannot select all contacts or change the sort order.
+  Kind: fix.
+  Source: review-2026-12-12 RC-20 (part); RC-F (style.css:1152).
+
+- 📋 [CL-0188] **Multi-line notes display as one run-on paragraph on the contact page.**
+  Review type: Codebase.
+  templates/contact_detail.html:60 renders notes in a dd and style.css has
+  no white-space rule for it, so line breaks collapse. Fix: a class on that
+  dd with white-space: pre-line. Proof test: a note with a newline renders
+  the dd with the new class, and a style.css scrape finds the rule.
+  Severity: bug. Batch: FE-1.
+  **Layman:** Notes written on several lines show as one long line.
+  Kind: fix.
+  Source: review-2026-12-12 RC-28 (part); RC-F (contact_detail.html:60).
+
+- 📋 [CL-0189] **The photo placeholder colour uses a style variable that is never defined.**
+  Review type: Codebase.
+  static/style.css:426 uses var(--surface-2), defined nowhere, so the
+  light-grey fallback shows behind photos on dark themes. Fix: use
+  var(--surface-hover) or define --surface-2 per theme. Proof test: a
+  style.css scrape asserting every var(--x) used is defined.
+  Severity: bug. Batch: FE-1.
+  **Layman:** On dark themes, photos sit on a light grey box.
+  Kind: fix.
+  Source: review-2026-12-12 04/RR-12.
+
+- 📋 [CL-0190] **On the Duplicates page, unticking one copy of a contact leaves its twin ticked, so it is still merged or deleted.**
+  Review type: Codebase.
+  static/app.js:216-238: a contact in two groups has two boxes; unticking
+  one left the other checked and the bar still counted it. Fix: on any
+  change, set every .row-select with the same value alike, recompute group
+  boxes, keep the count distinct. Proof test: headless-Chrome harness case,
+  red before, green after.
+  Severity: bug. Batch: FE-2.
+  **Layman:** Unticking a contact on the Duplicates page may not stop it being merged or deleted.
+  Kind: fix.
+  Source: review-2026-12-12 RC-19; RC-F (app.js:217).
+
+- 📋 [CL-0191] **On Settings, a bad "Contacts per page" number on a hidden tab makes Save seem to do nothing.**
+  Review type: Codebase.
+  templates/settings.html:94 and static/app.js:600-641: an invalid number
+  input on a hidden tab blocks submit with no visible message. Fix: an
+  invalid listener (capture, on the form) that selects the tab holding the
+  control and focuses it. Proof test: headless-Chrome harness case, red
+  before, green after.
+  Severity: bug. Batch: FE-2.
+  **Layman:** Saving settings can silently fail because the problem is on a tab you cannot see.
+  Kind: fix.
+  Source: review-2026-12-12 RC-20 (part); RC-F (settings.html:94).
+
+- 📋 [CL-0192] **"Recently viewed" keeps contacts that were deleted, merged away or renamed.**
+  Review type: Codebase.
+  static/app.js:299-345 only adds and trims entries; nothing removes one on
+  delete or merge, or refreshes a name, so the list links to a 404. Fix:
+  drop the entry when a delete/merge redirect lands and refresh the name on
+  the detail page (or a small server id check). Proof test: headless-Chrome
+  harness case, red before, green after.
+  Severity: bug. Batch: FE-2.
+  **Layman:** The "Recently viewed" list can show people you deleted, and the link leads nowhere.
+  Kind: fix.
+  Source: review-2026-12-12 RC-20 (part); RC-F (app.js:316).
+
+- 📋 [CL-0193] **Pressing Escape removes the form error list that should stay on screen.**
+  Review type: Codebase.
+  static/app.js:153-157 removes every .flash on Escape, including the error
+  lists at contact_form.html:23 and settings.html:9, which have no dismiss
+  button; app.js:17-19 says they must stay. Fix: remove only .flash elements
+  holding .flash-dismiss. Proof test: headless-Chrome harness case, red
+  before, green after.
+  Severity: bug. Batch: FE-2.
+  **Layman:** Pressing Escape hides the list of things you still need to fix on a form.
+  Kind: fix.
+  Source: review-2026-12-12 RC-28 (part); RC-F (app.js:156).
+
+- 📋 [CL-0194] **"Move field up/down" drops keyboard focus to the page.**
+  Review type: Codebase.
+  static/app.js:543-552 moves the row with insertBefore and focus falls to
+  BODY. Fix: call target.focus() after insertBefore in both branches. Proof
+  test: headless-Chrome harness case, red before, green after.
+  Severity: bug. Batch: FE-2.
+  **Layman:** Keyboard users lose their place after moving a custom field.
+  Kind: fix.
+  Source: review-2026-12-12 RC-28 (part); RC-F (app.js:546).
+
+- 📋 [CL-0195] **In the confirm dialog, Tab escapes the focus trap after clicking the message text.**
+  Review type: Codebase.
+  static/app.js:72-89, 123-131: the Tab trap listens on the modal; clicking
+  the message moves focus to BODY and the document branch handles only
+  Escape, so Tab reaches controls behind. Fix: handle Tab in the
+  document-level modal branch (or tabindex=-1 on the modal). Proof test:
+  headless-Chrome harness case, red before, green after.
+  Severity: bug. Batch: FE-2.
+  **Layman:** Keyboard users can slip out of a confirmation box to the page behind it.
+  Kind: fix.
+  Source: review-2026-12-12 RC-28 (part); RC-F (app.js:79); CL-0073 missed case.
+
+- 📋 [CL-0196] **Clicking a Settings tab does not move keyboard focus to it, as the spec requires.**
+  Review type: Codebase.
+  static/app.js:630 calls select(tab, false) on click; page-construction
+  spec :331 says focus moves to the clicked tab, so in browsers that do not
+  focus buttons on click the arrow keys stay dead. Fix: pass true on click.
+  Proof test: headless-Chrome harness case, red before, green after.
+  Severity: bug. Batch: FE-2.
+  **Layman:** After clicking a Settings tab, the arrow keys may not move between tabs.
+  Kind: fix.
+  Source: review-2026-12-12 RC-28 (part); RC-F (app.js:630).
+
+- 💭 [CL-0197] **Unverified: a rename may not reach Google, and the next sync may restore the old name.**
+  Review type: Codebase.
+  google_sync.py:513 sets unstructuredName on names[0] but keeps the old
+  givenName/familyName. If Google prefers the structured fields, the rename
+  is lost and the echo restores it. Needs a real Google account. Check:
+  rename a synced contact, sync twice, compare. Proof test: if confirmed, a
+  push test asserting given/family are cleared or set.
+  Severity: bug. Batch: considered.
+  **Layman:** Renaming a contact may not stick after a Google sync; nobody has checked.
+  Kind: audit-fix.
+  Source: review-2026-12-12 lane D open question (google_sync.py:513).
+
+- 💭 [CL-0198] **Unverified: Google contacts with only an organisation may never be imported.**
+  Review type: Codebase.
+  google_sync.py:857-860 skips a person with no names entry, so a
+  company-only Google contact may be dropped. Needs a real Google account to
+  see what Google sends. Check: create an organisation-only contact on
+  Google and sync. Proof test: if confirmed, _upsert_person with an
+  organisations-only person creates a company.
+  Severity: bug. Batch: considered.
+  **Layman:** Company-only contacts in Google might never arrive in the app; nobody has checked.
+  Kind: audit-fix.
+  Source: review-2026-12-12 lane D open question (google_sync.py:857-860).
+
+- 📋 [CL-0199] **Add a headless-Chrome test harness so static/app.js fixes can be proven.**
+  Review type: Test.
+  No JavaScript test runner exists (CL-0073/CL-0084 recorded the gap). The
+  frontend verifier proved its JS findings by driving headless Chrome on a
+  small HTML page loading static/app.js. Fix: a pytest fixture doing that,
+  skipped when Chrome is absent, run in local CI. Proof test: one harness
+  test red on a seeded JS bug, green on fixed code.
+  Severity: other. Batch: FE-1.
+  **Layman:** The web page scripts have no automatic tests; this adds the tool needed to test them.
+  Kind: audit-fix.
+  Source: review-2026-12-12 RT 1.3 (no JS test runner); D method note.
+
+- 📋 [CL-0200] **Six sync tests would pass even if the "last synced" time were wiped.**
+  Review type: Test.
+  tests/test_two_way_sync.py:370, 618, 678, 690, 700, 714 assert only !=
+  '2020-01-01T00:00:00Z', which a NULL satisfies. Fix: one helper asserting
+  the baseline is not None and later than before. Proof test: with Step 3
+  mutated to write NULL the new tests fail.
+  Severity: other. Batch: TST-1.
+  **Layman:** Tests meant to prove sync remembers when it last ran would not notice if it forgot.
+  Kind: audit-fix.
+  Source: review-2026-12-12 RT-08.
+
+- 📋 [CL-0201] **The "sync never deletes on Google" test cannot fail.**
+  Review type: Test.
+  tests/test_two_way_sync.py:352-365 TestNoDeletions deletes a contact whose
+  link row cascades away, so no code has anything to delete. Fix: keep a
+  pending row or Google tombstone the sync could wrongly delete, then assert
+  deleteContact is never called. Proof test: injecting a deleteContact call
+  makes the new test fail.
+  Severity: other. Batch: TST-1.
+  **Layman:** A test meant to prove sync never deletes from Google would pass even if it did.
+  Kind: audit-fix.
+  Source: review-2026-12-12 RT-09.
+
+- 📋 [CL-0202] **No test drives the Disconnect button's route.**
+  Review type: Test.
+  routes/sync.py:136-140: no test posts to /sync/disconnect;
+  revoke_credentials is tested only directly. Fix: a route test: without a
+  CSRF token 403 and the token kept; with one (urlopen patched) redirect to
+  /sync, flash "Disconnected from Google.", token removed. Proof test: the
+  new test fails if the route stops revoking or drops the CSRF check.
+  Severity: other. Batch: TST-1.
+  **Layman:** The Disconnect-from-Google button has no automatic test.
+  Kind: audit-fix.
+  Source: review-2026-12-12 01 §1.3 (sync disconnect route).
+
+- 📋 [CL-0203] **The "update sets edited time" test cannot fail.**
+  Review type: Test.
+  tests/test_models.py:622: with update_contact not calling _mark_edited the
+  test still passes, since create already set the value. Fix: back-date
+  edited_at by SQL after create and assert update moves it. Proof test: red
+  under that mutation.
+  Severity: other. Batch: TST-1.
+  **Layman:** A test meant to prove edits are time-stamped would not notice if they were not.
+  Kind: audit-fix.
+  Source: review-2026-12-12 RT-10.
+
+- 📋 [CL-0204] **The sort-by-type test would pass if sorting were ignored.**
+  Review type: Test.
+  tests/test_routes.py:266 uses Acme (company) and Alice (individual), so
+  name, type and insert order agree. Fix: make the orders differ (company
+  Zed, individual Alice). Proof test: red when sort=type is ignored.
+  Severity: other. Batch: TST-1.
+  **Layman:** A sorting test passes by coincidence.
+  Kind: audit-fix.
+  Source: review-2026-12-12 RT-12.
+
+- 📋 [CL-0205] **Tag-link tests accept any matching text on the page.**
+  Review type: Test.
+  tests/test_tags.py:197, 284, 292 check b'tag=keep' in data or count >= 1;
+  test_union_default passes tags already unioned. Fix: parse the sort-header
+  and Next hrefs as test_back_navigation does; call merge_contacts without
+  tags for the default. Proof test: red when the tag is dropped from those
+  links or the union removed.
+  Severity: other. Batch: TST-1.
+  **Layman:** Some tag tests would pass even if the feature broke.
+  Kind: audit-fix.
+  Source: review-2026-12-12 RT-11.
+
+- 📋 [CL-0206] **Assorted test assertions are too loose to fail.**
+  Review type: Test.
+  test_routes.py:147, 530, 780; test_import_routes.py:210 (an or that is
+  nearly always true); test_frontend.py:45; test_back_navigation.py:123;
+  test_server_control.py:103; test_port.py:134, 145; test_browser.py:27;
+  test_models.py:919; test_importer.py:90-96. Fix: tighten each to the value
+  its name claims. Proof test: each red under a targeted mutation.
+  Severity: other. Batch: TST-1.
+  **Layman:** Several tests check too little to catch a real fault.
+  Kind: audit-fix.
+  Source: review-2026-12-12 RT-13, RT-14, RT-15.
+
+- 📋 [CL-0207] **The real restart and shutdown code, and most launcher, tray and browser failure paths, are never run by a test.**
+  Review type: Test.
+  server_control.py:79-112 returns early under PYTEST_CURRENT_TEST, so
+  sleep, spawn and os._exit never run. Also untested: browser.open_url
+  OSError fallback, launcher signal handlers, crash under LWSM_MANAGED,
+  frozen --google-auth, tray.run_tray. Fix: inject sleep/Popen/os._exit
+  fakes, delenv the guard. Proof test: each red against a mutated body.
+  Severity: other. Batch: TST-2.
+  **Layman:** The code that restarts or stops the app, and its failure handling, is never actually tested.
+  Kind: audit-fix.
+  Source: review-2026-12-12 RT-07; 01 §1.3 (launcher, tray, browser paths).
+
+- 📋 [CL-0208] **Several smaller code paths have no test.**
+  Review type: Test.
+  Untested: models.py:1266 merge 'not found'; LIKE escape beyond '%'
+  (test_models.py:416); server_control._is_within; tray._load_icon_image;
+  launcher._install_file_logging; secret-key mode 0600. To confirm:
+  multi-card vCard, bad upload extension, non-UTF-8 CSV. Fix: one small test
+  each. Proof test: each red on a mutated path.
+  Severity: other. Batch: TST-2.
+  **Layman:** Some smaller parts of the app have no automatic tests.
+  Kind: audit-fix.
+  Source: review-2026-12-12 01 §1.3 (remaining paths).
+
+- 📋 [CL-0209] **Remove or rewrite tests that are no longer needed.**
+  Review type: Test.
+  tests/test_models.py:317 test_count (its helper is gone) and :340;
+  tests/test_packaging.py:102 and tests/test_port.py:173 (superseded by
+  test_launcher_no_autoopen); tests/test_packaging.py:127 greps for a word a
+  comment would satisfy. Fix: delete, or parse real requirement lines. Proof
+  test: refactor; the covering tests still pass.
+  Severity: other. Batch: TST-2.
+  **Layman:** A few tests are leftovers that check nothing new.
+  Kind: refactor.
+  Source: review-2026-12-12 RT 1.1.
+
+- 📋 [CL-0210] **Merge repeated tests and shared fixtures.**
+  Review type: Test.
+  Repeats: test_models.py:526-535, 681-685, 759-764; test_photos.py:91, 173,
+  280; test_import_routes.py:79, 90; test_two_way_sync.py:188, 204;
+  test_port.py:53-63; test_tray.py with TestTrayStopper; app/db fixtures and
+  fake-server stubs copied across files. Fix: parametrize; move shared
+  fixtures to conftest. Proof test: refactor; suite green.
+  Severity: other. Batch: TST-2.
+  **Layman:** Several tests repeat each other and could be combined.
+  Kind: refactor.
+  Source: review-2026-12-12 RT 1.5.
+
+- 📋 [CL-0211] **Split tests that check several behaviours, and move misplaced ones.**
+  Review type: Test.
+  test_models.py:133, 194, 904; test_tags.py:234; test_routes.py:395 (merge
+  half asserts only 200); test_hardening.py:451; test_two_way_sync.py:188,
+  230, 838, 977; test_server_control.py:128, 146-248. Fix: one behaviour per
+  test; move launcher classes and route tests to their own modules. Proof
+  test: refactor; suite green.
+  Severity: other. Batch: TST-2.
+  **Layman:** Some tests check several things at once, so a failure is hard to read.
+  Kind: refactor.
+  Source: review-2026-12-12 RT 1.6.
+
+- 📋 [CL-0212] **Adding a setting needs three hand-kept lists that no test keeps in step.**
+  Review type: Debt.
+  settings.py:94-105 SETTINGS_VALIDATORS, SETTINGS_DEFAULTS and _ALLOWED
+  must agree; a key missing from the validators makes save fail "Unknown
+  setting"; tests/test_settings.py:150 checks only offered choices. Fix: a
+  test asserting the key sets are equal. Proof test: it fails if a key is
+  missing from either.
+  Severity: other. Batch: TST-2.
+  **Layman:** Adding a new setting is easy to get half right.
+  Kind: refactor.
+  Source: review-2026-12-12 04/RR-33.
+
+- 📋 [CL-0213] **A missing release download still publishes the release as a success.**
+  Review type: Debt.
+  .github/workflows/release.yml:62-65, 81-84, 98-102 upload without
+  if-no-files-found, and the release step (:143-150) lacks
+  fail_on_unmatched_files, so a missing file only warns. Fix:
+  if-no-files-found: error on all three; fail_on_unmatched_files: true.
+  Proof test: none (workflow YAML); actionlint stays clean.
+  Severity: other. Batch: DEP-1.
+  **Layman:** A release could go out missing one of its downloads without anyone being told.
+  Kind: fix.
+  Source: review-2026-12-12 RC-10; 02 lane G (release.yml:147).
+
+- 📋 [CL-0214] **Windows and macOS release builds use Python 3.12 with no recorded reason.**
+  Review type: Debt.
+  release.yml:76, :95 use 3.12 while CI tests 3.12-3.14 and the DESIGN §3
+  register says nothing is held. Fix: build on the newest matrix Python, or
+  add a §3 register row with the reason and a re-test trigger. Proof test:
+  none (workflow); a workflow_dispatch dry run builds both.
+  Severity: other. Batch: DEP-1.
+  **Layman:** The Windows and Mac downloads are built with an older Python than the rules allow, with no reason written down.
+  Kind: audit-fix.
+  Source: review-2026-12-12 RC-10; DEP Python in release builds; DESIGN §3 (F166 part).
+
+- 📋 [CL-0215] **The newest stable Python, 3.15, is not in the test matrix.**
+  Review type: Debt.
+  .github/workflows/ci.yml:35 and local-ci.sh:47 CI_PYTHONS stop at 3.14;
+  the suite passes on 3.15.1 (605). Fix: add 3.15 to both together and run
+  ./local-ci.sh. Proof test: none; local-ci.sh's matrix guard fails if only
+  one side changes.
+  Severity: other. Batch: DEP-1.
+  **Layman:** The newest Python is not tested, against the project rule to track latest.
+  Kind: audit-fix.
+  Source: review-2026-12-12 DEP Python CI matrix.
+
+- 📋 [CL-0216] **ruff is held at 0.16 although 0.17.7 passes cleanly.**
+  Review type: Debt.
+  requirements-dev.txt:5 ruff~=0.16.1 (a correct 0.x cap under DESIGN §3,
+  but behind latest); ruff check passes on 0.17.7. Fix: ruff~=0.17.7, so the
+  §3 register can stay empty. Proof test: scripts/gate.sh python, ruff step
+  green.
+  Severity: other. Batch: DEP-1.
+  **Layman:** A code-checking tool is one version behind for no reason.
+  Kind: audit-fix.
+  Source: review-2026-12-12 DEP ruff; DESIGN §3 (F166 part).
+
+- 📋 [CL-0217] **The SHA-pinned release action is two patches behind.**
+  Review type: Debt.
+  .github/workflows/release.yml:143 pins softprops/action-gh-release v3.0.3;
+  latest is v3.0.5. Fix: resolve v3.0.5's annotated tag to its commit SHA
+  and update the pin and its comment. Proof test: none; a workflow_dispatch
+  dry run.
+  Severity: other. Batch: DEP-1.
+  **Layman:** The tool that publishes releases is slightly out of date.
+  Kind: audit-fix.
+  Source: review-2026-12-12 DEP softprops/action-gh-release.
+
+- 📋 [CL-0218] **On main, a queued CI run is still cancelled when a newer push arrives.**
+  Review type: Debt.
+  .github/workflows/ci.yml:20-25: GitHub replaces a queued run in the same
+  concurrency group even with cancel-in-progress false (documented rule, not
+  run live); the comment says main is never cancelled. Fix: add
+  github.run_id to the group key for main and tags. Proof test: none
+  (workflow YAML).
+  Severity: other. Batch: DEP-1.
+  **Layman:** Some test runs on the main branch can be skipped without notice.
+  Kind: fix.
+  Source: review-2026-12-12 RC-27; 02 lane G (ci.yml:25).
+
+- 📋 [CL-0219] **The 100-column line limit is claimed but not enforced.**
+  Review type: Debt.
+  pyproject.toml selects only E4, E7, E9, so the line-length 100 is never
+  checked; about 12 lines exceed it (photos.py:191, routes/contacts.py:332,
+  google_sync.py:795, launcher.py:124, :146, tests). CLAUDE.md says ruff
+  enforces it. Fix: wrap them and add E501 to select. Proof test: ruff check
+  --select E501 clean.
+  Severity: other. Batch: DEP-1.
+  **Layman:** A tidiness rule the project says is checked is not actually checked.
+  Kind: audit-fix.
+  Source: review-2026-12-12 CC ruff E501 (A, B, C, E); 04.
+
+- 📋 [CL-0220] **Import is slow on big files: one commit per row.**
+  Review type: Codebase.
+  models.py:1134 and routes/import_export.py:144 commit each row: 2000 rows
+  took 4.54 s, so a 1 MiB CSV of ~15k rows would take ~35 s. Split between
+  commit and phone parsing unmeasured. Fix: profile; if commits dominate,
+  one transaction with a savepoint per row. Proof test: perf, time 2000 rows
+  before and after; import tests cover behaviour.
+  Severity: other. Batch: PERF-1.
+  **Layman:** Importing a large file takes much longer than it needs to.
+  Kind: perf.
+  Source: review-2026-12-12 RC-32 (models.py:1134); lane P1.
+
+- 📋 [CL-0221] **Sync talks to Google one contact at a time.**
+  Review type: Codebase.
+  google_sync.py:652-674 creates, :579/:679-682 gets and updates, :363-369
+  downloads photos one by one; DESIGN §7 targets 1000 contacts in under 10
+  s. Unmeasured. Fix: measure with a counting fake; then People API batch
+  create/update, keeping per-contact errors. Proof test: a 200-contact first
+  sync makes at most ceil(200/batch) create calls.
+  Severity: other. Batch: PERF-1.
+  **Layman:** A first sync with many contacts may be slow.
+  Kind: perf.
+  Source: review-2026-12-12 RC-29; lane P1.
+
+- 📋 [CL-0222] **run.sh runs pip several times on every launch.**
+  Review type: Codebase.
+  run.sh:43-57 runs pip list, pip install --dry-run and small
+  per-requirement checks, about 1.2 s on every launch, even one that only
+  opens the browser. Fix: skip the sync when requirements.txt and the
+  interpreter are unchanged since the last good sync (stamp file). Proof
+  test: a second run with an unchanged stamp calls no pip.
+  Severity: other. Batch: PERF-1.
+  **Layman:** Starting from source waits about a second on package checks every time.
+  Kind: perf.
+  Source: review-2026-12-12 RC-31; perf P1 (run.sh:54).
+
+- 📋 [CL-0223] **Card view forces a page reflow for every card.**
+  Review type: Codebase.
+  static/app.js:395-404 reads each card's height then writes its position in
+  one loop: 200 cards took 162-208 ms; reading all first then writing took
+  73 ms. Fix: read heights into an array, then write; same for the
+  Duplicates tbodies. Proof test: refactor; harness asserts card positions
+  unchanged.
+  Severity: other. Batch: PERF-1.
+  **Layman:** Card view lays out more slowly than it needs to.
+  Kind: perf.
+  Source: review-2026-12-12 RC-30; RC-F/P2 (app.js:399).
+
+- 📋 [CL-0224] **Each list row carries its own hidden favourite form, 14% of the page.**
+  Review type: Codebase.
+  templates/contacts.html:150-158 and _macros.html:57: at 200 rows the fav
+  forms are 65,784 of 467,783 bytes. Fix: make the star a button with
+  name/value and formaction on #bulk-form (already carries CSRF and ref).
+  Proof test: favourite toggle tests stay green; a new test finds no
+  fav-<id> forms in the list.
+  Severity: other. Batch: PERF-1.
+  **Layman:** The contacts page is bigger than it needs to be.
+  Kind: optimize.
+  Source: review-2026-12-12 RC-32 (part); RC-P2 (contacts.html:153).
+
+- 📋 [CL-0225] **An unknown ?sort= value sorts by name but marks no column.**
+  Review type: Debt.
+  routes/contacts.py:203-204 falls back to name order but passes the raw
+  value to the template, so no header shows aria-sort or an arrow. Fix:
+  normalise sort to a known key before rendering. Proof test: GET
+  /contacts?sort=bogus marks the Name column.
+  Severity: other. Batch: RD-1.
+  **Layman:** A strange link can show a sorted list with no sign of how it is sorted.
+  Kind: review-fix.
+  Source: review-2026-12-12 04/RR-25.
+
+- 📋 [CL-0226] **The field-length check is written twice, in the model and the form.**
+  Review type: Debt.
+  models.py:926-933 and routes/contacts.py:138-145 repeat the length rule.
+  Fix: one helper used by both. Do it after the BUG-3 note/merge fixes.
+  Proof test: refactor; existing validation tests.
+  Severity: other. Batch: RD-1.
+  **Layman:** The same rule lives in two places and could drift apart.
+  Kind: refactor.
+  Source: review-2026-12-12 04/RR-01.
+
+- 📋 [CL-0227] **create_app imports models locally for no reason.**
+  Review type: Debt.
+  app.py:59 imports backfill_lookup inside create_app, but app.py:19 already
+  imports from models. Fix: import it at the top. Proof test: refactor;
+  start-up tests.
+  Severity: other. Batch: RD-1.
+  **Layman:** A small oddity that makes a reader wonder if something breaks.
+  Kind: refactor.
+  Source: review-2026-12-12 04/RR-23.
+
+- 📋 [CL-0228] **The phone-region lookup is written twice.**
+  Review type: Debt.
+  settings.py:136-139 repeats models.py:107-110 (query and default);
+  _stored_region's docstring says it exists to stop such drift. Fix: one
+  reader in settings.py that models calls. Proof test: refactor; settings
+  and region tests.
+  Severity: other. Batch: RD-1.
+  **Layman:** The same lookup lives in two places.
+  Kind: refactor.
+  Source: review-2026-12-12 04/RR-26.
+
+- 📋 [CL-0229] **The letter filter builds identical SQL in both branches.**
+  Review type: Debt.
+  models.py:223-232: the # and A-Z branches append the same condition and
+  differ only in the bound value. Fix: compute the value, append once. Proof
+  test: refactor; letter-filter tests.
+  Severity: other. Batch: RD-1.
+  **Layman:** Code is longer than it needs to be.
+  Kind: refactor.
+  Source: review-2026-12-12 04/RR-27.
+
+- 📋 [CL-0230] **The company-or-person rule is written twice, in the vCard and Google importers.**
+  Review type: Debt.
+  vcard.py:178-179 and google_sync.py:874-876 both say an organisation
+  without a personal name is a company (vCard adds KIND). Fix: one helper,
+  e.g. models.classify_contact_type(org, has_personal_name, kind=None); do
+  it after the BUG-5 company fix. Proof test: refactor; TestCompanyDetection
+  and test_vcard.py.
+  Severity: other. Batch: RD-1.
+  **Layman:** The same rule lives in two places.
+  Kind: refactor.
+  Source: review-2026-12-12 04/RR-37 (A, B).
+
+- 📋 [CL-0231] **vcard.emit() is used only by tests.**
+  Review type: Debt.
+  vcard.py:87-90: grep finds emit( only in tests/test_vcard.py; the route
+  uses iter_emit. Fix: move it into the test file (update
+  tests/test_vcard.py in the same commit), or document it as a test helper.
+  Proof test: refactor; tests/test_vcard.py passes.
+  Severity: other. Batch: RD-1.
+  **Layman:** Production code carries a function only the tests use.
+  Kind: refactor.
+  Source: review-2026-12-12 04/RR-43; E cross-reference.
+
+- 📋 [CL-0232] **delete_photo repeats what _remove_quietly does.**
+  Review type: Debt.
+  photos.py:252-256 hand-rolls the try/except FileNotFoundError that
+  _remove_quietly (:131) already holds. Fix: call _remove_quietly for both
+  paths. Proof test: refactor; tests/test_photos.py.
+  Severity: other. Batch: RD-1.
+  **Layman:** Repeated code.
+  Kind: refactor.
+  Source: review-2026-12-12 04/RR-44.
+
+- 📋 [CL-0233] **Photo temp-file names use the raw contact id without the int() guard.**
+  Review type: Debt.
+  photos.py:185, :213 build the _atomic_write prefix from contact_id
+  directly, while the path helpers (:114-116) force int(); safe only because
+  callers pass ints. Fix: int(contact_id) in both prefixes. Proof test:
+  refactor; photo tests.
+  Severity: other. Batch: RD-1.
+  **Layman:** A safety check is applied in one place but not its neighbour.
+  Kind: review-fix.
+  Source: review-2026-12-12 04/RR-45.
+
+- 📋 [CL-0234] **vCard _param_value silently fails for a lower-case key.**
+  Review type: Debt.
+  vcard.py:223 compares p.upper() with key + '=', so a lower-case key
+  returns None; all callers pass upper case today. Fix: upper-case key
+  inside the function. Proof test: _param_value(['charset=x'], 'charset') ==
+  'x'.
+  Severity: other. Batch: RD-1.
+  **Layman:** A hidden trap for whoever calls this next.
+  Kind: review-fix.
+  Source: review-2026-12-12 04/RR-42.
+
+- 📋 [CL-0235] **INV-n labels in models.py and vcard.py do not say which spec they mean.**
+  Review type: Debt.
+  models.py:604, 810, 963, 1014, 1120, 1252, 1280 and vcard.py:248 cite INV
+  numbers that exist in several specs. Fix: name the spec at each use, or
+  once per module with a map. Proof test: none (comments).
+  Severity: other. Batch: RD-2.
+  **Layman:** Code comments point to rules without saying where the rules are written.
+  Kind: doc-fix.
+  Source: review-2026-12-12 04/RR-09.
+
+- 📋 [CL-0236] **The migration 004 comment says the mapping is a dict; it is a list.**
+  Review type: Debt.
+  migrations/004_import_profiles.sql:7 says JSON {source_header: target};
+  save_import_profile stores a list (CL-0097). schema_version records
+  filenames only, so the edit is safe. Fix: 'list of targets in header order
+  (older rows: dict)'. Proof test: none (comment).
+  Severity: other. Batch: RD-2.
+  **Layman:** A comment describes the old data format.
+  Kind: doc-fix.
+  Source: review-2026-12-12 04/RR-28.
+
+- 📋 [CL-0237] **models.py comments: favourites-first sort unexplained, and one sentence written twice.**
+  Review type: Debt.
+  models.py:290 sorts favourites first with no comment naming the rule (it
+  lives only in the favourites spec); models.py:618-621 repeats the same
+  sentence about _BIRTHDAY_RE. Fix: one-line comment naming the rule and
+  spec; keep one copy of the sentence. Proof test: none (comments).
+  Severity: other. Batch: RD-2.
+  **Layman:** A reader may undo an intended sort order, and a comment repeats itself.
+  Kind: doc-fix.
+  Source: review-2026-12-12 04/RR-29, 04/RR-30.
+
+- 📋 [CL-0238] **config.py comments describe past behaviour.**
+  Review type: Debt.
+  config.py:68-71 and :182-185 say "the previous behaviour", "unchanged
+  behaviour", "previously it was an unhandled ValueError". Fix: state the
+  current rule only. Proof test: none (comments).
+  Severity: other. Batch: RD-2.
+  **Layman:** Comments talk about history instead of what the code does now.
+  Kind: doc-fix.
+  Source: review-2026-12-12 04/RR-31.
+
+- 📋 [CL-0239] **vcard.py docstrings: _split_structured understates its use and _escape is mostly history.**
+  Review type: Debt.
+  vcard.py:67 says _split_structured is only for N, but ADR (:188) uses it
+  too; vcard.py:33-39 tells a nine-line story that hides the rule 'fold CR
+  to LF before escaping newlines'. Fix: 'structured values (N, ADR)'; state
+  the order rule in one sentence. Proof test: none (comments).
+  Severity: other. Batch: RD-2.
+  **Layman:** Two comments in the contact-file code are misleading or buried in history.
+  Kind: doc-fix.
+  Source: review-2026-12-12 04/RR-40, 04/RR-41.
+
+- 📋 [CL-0240] **The resources.py docstring lists the wrong resources.**
+  Review type: Debt.
+  resources.py:11 omits packaging/icon.png, which tray.py:33 loads through
+  resource_path. Fix: drop the list or add packaging/. Proof test: none
+  (comment).
+  Severity: other. Batch: RD-2.
+  **Layman:** A comment is out of date.
+  Kind: doc-fix.
+  Source: review-2026-12-12 04/RR-53 (A, C).
+
+- 📋 [CL-0241] **google_sync.py docstrings: is_authenticated hides its network call, SyncResult's is history.**
+  Review type: Debt.
+  google_sync.py:103 is_authenticated has no docstring yet refreshes over
+  the network, rewrites token.json and returns True on an outage; :31-32
+  SyncResult says it 'replaces the old (count, error) tuple'. Fix: document
+  the refresh, rewrite and outage rule (name kept, specs cite it); 'Outcome
+  of one two-way sync; read by attribute.' Proof test: none (comments).
+  Severity: other. Batch: RD-3.
+  **Layman:** Two comments in the sync code hide what it really does.
+  Kind: doc-fix.
+  Source: review-2026-12-12 04/RR-10, 04/RR-39.
+
+- 📋 [CL-0242] **The "missing write permission" handling in sync is written twice.**
+  Review type: Debt.
+  google_sync.py:668-672 and :721-725 are the same four lines; only the
+  leave_pending rows differ, with no comment why. Fix: one helper
+  _stop_on_scope_denied(result, rows). Proof test: refactor; scope-denied
+  tests in test_two_way_sync.py.
+  Severity: other. Batch: RD-3.
+  **Layman:** Repeated code that could drift apart.
+  Kind: refactor.
+  Source: review-2026-12-12 04/RR-34.
+
+- 📋 [CL-0243] **The pull's two error branches repeat the same lines.**
+  Review type: Debt.
+  google_sync.py:324-327 and :329-332 hold the same four lines. Fix: one
+  except Exception with the expired-token check first. Proof test: refactor;
+  TestMidPaginationPreservesPages.
+  Severity: other. Batch: RD-3.
+  **Layman:** Repeated code.
+  Kind: refactor.
+  Source: review-2026-12-12 04/RR-35.
+
+- 📋 [CL-0244] **_upsert_person reuses variable names for different things.**
+  Review type: Debt.
+  google_sync.py:866 and :925 use value for a phone and then a birthday;
+  :869 and :935 compute org_name twice. Fix: reuse org_name from :869;
+  rename the phone variable raw_phone. Proof test: refactor; pull tests.
+  Severity: other. Batch: RD-3.
+  **Layman:** Confusing names in the sync code.
+  Kind: refactor.
+  Source: review-2026-12-12 04/RR-36.
+
+- 📋 [CL-0245] **The three Google-mapped field names are listed by hand in several places.**
+  Review type: Debt.
+  google_sync.py:895 (SQL IN list), :531-548, :916-937 and vcard.py:24
+  _STANDARD_FIELDS repeat birthday, address, organization. Fix: one
+  constant, e.g. models.GOOGLE_MAPPED_FIELDS, used by the SQL placeholders
+  and vcard. Proof test: refactor;
+  TestPullReplacesDifferentlyCasedLocalFields.
+  Severity: other. Batch: RD-3.
+  **Layman:** The same list lives in several places.
+  Kind: refactor.
+  Source: review-2026-12-12 04/RR-38 (part not closed by CL-0114).
+
+- 📋 [CL-0246] **launcher.main is one 138-line function that writes the exit-code rule three times.**
+  Review type: Debt.
+  launcher.py:92-229; three copies (:202, :223, :229) of
+  server_thread.join(); return 1 if crashed.is_set() else 0. Fix: a
+  _wait_and_exit_code helper; pull port hand-off and signal setup into small
+  functions; main() stays the tested entry. Do after BUG-6. Proof test:
+  refactor; launcher test files.
+  Severity: other. Batch: RD-4a.
+  **Layman:** The start-up code is one long function that is hard to change safely.
+  Kind: refactor.
+  Source: review-2026-12-12 04/RR-06, 04/RR-49.
+
+- 📋 [CL-0247] **launcher.py comments are wrong or bury their rule.**
+  Review type: Debt.
+  launcher.py:6 item 2 holds only when PORT is unset; :178-180 says Ctrl-C
+  calls shutdown(), but pystray resets SIGINT (pystray/_util/gtk.py:90), so
+  on the tray path it does not; :123-134 hides the rule in a story. Fix:
+  correct each; say the handlers cover the headless path and SIGTERM. Proof
+  test: none (comments).
+  Severity: other. Batch: RD-4a.
+  **Layman:** Comments in the start-up code say the wrong thing.
+  Kind: doc-fix.
+  Source: review-2026-12-12 04/RR-03, 04/RR-07, 04/RR-08; 02 lane E.
+
+- 📋 [CL-0248] **tray.py: a wrong delay comment, and a call into another class's private _attach.**
+  Review type: Debt.
+  tray.py:41 says there is no delay, but the 0.4 s flush
+  (server_control.py:99) still runs; tray.py:83 calls another class's
+  _attach. Fix: correct the comment; make _attach public. Proof test:
+  refactor; test_tray.py and test_tray_stops_with_server.py.
+  Severity: other. Batch: RD-4a.
+  **Layman:** A tray comment is wrong and one piece reaches into another's internals.
+  Kind: refactor.
+  Source: review-2026-12-12 04/RR-50, 04/RR-59.
+
+- 📋 [CL-0249] **The model-edit hook comment says it fires only on model files.**
+  Review type: Debt.
+  .claude/hook-on-model-edit.sh:5-6 says models only, but :28 also fires on
+  db.py. Fix: name db.py in the comment. Proof test: none (comment).
+  Severity: other. Batch: RD-4a.
+  **Layman:** A helper script comment is out of date.
+  Kind: doc-fix.
+  Source: review-2026-12-12 04/RR-52.
+
+- 📋 [CL-0250] **Two copies of the "download and check the checksum" step have drifted apart.**
+  Review type: Debt.
+  packaging/wine-setup.sh:23-33 and build-linux.sh:52-60 fetch_verify differ
+  (-m 300/exit vs -m 120/return). Same sitting: comments at wine-setup.sh:8
+  (version copied beside PYVER) and build-linux.sh:14 (bare hash). Fix: one
+  sourced packaging/fetch-verify.sh; fix both comments. Proof test:
+  refactor; packaging tests.
+  Severity: other. Batch: RD-4b.
+  **Layman:** Two copies of a download step have drifted apart.
+  Kind: refactor.
+  Source: review-2026-12-12 04/RR-02, 04/RR-54, 04/RR-55.
+
+- 📋 [CL-0251] **The PyInstaller spec hides its rule in a dated story and excludes pytest without saying why.**
+  Review type: Debt.
+  packaging/contact-list.spec:50-78 is a 28-line incident comment hiding the
+  rule; :106 excludes=['pytest'] has no reason. Fix: state the rule first,
+  move the story to the roadmap item; one-line why for the exclude. Proof
+  test: none (comments).
+  Severity: other. Batch: RD-4b.
+  **Layman:** A build file hides why it does what it does.
+  Kind: doc-fix.
+  Source: review-2026-12-12 04/RR-57, 04/RR-58.
+
+- 📋 [CL-0252] **The list of GI namespaces is kept by hand in three build files.**
+  Review type: Debt.
+  packaging/build-linux.sh:20, packaging/contact-list.spec:30-40 and
+  release.yml:47-52 each list them; only the spec points back. Fix: make
+  each copy point at the others (or source one list). Proof test: refactor;
+  packaging tests.
+  Severity: other. Batch: RD-4b.
+  **Layman:** The same list lives in three build files.
+  Kind: refactor.
+  Source: review-2026-12-12 04/RR-51.
+
+- 📋 [CL-0253] **release.yml cites "spec §6.1" without naming the spec.**
+  Review type: Debt.
+  .github/workflows/release.yml:57 comment says spec §6.1 with no file. Fix:
+  name the spec file. Proof test: none (comment).
+  Severity: other. Batch: RD-4b.
+  **Layman:** A comment points to a rule without saying where it is.
+  Kind: doc-fix.
+  Source: review-2026-12-12 04/RR-56.
+
+- 📋 [CL-0254] **run.sh name normalisation looks like a typo and has no comment.**
+  Review type: Debt.
+  run.sh:45, :48 use tr 'A-Z_.' 'a-z--', which is PEP 503 name
+  normalisation. Fix: one-line comment saying so. Proof test: none
+  (comment).
+  Severity: other. Batch: RD-4b.
+  **Layman:** A line in the start script looks like a mistake but is correct.
+  Kind: doc-fix.
+  Source: review-2026-12-12 04/RR-61.
+
+- 📋 [CL-0255] **local-ci.sh hides two special cases.**
+  Review type: Debt.
+  local-ci.sh:98 failures=0 resets only a child's copy; :55 breaks without a
+  message if the matrix stops being a one-line list. Fix: comment the first;
+  make the second fail with a clear message. Proof test: none for the
+  comment; the guard message shows on a two-line list.
+  Severity: other. Batch: RD-4b.
+  **Layman:** The local check script has two traps for whoever edits it.
+  Kind: doc-fix.
+  Source: review-2026-12-12 04/RR-62, 04/RR-63.
+
+- 📋 [CL-0256] **find-python.sh needs callers to cd first and does not say so.**
+  Review type: Debt.
+  packaging/find-python.sh:8 uses a relative path. Fix: resolve it from the
+  script's own folder, or state the rule. Proof test: refactor; packaging
+  tests.
+  Severity: other. Batch: RD-4b.
+  **Layman:** A build helper only works from one folder, silently.
+  Kind: doc-fix.
+  Source: review-2026-12-12 04/RR-64.
+
+- 📋 [CL-0257] **pre-push: a sentinel string in a file list, and a docs-only list with no pointer to ci.yml.**
+  Review type: Debt.
+  .githooks/pre-push:85 stores a sentinel in a file-list variable; :93's
+  docs-only list must match ci.yml paths-ignore but says nothing. Fix: a
+  separate flag variable; a comment naming ci.yml (and one back). Proof
+  test: refactor; hook tests from BUG-7.
+  Severity: other. Batch: RD-4b.
+  **Layman:** The pre-push check has two traps for whoever edits it.
+  Kind: doc-fix.
+  Source: review-2026-12-12 04/RR-65; 04/RR-60 (pre-push part).
+
+- 📋 [CL-0258] **Header CSS: a rule that does nothing, blur behind opaque backgrounds, and the dark-theme list kept in three places.**
+  Review type: Debt.
+  static/style.css:195-198 repeat :183; backdrop-filter (:189) shows only on
+  the auto-dark background (:193); badge, scrollbar and header each list the
+  dark themes by hand (:35-76, :528-534, :1095-1116). Fix: delete the no-op;
+  move the blur to the auto-dark rule; one shared selector list. Proof test:
+  refactor; style scrapes.
+  Severity: other. Batch: RD-5.
+  **Layman:** The page styles have leftover and repeated rules.
+  Kind: refactor.
+  Source: review-2026-12-12 04/RR-04; RC-32 (style.css:189).
+
+- 📋 [CL-0259] **Mobile and card-view table rules are two copies that can drift.**
+  Review type: Debt.
+  static/style.css:1059-1080 and :1150-1210 repeat the td::before label,
+  .td-check/.td-icon and stacked-row rules. Not covered by CL-0106. Fix: one
+  shared selector list. Do after CL-0106 (FE-1). Proof test: refactor; style
+  scrapes and the headless card-view check.
+  Severity: other. Batch: RD-5.
+  **Layman:** Two copies of the same layout rules could drift apart.
+  Kind: refactor.
+  Source: review-2026-12-12 04/RR-05.
+
+- 📋 [CL-0260] **A .card-title style rule is dead, but two documents name it.**
+  Review type: Debt.
+  static/style.css:545-555: nothing uses .card-title; page-construction spec
+  :158 and DESIGN.md:669 name it. Fix: delete the rule and both mentions in
+  one commit. Proof test: refactor; style scrapes and check-doc-facts.
+  Severity: other. Batch: RD-5.
+  **Layman:** An unused style rule is still described in the documents.
+  Kind: refactor.
+  Source: review-2026-12-12 04/RR-11.
+
+- 📋 [CL-0261] **History comments in style.css describe rules that are gone.**
+  Review type: Debt.
+  static/style.css:1212-1219 and :1230-1232 talk about rules 'that used to
+  live here'. Fix: cut to what is true now. Proof test: none (comments).
+  Severity: other. Batch: RD-5.
+  **Layman:** Comments describe code that no longer exists.
+  Kind: doc-fix.
+  Source: review-2026-12-12 04/RR-13.
+
+- 📋 [CL-0262] **Card-view numbers in app.js must match the CSS by hand.**
+  Review type: Debt.
+  static/app.js:359-360 CARD_GAP = 14 and CARD_MIN = 240 copy
+  style.css:1170-1171 with no pointer back. Fix: read them from CSS custom
+  properties, or add a comment in style.css naming app.js. Proof test:
+  refactor; harness card layout unchanged.
+  Severity: other. Batch: RD-5.
+  **Layman:** Two numbers must be kept in step by hand.
+  Kind: refactor.
+  Source: review-2026-12-12 04/RR-21.
+
+- 📋 [CL-0263] **Name and Type header cells are two hand copies of the sort-link logic.**
+  Review type: Debt.
+  templates/contacts.html:102-105 repeat next_dir, aria-sort and the arrow.
+  Fix: one sort_th(label, key) macro. Proof test: refactor; list sort tests.
+  Severity: other. Batch: RD-6.
+  **Layman:** The same template logic is written twice.
+  Kind: refactor.
+  Source: review-2026-12-12 04/RR-19.
+
+- 📋 [CL-0264] **Duplicates page: three hand copies of the group card, and a hard-coded path.**
+  Review type: Debt.
+  templates/duplicates.html:33-67 name/email/phone cards differ only in
+  title, icon and column; the name card inlines an SVG. :25 hard-codes
+  /contacts/duplicates. Fix: loop over (key, title, icon); add a person icon
+  to _macros.html; url_for('contacts.duplicates'). Proof test: refactor;
+  duplicates tests.
+  Severity: other. Batch: RD-6.
+  **Layman:** The Duplicates page repeats itself three times.
+  Kind: refactor.
+  Source: review-2026-12-12 04/RR-20, 04/RR-16.
+
+- 📋 [CL-0265] **The confirm handler has unstated special cases.**
+  Review type: Debt.
+  static/app.js:99-117: form.submit() drops the clicked button's name/value
+  and formaction (none of the four data-confirm buttons use them yet); var
+  self shadows window.self. Fix: rename to button; use
+  form.requestSubmit(button), or comment the limit. Proof test: harness case
+  submits the button's value.
+  Severity: other. Batch: RD-6.
+  **Layman:** A later change to a confirm button could silently lose data.
+  Kind: refactor.
+  Source: review-2026-12-12 04/RR-17; 04 tool gap app.js:102.
+
+- 📋 [CL-0266] **The main app.js block bundles seven features, so one early error disables them all.**
+  Review type: Debt.
+  static/app.js:6-419: flash, modal, shortcuts, hamburger, bulk select,
+  recently-viewed and card layout share one function; :278-282 admits the
+  failure mode. Fix: per-feature blocks, modal and bulk select sharing
+  askConfirm. Do after FE-2. Proof test: refactor; harness cases plus
+  ESLint.
+  Severity: other. Batch: RD-6.
+  **Layman:** One small script error can switch off several page features at once.
+  Kind: refactor.
+  Source: review-2026-12-12 04/RR-18; extends CL-0048.
+
+- 📋 [CL-0267] **settings.html loops over a variable it never uses.**
+  Review type: Debt.
+  templates/settings.html:73 for key, pattern in date_formats.items() never
+  uses pattern. Fix: loop over keys. Proof test: refactor; settings render
+  tests.
+  Severity: other. Batch: RD-6.
+  **Layman:** A small leftover in a page template.
+  Kind: refactor.
+  Source: review-2026-12-12 04 tool gap (settings.html:73).
+
+- 📋 [CL-0268] **base.html guards a value that is always present.**
+  Review type: Debt.
+  templates/base.html:23 tests contact_count is defined, though app.py:161
+  always supplies it and the footer (:51) does not guard. Fix: drop is
+  defined. Proof test: refactor; render tests.
+  Severity: other. Batch: RD-6.
+  **Layman:** A small leftover in a page template.
+  Kind: refactor.
+  Source: review-2026-12-12 04/RR-15.
+
+- 📋 [CL-0269] **The merge page action row uses .actions inside a form, where the spec says .form-actions.**
+  Review type: Codebase.
+  templates/merge.html:98 is inside the form at :102; page-construction spec
+  :241-242 requires .form-actions there (§8 says no structural change; note
+  it in one line). Fix: change the class. Proof test: the merge preview test
+  asserts class form-actions.
+  Severity: other. Batch: RD-6.
+  **Layman:** One page does not follow the layout rules the others use.
+  Kind: review-fix.
+  Source: review-2026-12-12 RC-28 (part); RC-F (merge.html:98).
+
+- 📋 [CL-0270] **README promises "multiple emails and phones", but a contact holds one of each.**
+  Review type: Document.
+  README.md:19; templates/contact_form.html:57, :66 have one email and one
+  phone input; extra values live only as custom fields Email 2/Phone 2 made
+  by merge or import. Fix: reword to an email, a phone, and custom fields
+  for more. Proof test: none (doc).
+  Severity: other. Batch: DOC-1.
+  **Layman:** The README says you can enter several emails and phones, but the form has room for one of each.
+  Kind: doc-fix.
+  Source: review-2026-12-12 VD-02; 05b set-aside (README.md:19).
+
+- 📋 [CL-0271] **README says everything is "a single file" and never says how to back up.**
+  Review type: Document.
+  README.md:9 contradicts :71-72 (photos folder, token and secret key are
+  separate, config.py:249); no backup word in README or DESIGN. Fix: say one
+  database file plus a photos folder and settings beside it, and name what
+  to copy to back up or move. Proof test: none (doc).
+  Severity: other. Batch: DOC-1.
+  **Layman:** The README does not tell you how to back up your contacts.
+  Kind: doc-fix.
+  Source: review-2026-12-12 05b/RR-07, 05b/RR-09.
+
+- 📋 [CL-0272] **README gives the data folder only as ~/.config/... and leaves the Google credentials steps vague.**
+  Review type: Document.
+  README.md:71-72, :145-148: config.py:13 uses ~/.config/contact-list on
+  every OS; README never names the Windows/macOS place, that it appears on
+  first run, the rename to credentials.json, or the consent-screen/test-user
+  step (console detail unverified). Fix: add those. Proof test: none (doc).
+  Severity: other. Batch: DOC-1.
+  **Layman:** Windows and Mac users cannot easily find their data, and Google setup steps are incomplete.
+  Kind: doc-fix.
+  Source: review-2026-12-12 05b/RR-01, 05b/RR-02, 05b/RR-05.
+
+- 📋 [CL-0273] **README source-run and local-CI steps assume Linux and unnamed tools.**
+  Review type: Document.
+  README.md:89, :120, :172-174: local-ci.sh needs uv and extra Pythons
+  (local-ci.sh:11-19), not named; source steps are Linux-only with no
+  statement. Fix: say source-run is documented for Linux; name uv and the
+  Python versions; say npm ci is optional for ESLint. Proof test: none
+  (doc).
+  Severity: other. Batch: DOC-1.
+  **Layman:** Developer steps in the README leave out tools you need.
+  Kind: doc-fix.
+  Source: review-2026-12-12 05b/RR-03, 05b/RR-04.
+
+- 📋 [CL-0274] **README configuration table uses an unexplained term and gives no way to set variables for the downloaded app.**
+  Review type: Document.
+  README.md:127-135: LWSM_MANAGED and 'external process manager' are defined
+  nowhere; a double-clicked app has no obvious way to set an environment
+  variable. Fix: define the term in a clause; say these are for advanced or
+  managed launches and how to set one, or that the download reads only the
+  Settings page. Proof test: none (doc).
+  Severity: other. Batch: DOC-1.
+  **Layman:** The settings table in the README uses jargon and does not say how to use it.
+  Kind: doc-fix.
+  Source: review-2026-12-12 05b/RR-06, 05b/RR-10.
+
+- 📋 [CL-0275] **README does not say how to quit or restart without the tray, or how to update.**
+  Review type: Document.
+  README.md:61, :81: the Settings page has Restart and Shutdown
+  (DESIGN.md:489) but the tray-failure text omits them; the update path is
+  unstated (migrations keep data; end to end unverified). Fix: one sentence
+  each. Proof test: none (doc).
+  Severity: other. Batch: DOC-1.
+  **Layman:** The README does not explain how to stop, restart or update the app without the tray icon.
+  Kind: doc-fix.
+  Source: review-2026-12-12 05b/RR-11, 05b/RR-12.
+
+- 📋 [CL-0276] **README is silent on what a Google deletion does to a contact you did not edit.**
+  Review type: Document.
+  README.md:159-160 covers a Google-deleted contact you edited here, not an
+  unedited one. Fix: read google_sync.py tombstone handling (about :634,
+  :727) and add the sentence. Proof test: none (doc).
+  Severity: other. Batch: DOC-1.
+  **Layman:** The README does not say what happens to a contact deleted in Google.
+  Kind: doc-fix.
+  Source: review-2026-12-12 05b/RR-13.
+
+- 📋 [CL-0277] **README project layout leaves out most modules.**
+  Review type: Document.
+  README.md Project layout: routes/merge.py, browser.py, importer.py,
+  phoneutil.py, photos.py, server_control.py, tray.py and vcard.py are
+  missing. Fix: add them, or label the list main files. Proof test: none
+  (doc).
+  Severity: other. Batch: DOC-1.
+  **Layman:** The README map of the code is incomplete.
+  Kind: doc-fix.
+  Source: review-2026-12-12 05a/C1.
+
+- 📋 [CL-0278] **The DESIGN file tree is badly out of date.**
+  Review type: Document.
+  DESIGN.md §5 Architecture tree lists 2 migrations (12 exist), 2 route
+  modules (5), 2 test files (20+), and none of launcher, tray, vcard,
+  importer, photos, settings, server_control. Fix: regenerate it, or point
+  to README's layout. Proof test: none (doc).
+  Severity: other. Batch: DOC-2.
+  **Layman:** The design document shows an old map of the code.
+  Kind: doc-fix.
+  Source: review-2026-12-12 02 note (DESIGN.md:442); 05b set-aside.
+
+- 📋 [CL-0279] **DESIGN header still says Version 1.0 Draft, and its version plan is out of step.**
+  Review type: Document.
+  DESIGN.md:3-5 says Version 1.0, Status Draft while APP_VERSION is 1.3.0
+  and §8.3 says shipped; the approval line says 'before implementation
+  begins'; :703-713 maps v1.1/v1.2/v2.0 to features already shipped. Fix:
+  set version and status, make approval a standing rule, point the plan at
+  CHANGELOG. Proof test: none (doc).
+  Severity: other. Batch: DOC-2.
+  **Layman:** The design document looks like an unapproved draft of an old version.
+  Kind: doc-fix.
+  Source: review-2026-12-12 05a/F5, 05a/F6; 05b set-aside.
+
+- 📋 [CL-0280] **A DESIGN security table row is split by an unescaped pipe.**
+  Review type: Document.
+  DESIGN.md:467: the code span containing '| e' splits the row into 3 cells
+  under a 2-cell header. Fix: escape the pipe or say 'the e filter'. Proof
+  test: none (doc); check-doc-facts clean.
+  Severity: other. Batch: DOC-2.
+  **Layman:** A table in the design document displays wrongly.
+  Kind: doc-fix.
+  Source: review-2026-12-12 05c/F1.
+
+- 📋 [CL-0281] **DESIGN testing standards contradict themselves on SQLite in tests.**
+  Review type: Document.
+  DESIGN.md §11 says unit tests use file-based SQLite, then real in-memory
+  databases. Fix: read tests/conftest.py and make both bullets say what it
+  does. Proof test: none (doc).
+  Severity: other. Batch: DOC-2.
+  **Layman:** The design document gives two different answers about test databases.
+  Kind: doc-fix.
+  Source: review-2026-12-12 05b set-aside (DESIGN.md:680 vs :682).
+
+- 📋 [CL-0282] **DESIGN cites a push rule in CLAUDE.md that the project CLAUDE.md does not contain.**
+  Review type: Document.
+  DESIGN.md:234 says CLAUDE.md's push rule exempts a security fix; the
+  project CLAUDE.md names no such exemption (it is a global rule). Fix: say
+  'the global push rule', or state the project rule that local CI runs
+  before every push. Proof test: none (doc).
+  Severity: other. Batch: DOC-2.
+  **Layman:** The design document points to a rule in the wrong file.
+  Kind: doc-fix.
+  Source: review-2026-12-12 05b set-aside (DESIGN.md:234).
+
+- 📋 [CL-0283] **The sync spec promises lists of skipped and conflicting contacts that were never built.**
+  Review type: Document.
+  docs/specs/2026-07-02-two-way-google-sync.md §8.1, §11 and §12 promise
+  named lists; SyncResult (google_sync.py:29-42) holds counts plus
+  no_time_google names, and sync.html shows no list. Fix: amend the spec to
+  the shipped report (building the lists would be a new feature). Proof
+  test: none (doc).
+  Severity: other. Batch: DOC-3.
+  **Layman:** The sync design promises a list of skipped contacts the app never shows.
+  Kind: doc-fix.
+  Source: review-2026-12-12 lane D (routes/sync.py:91); 02 for-other-skills.
+
+- 📋 [CL-0284] **Spec Status lines no longer match what shipped.**
+  Review type: Document.
+  docs/specs: system-tray-icon says Not yet implemented (shipped 1.1.0);
+  import-export-merge says Draft (1.0.0); photo-thumbnails,
+  page-construction, server-restart, standalone-launchers, two-way-sync,
+  contact-photos, tray-delivery and the settings-page spec are stale. Fix:
+  Implemented plus its release. Proof test: none (doc).
+  Severity: other. Batch: DOC-3.
+  **Layman:** The design notes say features are unbuilt that shipped long ago.
+  Kind: doc-fix.
+  Source: review-2026-12-12 05a/F1-F5; 05c/C2.
+
+- 📋 [CL-0285] **Older specs describe code and a limit that no longer exist.**
+  Review type: Document.
+  system-tray-icon spec :158-207 names _open_when_ready and run_tray(server,
+  port) (now run_tray(server, port, stopper)); tray-delivery spec :216-221
+  states a run.sh limit CL-0078 removed; page-construction spec :202 cites a
+  bare ':82' (now contact_form.html:81). Fix: amend in place or mark
+  superseded. Proof test: none (doc).
+  Severity: other. Batch: DOC-3.
+  **Layman:** Some design notes describe code that has since changed.
+  Kind: doc-fix.
+  Source: review-2026-12-12 02 lane E; 02 for-other-skills; 05c/C4.
+
+- 📋 [CL-0286] **CHANGELOG has malformed bold markers and prose before a category heading.**
+  Review type: Document.
+  CHANGELOG.md:432, 435, 437, 439, 498 start '- ****', rendering stray
+  asterisks; prose sits before a category at :143-146 (1.2.1) and :407-408
+  (1.0.0). Fix: '**' at those lines; put the prose under a heading. Proof
+  test: none (doc); changelog lint clean.
+  Severity: other. Batch: DOC-3.
+  **Layman:** The change history shows stray symbols.
+  Kind: doc-fix.
+  Source: review-2026-12-12 05a lint notes.
+
+- 📋 [CL-0287] **Released work with no CHANGELOG entry and no "no entry" note.**
+  Review type: Document.
+  CL-0091, CL-0094, CL-0096, CL-0109, CL-0110, CL-0127, CL-0129, CL-0101
+  have commits but no CHANGELOG hit and no 'Release note' line; CL-0094
+  (README CSV claim) is user-visible. Fix: add a line for CL-0094 under its
+  release; mark the internal ones. Proof test: none (doc).
+  Severity: other. Batch: DOC-3.
+  **Layman:** The change history misses one change users could notice.
+  Kind: doc-fix.
+  Source: review-2026-12-12 05a/F7.
+
+- 📋 [CL-0288] **ROADMAP item CL-0063 still lists a blocker after it was resolved.**
+  Review type: Document.
+  CL-0063 is shipped, 'Resolved (2026-09-28)', yet keeps 'Blocked-by: a live
+  restart of a built AppImage' and a 'Remaining' note. Fix: edit through
+  roadmap_log, never ROADMAP.md by hand. Proof test: none (doc).
+  Severity: other. Batch: DOC-3.
+  **Layman:** A finished roadmap item still says it is waiting on something.
+  Kind: doc-fix.
+  Source: review-2026-12-12 05a/F8.
+
+- 💭 [CL-0289] **The tray adds about 34 MB of memory against a 30 MB idle target that is already missed.**
+  Review type: Codebase.
+  tray.py:90; DESIGN.md §7.1 'Memory at idle < 30 MB RSS'. Measured under
+  xvfb: app 43 MB, 69 MB with pystray, 77 MB with the icon. Decision needed:
+  keep the target (find the dominating import) or record the tray and Pillow
+  path as an exception with these figures. Proof test: none, or a
+  measurement script if the target is kept.
+  Severity: other. Batch: considered.
+  **Layman:** The app uses more memory than its design target, and the tray icon is the biggest part.
+  Kind: perf.
+  Source: review-2026-12-12 RC-31; perf P8 (tray.py:90).
+
+- 💭 [CL-0290] **Undecided: switching to another Google account keeps the old account's links.**
+  Review type: Codebase.
+  google_sync.py:176-209 Disconnect keeps sync_state.sync_token and every
+  google_id, so contacts linked to the old account are never created in a
+  new one unless edited; what Google does with the old token is unknown.
+  Decision needed: support account switching (clear links on disconnect) or
+  document that it is unsupported. Proof test: per the decision.
+  Severity: other. Batch: considered.
+  **Layman:** If you connect a different Google account, your contacts may not copy to it.
+  Kind: audit-fix.
+  Source: review-2026-12-12 lane D open question (google_sync.py:176-209).
 
 ## 1.1.1 — Correctness and hardening
 
@@ -1876,6 +3708,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   cosmetic. Could use the border colour at rest and the accent on hover.
   Weekly considered review 2026-12-12: moved to planned. The fix is
   known and small (border colour at rest, accent on hover).
+  Batch FE-1 of the 2026-12-12 full review fix plan.
   **Layman:** Contact cards have an outline on three sides, and the left side looks slightly unfinished until you hover.
   Kind: ux.
   Source: in-session-2026-10-31 CL-0101 pre-check.

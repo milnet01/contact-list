@@ -36,3 +36,6 @@ Contact-List.dmg
 
 # npm dev tools (CL-0077)
 node_modules/
+
+# Local-only review records (kept, never published)
+docs/reviews/2026-12-12-full/
