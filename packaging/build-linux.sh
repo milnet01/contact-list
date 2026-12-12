@@ -68,7 +68,7 @@ bash packaging/make-icons.sh
 
 APPDIR="build/AppDir"
 rm -rf "$APPDIR"; mkdir -p "$APPDIR/usr/bin"
-cp -r dist/Contact-List/* "$APPDIR/usr/bin/"
+cp -R dist/Contact-List/* "$APPDIR/usr/bin/"
 cp packaging/contact-list.png "$APPDIR/contact-list.png"
 
 cat > "$APPDIR/contact-list.desktop" <<'DESK'

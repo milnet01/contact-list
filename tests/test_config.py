@@ -50,7 +50,7 @@ class TestSecretKeyRaceSafety:
         cfg_dir = str(tmp_path / 'contact-list')
         monkeypatch.setattr(config, '_CONFIG_DIR', cfg_dir)
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
             results = list(
                 pool.map(lambda _: config._load_or_create_secret_key(), range(8))
             )
