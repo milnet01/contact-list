@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-12
+
+**Theme:** An About page, and steadier Google sync
+
 ### Added
 
 - **An About page.** (CL-0103)
