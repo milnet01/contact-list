@@ -1798,7 +1798,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Kind: investigate.
   Source: user-decision-2026-10-08 (from handoff note).
 
-- 📋 [CL-0101] **Hand-check before the next release: delete confirm on a second click, and the Duplicates card view.**
+- ✅ [CL-0101] **Hand-check before the next release: delete confirm on a second click, and the Duplicates card view.**
   A second click on delete must still ask for confirmation. The
   Duplicates card view must lay out every group. Both have automated
   tests; this is the user's browser check, run before the next release.
@@ -1811,6 +1811,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   fitted at 500 px; About page read correctly. Not checked: real phone
   width, as this Firefox window would not go below 500 px; and the
   second delete click by a real mouse. Still the user's check.
+  Hand-check done by the user on 2026-12-12: no problems found.
   **Layman:** Before the next release, click through two screens by hand to confirm they behave.
   Kind: test.
   Source: user-decision-2026-10-08 (from handoff note).
