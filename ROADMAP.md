@@ -1833,12 +1833,14 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Kind: fix.
   Source: in-session-2026-10-15 trailer recording.
 
-- 📋 [CL-0103] **Tell the website session which release first carries the About page and Google disclaimer.**
+- ✅ [CL-0103] **Tell the website session which release first carries the About page and Google disclaimer.**
   The About page, and the disclaimer there, on the Google Sync page and
   in the README, are built and unreleased. The website session asked for
   the version once it ships. The wording is unchanged from what it
   suggested. When that release is out, message
   ants-projects-hub-website, then close this.
+  1.3.0 (2026-12-12) carries the About page and disclaimer. Told
+  ants-projects-hub-website by inbox message 3142.
   **Layman:** The website is waiting to hear which release includes the "not made by Google" notice.
   Kind: chore.
   Source: user-decision-2026-10-31; ants-projects-hub-website request 2026-10-16.
@@ -1867,11 +1869,13 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Kind: fix.
   Source: in-session-2026-10-31 CL-0101 pre-check.
 
-- 💭 [CL-0106] **In card view, a card's left edge has no visible border line.**
+- 📋 [CL-0106] **In card view, a card's left edge has no visible border line.**
   body.view-card tbody tr sets border-left: 3px solid transparent, which
   keeps room for the hover accent, so the other three sides have a line
   and the left has none. Seen on /contacts/duplicates in Firefox. Purely
   cosmetic. Could use the border colour at rest and the accent on hover.
+  Weekly considered review 2026-12-12: moved to planned. The fix is
+  known and small (border colour at rest, accent on hover).
   **Layman:** Contact cards have an outline on three sides, and the left side looks slightly unfinished until you hover.
   Kind: ux.
   Source: in-session-2026-10-31 CL-0101 pre-check.
