@@ -82,8 +82,8 @@ emergency override, and it skips the gate only, not the secret scan.
 
 ## Privileged commands
 
-Use `SUDO_ASKPASS=/usr/libexec/ssh/ksshaskpass sudo -A -p "Claude Code: <reason>"`
-for anything needing root — never bare `sudo` (see the drive-level CLAUDE.md).
+Run anything needing root the way `~/.claude/CLAUDE.md` rule 17d says — never
+bare `sudo`.
 
 ---
 
