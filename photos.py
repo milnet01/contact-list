@@ -35,6 +35,14 @@ MAX_PHOTO_BYTES = 4 * 1024 * 1024
 # headroom while turning a multi-MB upload into a ~20-40 KB avatar payload.
 THUMBNAIL_MAX_PX = 256
 
+# CL-0135: the largest canvas (width x height) a thumbnail is decoded from. A
+# small file can declare a huge canvas: a 164 KB PNG of 13000 x 13000 passes the
+# 4 MiB cap, and Pillow only warns until twice its own 89 M px limit. A 4 MiB
+# camera photo is well under 40 M px, and at about 4 bytes a pixel this keeps a
+# decode under about 160 MB. A larger photo is still stored and served full-size;
+# it just gets no thumbnail.
+MAX_DECODE_PIXELS = 40_000_000
+
 # The supported formats are listed three times: detect_image_ext (magic bytes),
 # _MIME and _PIL_FORMAT. Add a format to all three; a format missing from _MIME
 # is served as application/octet-stream.
@@ -85,6 +93,9 @@ def generate_thumbnail(data: bytes, ext: str) -> bytes:
     """
     try:
         with Image.open(io.BytesIO(data)) as src:
+            # open() reads only the header, so this refuses before any decode.
+            if src.width * src.height > MAX_DECODE_PIXELS:
+                raise ValueError(f'Image of {src.width} x {src.height} is too large to thumbnail')
             img = ImageOps.exif_transpose(src)           # honour phone rotation
             if img.mode in ('P', '1'):
                 img = img.convert('RGBA' if 'transparency' in img.info else 'RGB')

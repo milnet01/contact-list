@@ -326,3 +326,41 @@ class TestWriteThumbnailTempNaming:
 
         assert len(names) == 2
         assert names[0] != names[1]
+
+
+def _huge_png(w: int, h: int) -> bytes:
+    """A small file declaring a huge canvas (CL-0135). Mode '1' keeps the test's
+    own memory at w*h/8 bytes, and the solid colour compresses to a few KB."""
+    buf = io.BytesIO()
+    Image.new('1', (w, h)).save(buf, format='PNG')
+    return buf.getvalue()
+
+
+class TestDecompressionBomb:  # CL-0135
+    """A tiny file with a huge canvas is refused before any pixel is
+    decoded. Pillow's own guard only warns below twice MAX_IMAGE_PIXELS."""
+
+    @pytest.fixture()
+    def load_calls(self, monkeypatch):
+        from PIL import ImageFile
+        calls = []
+
+        def spy(self, *args, **kwargs):
+            calls.append(self.size)
+            raise AssertionError('load() reached: pixels would be decoded')
+
+        monkeypatch.setattr(ImageFile.ImageFile, 'load', spy)
+        return calls
+
+    def test_huge_canvas_refused_before_load(self, load_calls):
+        data = _huge_png(13000, 13000)
+        assert len(data) < photos.MAX_PHOTO_BYTES
+        with pytest.raises(ValueError):
+            photos.generate_thumbnail(data, 'png')
+        assert load_calls == []
+
+    def test_limit_is_inclusive(self, monkeypatch):
+        monkeypatch.setattr(photos, 'MAX_DECODE_PIXELS', 64 * 64)
+        assert photos.generate_thumbnail(_real_png(64, 64), 'png')
+        with pytest.raises(ValueError):
+            photos.generate_thumbnail(_real_png(65, 64), 'png')

@@ -30,8 +30,16 @@ if [ ! -d "$VENV_DIR" ]; then
 fi
 
 # Sync dependencies on EVERY launch so a pulled update (e.g. the new pystray dep
-# for the tray icon) installs even into an existing venv. Idempotent; a small
-# fixed cost (~1-3s) once satisfied.
+# for the tray icon) installs even into an existing venv.
+#
+# --upgrade --upgrade-strategy eager moves every requirement AND the libraries
+# they pull in (werkzeug, urllib3, ...) to the newest release each launch, so a
+# security fix reaches an old venv (DESIGN.md §3: dependencies track latest).
+# Without it pip keeps any installed version that satisfies requirements.txt,
+# and those floors say nothing about the pulled-in libraries (CL-0136). The cost
+# is one index check per launch; --retries/--timeout keep an offline launch quick.
+# Offline, pip prints a "Retrying" warning per package and still exits 0, so its
+# output is shown only when it fails.
 #
 # A requirement with no copy inside the venv is installed with --ignore-installed,
 # as at creation above: otherwise pip counts the distro's copy as installed and a
@@ -51,7 +59,11 @@ done < <(grep -Ev '^[[:space:]]*(#|$)' "$APP_DIR/requirements.txt")
 if [ "${#missing[@]}" -gt 0 ]; then
     "$VENV_DIR/bin/pip" install --quiet --ignore-installed "${missing[@]}" || sync_ok=0
 fi
-"$VENV_DIR/bin/pip" install --quiet -r "$APP_DIR/requirements.txt" || sync_ok=0
+if ! pip_out=$("$VENV_DIR/bin/pip" install --quiet --upgrade --upgrade-strategy eager \
+                   --retries 1 --timeout 10 -r "$APP_DIR/requirements.txt" 2>&1); then
+    printf '%s\n' "$pip_out" >&2
+    sync_ok=0
+fi
 if [ "$sync_ok" -eq 0 ]; then
     echo "warning: could not update dependencies (offline?) -- starting with the ones already installed." >&2
 fi

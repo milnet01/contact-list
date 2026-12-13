@@ -48,7 +48,7 @@ google-auth>=2.0,<3.0
 google-auth-oauthlib>=1.0,<2.0
 google-auth-httplib2>=0.4,<0.5
 phonenumbers>=9.0,<10.0
-pillow>=12.0,<13.0
+pillow>=13.0,<14.0
 pystray>=0.19,<0.20
 tzdata>=2026.6; sys_platform == "win32"
 # Test-only (not counted against the runtime footprint)
@@ -86,6 +86,8 @@ features **and** security. Scope: runtime pip packages (`requirements.txt`), dev
 The `requirements.txt` constraints cap the **major** version, so an unreviewed
 breaking major cannot land silently; within that cap the newest release is
 always installed, and the cap is raised promptly once a new major is vetted.
+`run.sh` upgrades every requirement, and the libraries they pull in, on each
+launch, so an existing venv picks up security fixes too (CL-0136).
 
 **On a `0.x` dependency the MINOR acts as the major.** `0.x` makes no stability
 promise across minors, so `pystray>=0.19,<0.20` is a correct major cap and not a

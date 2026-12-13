@@ -11,6 +11,12 @@ dist/
 build/
 credentials.json
 token.json
+# Google's OAuth client download, other databases, and exported contacts (CL-0138)
+client_secret*.json
+*.db
+*.db-*
+*.vcf
+*.csv
 .pytest_cache/
 .ci-venvs/
 

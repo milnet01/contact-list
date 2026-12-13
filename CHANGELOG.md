@@ -24,6 +24,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the same computer. It is now made readable by you only, each time the app
   starts.
 
+- **The photo library is updated to Pillow 13.** (CL-0134)
+  Pillow, the library that reads your photos, had known security holes that
+  version 13 closes. The app was blocked from using it, and now requires it.
+
+- **A booby-trapped picture can no longer use up memory.** (CL-0135)
+  A small image file can claim to be enormous. Saving it as a contact photo
+  made the app use hundreds of MB of memory to shrink it. Such a picture is
+  now refused before it is read; the photo is still saved and shown full-size.
+
+- **Running from source keeps its libraries up to date.** (CL-0136)
+  `run.sh` used to keep any old library that still met the minimum version,
+  so security fixes in the web server and other libraries never arrived. It
+  now updates them each time the app starts. Starting offline still works.
+
+- **Developer tools updated to fix known holes.** (CL-0137)
+  The code-checking tools used only by developers had a critical and a
+  moderate security advisory. Nothing in the app itself changes.
+
+- **Google key files and exported contacts can't be committed by accident.**
+  (CL-0138) Google's downloaded key file, extra database files, and exported
+  `.vcf` and `.csv` contact files are now ignored by git.
+
 ### Fixed
 
 - **A malformed form token now gives "Forbidden", not an error page.** (CL-0142)

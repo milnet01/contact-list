@@ -260,18 +260,20 @@ reasoning is sound and is addressed here rather than dismissed:
   original — it does not re-admit new bytes. So Pillow never sees bytes that
   failed the allow-list, and never decides the file type. SVG and non-images are
   still rejected up front.
-- **Decompression bombs:** Pillow's built-in `Image.MAX_IMAGE_PIXELS` guard
-  (~89 M px default) raises `Image.DecompressionBombError` on a pathological
-  small-file-huge-canvas image; combined with the 4 MiB input cap this bounds
-  decode cost. That error is one of the decode-boundary failures §3's broad
-  `except Exception` catches and normalises to `ValueError` → no thumbnail, the
-  original is served → **non-fatal**, no crash, no DoS of the request beyond that
-  one avatar.
+- **Decompression bombs:** Pillow's own `Image.MAX_IMAGE_PIXELS` guard only
+  warns until a canvas is twice that size, so a 164 KB PNG of 13000 × 13000 passes
+  the 4 MiB cap and decodes to hundreds of MB (CL-0135). `generate_thumbnail`
+  therefore refuses any canvas over `photos.MAX_DECODE_PIXELS` with `ValueError`,
+  reading only the header, before any pixel is decoded
+  (`tests/test_photos.py` `TestDecompressionBomb`). Like every decode-boundary
+  failure §3's broad `except Exception` normalises to `ValueError`, it means no
+  thumbnail and the original is served → **non-fatal**, no crash, no DoS of the
+  request beyond that one avatar.
 - **The thumbnail is never executed.** Like the original, it is served
   same-origin with `X-Content-Type-Options: nosniff` and a fixed MIME; a disguised
   payload cannot run in the browser.
 - **Latest-Pillow policy (DESIGN.md §3).** Pillow security fixes land in point
-  releases; the project's "track latest" rule and the `<13.0` major cap mean those
+  releases; the project's "track latest" rule and the major-only cap mean those
   fixes are pulled in promptly. This is recorded in DESIGN.md §3's dependency
   audit snapshot (§7).
 - **No new input reaches the filesystem path.** Thumbnail filenames are

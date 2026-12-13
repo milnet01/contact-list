@@ -71,7 +71,7 @@ efficiency / coding standards every item must comply with.
   Kind: security.
   Source: review-2026-12-12 RC-09.
 
-- 📋 [CL-0134] **Pillow is capped below 13.0, the release that fixes 42 known advisories.**
+- ✅ [CL-0134] **Pillow is capped below 13.0, the release that fixes 42 known advisories.**
   Review type: Debt.
   requirements.txt:11 pins pillow>=12.0,<13.0 with no DESIGN §3 register
   row; pip-audit lists 42 advisories on 12.3.0, all fixed in 13.0.0. The
@@ -79,11 +79,14 @@ efficiency / coding standards every item must comply with.
   Proof test: pip-audit on a fresh venv reports no pillow advisory;
   tests/test_photos.py green.
   Severity: security. Batch: SEC-2.
+  Resolved (2026-12-13): requirements.txt and DESIGN §3 pin
+  pillow>=13.0,<14.0. pip-audit on a fresh CI venv reports no advisory;
+  ./local-ci.sh green on Pillow 13.0.0 (3.12, 3.13, 3.14).
   **Layman:** The library that reads your photos has known security holes that a newer version closes, and the app is blocked from using it.
   Kind: security.
   Source: review-2026-12-12 DEP pillow; RC-07 context; DESIGN §3 (F166 part).
 
-- 📋 [CL-0135] **A tiny image file can make the app use hundreds of MB of memory when a photo is saved.**
+- ✅ [CL-0135] **A tiny image file can make the app use hundreds of MB of memory when a photo is saved.**
   Review type: Codebase.
   photos.py:87 generate_thumbnail: a 164 KB 13000x13000 PNG passes the size
   and magic checks; Pillow only warns, RSS rose 160 MB. The thumbnails spec
@@ -91,11 +94,14 @@ efficiency / coding standards every item must comply with.
   set limit before decode; correct the spec. Proof test: that PNG raises
   ValueError without load() being called.
   Severity: security. Batch: SEC-2.
+  Resolved (2026-12-13): photos.MAX_DECODE_PIXELS (40 M px) is checked
+  from the header before decode; thumbnails spec §6 corrected. Test:
+  tests/test_photos.py TestDecompressionBomb.
   **Layman:** A small booby-trapped picture could make the app swallow a lot of memory.
   Kind: security.
   Source: review-2026-12-12 RC-07; spec doc half.
 
-- 📋 [CL-0136] **A from-source install never upgrades the web server and other libraries that have security fixes.**
+- ✅ [CL-0136] **A from-source install never upgrades the web server and other libraries that have security fixes.**
   Review type: Debt.
   run.sh:54 runs pip install -r without --upgrade and the floors in
   requirements.txt are below the fixed versions (werkzeug 3.1.9, urllib3
@@ -103,22 +109,28 @@ efficiency / coding standards every item must comply with.
   Fix: raise the floors, or have run.sh upgrade only-if-needed. Proof test:
   pip-audit clean on a venv run.sh upgraded from the old one.
   Severity: security. Batch: SEC-2.
+  Resolved (2026-12-13): run.sh syncs with --upgrade --upgrade-strategy
+  eager each launch, showing pip output only on failure. Proved on a
+  scratch venv: werkzeug 3.1.8, urllib3 2.7.0, pyasn1 0.6.4 kept by the
+  old run.sh, upgraded by the new one; pip-audit clean.
   **Layman:** Running the app from its source keeps old, vulnerable copies of the libraries it relies on.
   Kind: security.
   Source: review-2026-12-12 DEP werkzeug, urllib3, pyasn1, oauthlib, certifi.
 
-- 📋 [CL-0137] **The dev-only npm lockfile carries a critical and a moderate advisory.**
+- ✅ [CL-0137] **The dev-only npm lockfile carries a critical and a moderate advisory.**
   Review type: Debt.
   package-lock.json: cross-spawn 7.0.6 (critical, Windows command injection)
   and @eslint/config-array via minimatch (moderate); npm audit says a fix is
   available. Nothing ships. Fix: npm update, commit package-lock.json. Proof
   test: npm audit exits 0 and scripts/gate.sh js passes.
   Severity: security. Batch: SEC-2.
+  Resolved (2026-12-13): npm update refreshed package-lock.json; npm
+  audit reports 0 vulnerabilities and scripts/gate.sh js passes.
   **Layman:** A developer tool used only for checking the code has known holes with an easy update.
   Kind: security.
   Source: review-2026-12-12 DEP cross-spawn, eslint/minimatch.
 
-- 📋 [CL-0138] **.gitignore does not cover Google key downloads or exported contact files.**
+- ✅ [CL-0138] **.gitignore does not cover Google key downloads or exported contact files.**
   Review type: Codebase.
   .gitignore:12 ignores only credentials.json, token.json and contacts.db*;
   client_secret_<id>.json (Google's download name), *.vcf, *.csv and other
@@ -126,6 +138,9 @@ efficiency / coding standards every item must comply with.
   client_secret*.json, *.db, *.db-*, *.vcf, *.csv. Proof test: a test
   running git check-ignore -q on those names.
   Severity: security. Batch: SEC-2.
+  Resolved (2026-12-13): .gitignore adds client_secret*.json, *.db,
+  *.db-*, *.vcf, *.csv; no tracked file matches. Test:
+  tests/test_gitignore.py.
   **Layman:** A Google key or an exported contacts file could be committed and published by accident.
   Kind: security.
   Source: review-2026-12-12 02 lane G (.gitignore:12).
