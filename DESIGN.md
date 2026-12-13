@@ -484,9 +484,15 @@ These are **mandatory** for all current and future code.
 - **No shell commands** from user input.
 - **Dependency versions** follow §3's versioning policy (a major cap, never an exact pin). Audit with `pip-audit` before releases.
 - **Error pages** must not leak stack traces, file paths, or SQL. Use Flask `errorhandler` decorators.
-- **HTTPS only** if ever deployed beyond localhost. v1 runs on `127.0.0.1` only.
+- **HTTPS only** if ever deployed beyond localhost. The server binds `127.0.0.1` only.
+- **Loopback is not enough on its own.** A web page can rename its own site to `127.0.0.1` (DNS rebinding), and every program on `127.0.0.1` shares the app's cookies, whatever its port. So, in `config.WEB_SECURITY` and `app.py` (CL-0130, CL-0131):
+  - **Host check.** `TRUSTED_HOSTS` is `127.0.0.1` and `localhost`; any other `Host` gets 400.
+  - **Origin check.** A request that changes anything is refused (403) when its `Origin` is not this app's own, or its `Sec-Fetch-Site` is not `same-origin` or `none`. This runs before the CSRF token check.
+  - **Cookie name.** The session cookie is `contact_list_session`, not Flask's `session`, so another local Flask app cannot overwrite it. `SameSite=Lax` (CL-0028).
+- **Response headers** on every response: the CSP below, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin` (so no other site can load a photo, CL-0132), and `Cache-Control: no-store` unless a route sets its own.
+- **Data files are private.** The database and its `-wal` and `-shm` files are made 0600 at start-up (CL-0133); the config folder is 0700.
 - **Content-Security-Policy** header: `default-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'`. Inline `style=` attributes were moved into the stylesheet so `style-src` no longer needs `'unsafe-inline'` (CL-0012).
-- **Local process control** (`POST /settings/server`, CL-0046). The Settings page can restart or shut down the server (the app is launched from a desktop icon with no terminal). This process-control power is safe because it is reachable only on `127.0.0.1`, is CSRF-gated like every other POST, and is scoped to a `restart`/`shutdown` allow-list — nothing user-supplied ever reaches the `subprocess.Popen` argv. `server_control._respawn_command` builds it from the process's own launch — the AppImage file (`$APPIMAGE`) or `sys.executable`, plus the original arguments — and passes it as a list (no `shell=True`, no argument injection).
+- **Local process control** (`POST /settings/server`, CL-0046). The Settings page can restart or shut down the server (the app is launched from a desktop icon with no terminal). This process-control power is safe because it is reachable only on `127.0.0.1`, behind the Host and Origin checks above, is CSRF-gated like every other POST, and is scoped to a `restart`/`shutdown` allow-list — nothing user-supplied ever reaches the `subprocess.Popen` argv. `server_control._respawn_command` builds it from the process's own launch — the AppImage file (`$APPIMAGE`) or `sys.executable`, plus the original arguments — and passes it as a list (no `shell=True`, no argument injection).
 
 ### 6.4 Output Handling (CL-0065)
 

@@ -12,7 +12,7 @@ efficiency / coding standards every item must comply with.
 
 ## 1.3.1 — Fixes from the 2026-12-12 full review
 
-- 📋 [CL-0130] **Any web page can control the app through DNS rebinding, because the Host header is not checked.**
+- ✅ [CL-0130] **Any web page can control the app through DNS rebinding, because the Host header is not checked.**
   Review type: Codebase.
   app.py:103 and config.py set no TRUSTED_HOSTS: Host evil.example:5002 got
   200 on /contacts, /contacts/export and /sync routes. DESIGN.md §6.3 trusts
@@ -20,11 +20,15 @@ efficiency / coding standards every item must comply with.
   reword §6.3 in the same commit. Proof test: Host evil.example:5002 gets
   400; 127.0.0.1:5002 gets 200.
   Severity: security. Batch: SEC-1.
+  Resolved (2026-12-13): config.WEB_SECURITY sets TRUSTED_HOSTS to
+  127.0.0.1 and localhost; a foreign Host gets 400. DESIGN §6.3 states
+  the Host and Origin checks. Test: tests/test_security_headers.py
+  TestHostCheck.
   **Layman:** A malicious website could read, change or delete every contact by pretending to be this app.
   Kind: security.
   Source: review-2026-12-12 RC-01; DESIGN §6.3 doc half.
 
-- 📋 [CL-0131] **The session cookie is shared with every other program on 127.0.0.1.**
+- ✅ [CL-0131] **The session cookie is shared with every other program on 127.0.0.1.**
   Review type: Codebase.
   config.py:264 keeps the default cookie name session; cookies ignore ports,
   so another local server can read the signed CSRF token or overwrite it.
@@ -32,28 +36,37 @@ efficiency / coding standards every item must comply with.
   unsafe request with a foreign Origin. Proof test: cookie name checked; a
   POST with a foreign Origin gets 403.
   Severity: security. Batch: SEC-1.
+  Resolved (2026-12-13): cookie renamed contact_list_session;
+  _check_csrf refuses a foreign Origin or a Sec-Fetch-Site other than
+  same-origin/none with 403. Test: TestSessionCookie.
   **Layman:** Another program on this computer could borrow the app's cookie to make changes, or lock you out of saving.
   Kind: security.
   Source: review-2026-12-12 RC-02.
 
-- 📋 [CL-0132] **Any website can probe which contacts have photos, because responses carry no Cross-Origin-Resource-Policy.**
+- ✅ [CL-0132] **Any website can probe which contacts have photos, because responses carry no Cross-Origin-Resource-Policy.**
   Review type: Codebase.
   app.py:217 _security_headers sets no CORP header, so a foreign page can
   load /contacts/<id>/photo as an image and learn which ids have photos.
   Fix: add Cross-Origin-Resource-Policy: same-origin. Proof test: every
   response carries that header.
   Severity: security. Batch: SEC-1.
+  Resolved (2026-12-13): every response carries
+  Cross-Origin-Resource-Policy: same-origin. Test:
+  TestCrossOriginResourcePolicy.
   **Layman:** A website could tell which of your contacts have photos.
   Kind: security.
   Source: review-2026-12-12 RC-05.
 
-- 📋 [CL-0133] **The database file is readable by other users of the computer on source runs.**
+- ✅ [CL-0133] **The database file is readable by other users of the computer on source runs.**
   Review type: Codebase.
   db.py:14 creates contacts.db with the umask (probe: 0644); photos and
   token are 0600. Frozen builds keep it in the 0700 folder, so only source
   runs are exposed. Fix: os.chmod(DATABASE, 0o600) in init_db, best effort.
   Proof test: create_app on a scratch DB leaves it mode 0600.
   Severity: security. Batch: SEC-1.
+  Resolved (2026-12-13): db._lock_db_file creates the database 0600 and
+  tightens it and its -wal/-shm files at each start. Test:
+  TestDatabaseFileMode.
   **Layman:** Other people with an account on this computer could read your contacts file.
   Kind: security.
   Source: review-2026-12-12 RC-09.
@@ -152,12 +165,14 @@ efficiency / coding standards every item must comply with.
   Kind: security.
   Source: review-2026-12-12 RC-03 (localhost part); 02 lane E.
 
-- 📋 [CL-0142] **A non-ASCII CSRF token gives an error page instead of "Forbidden".**
+- ✅ [CL-0142] **A non-ASCII CSRF token gives an error page instead of "Forbidden".**
   Review type: Codebase.
   app.py:110 compares str tokens with hmac.compare_digest; POST /contacts
   with _csrf_token=é returned 500 (TypeError). Fix: compare token.encode()
   with expected.encode(). Proof test: that POST returns 403.
   Severity: bug. Batch: SEC-1.
+  Resolved (2026-12-13): the CSRF compare runs on bytes, so a non-ASCII
+  token gets 403. Test: TestMalformedCsrfToken.
   **Layman:** A malformed request crashes instead of being politely refused.
   Kind: fix.
   Source: review-2026-12-12 RC-21 (app.py:110).

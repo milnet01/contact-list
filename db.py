@@ -28,7 +28,25 @@ def close_db(e: BaseException | None = None) -> None:
         db.close()
 
 
+def _lock_db_file(path: str) -> None:
+    """Make the database file, and any WAL and shared-memory files beside it,
+    readable by this user only (0600). From source the file sits next to the
+    code, not in the 0700 config folder, so the umask's 0644 let other users
+    of the computer read every contact (CL-0133). Created 0600 when missing so
+    it is never briefly readable; best effort like ensure_private_dir."""
+    if not path or path == ':memory:' or path.startswith('file:'):
+        return
+    try:
+        os.close(os.open(path, os.O_RDWR | os.O_CREAT, 0o600))
+        for p in (path, path + '-wal', path + '-shm'):
+            if os.path.exists(p):
+                os.chmod(p, 0o600)
+    except OSError:
+        log.warning('Could not tighten permissions on %s to 0600', path)
+
+
 def init_db() -> None:
+    _lock_db_file(current_app.config['DATABASE'])
     db = get_db()
 
     # Track which migration files have been applied so each runs once. This is

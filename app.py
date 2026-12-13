@@ -27,6 +27,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         static_folder=resource_path('static'),
     )
 
+    app.config.from_mapping(config_mod.WEB_SECURITY)
     if test_config is None:
         app.config.from_object(Config)
     else:
@@ -104,11 +105,25 @@ def create_app(test_config: dict | None = None) -> Flask:
     def _check_csrf() -> None:
         # Exempt the safe methods rather than list the unsafe ones, so a route
         # added later under PATCH or any other method is protected by default.
-        if request.method not in ('GET', 'HEAD', 'OPTIONS', 'TRACE'):
-            token = request.form.get('_csrf_token', '')
-            expected = session.get('_csrf_token', '')
-            if not token or not expected or not hmac.compare_digest(token, expected):
-                abort(403)
+        if request.method in ('GET', 'HEAD', 'OPTIONS', 'TRACE'):
+            return
+        # Another program on 127.0.0.1 can read our cookie and its CSRF token,
+        # so the browser's own word on where the request came from is checked
+        # too (CL-0131). A client that sends neither header is not a browser.
+        origin = request.headers.get('Origin')
+        if origin is not None and origin != f'{request.scheme}://{request.host}':
+            abort(403)
+        if request.headers.get('Sec-Fetch-Site', 'same-origin') not in (
+            'same-origin', 'none',
+        ):
+            abort(403)
+        token = request.form.get('_csrf_token', '')
+        expected = session.get('_csrf_token', '')
+        # Bytes: compare_digest raises TypeError on a non-ASCII str (CL-0142).
+        if not token or not expected or not hmac.compare_digest(
+            token.encode(), expected.encode()
+        ):
+            abort(403)
 
     def current_settings() -> dict:
         """The request's settings, or the defaults when ``_load_settings`` did
@@ -215,6 +230,9 @@ def create_app(test_config: dict | None = None) -> Flask:
         response.headers['X-Frame-Options'] = 'DENY'
         response.headers['Referrer-Policy'] = 'same-origin'
         response.headers['Permissions-Policy'] = 'camera=(), microphone=(), geolocation=()'
+        # Without it any website can load /contacts/<id>/photo as an <img> and
+        # learn which contacts have photos (CL-0132).
+        response.headers['Cross-Origin-Resource-Policy'] = 'same-origin'
         # Contact pages carry names, numbers and notes; without this they sit in
         # the browser's on-disk cache after the tab is closed (CL-0072).
         # setdefault, so the photo route's deliberate one-day max-age (CL-0034)

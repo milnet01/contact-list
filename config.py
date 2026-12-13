@@ -257,8 +257,19 @@ class Config:
     # additionally rejects a decoded body over 1 MiB with a friendly message.
     MAX_CONTENT_LENGTH = 5 * 1024 * 1024
     MAX_IMPORT_BYTES = 1 * 1024 * 1024
-    # Browser-enforced defence-in-depth on top of the signed CSRF token: the
-    # session cookie is not sent on cross-site form POSTs. 'Lax' (not 'Strict')
-    # so following a normal link into the app still carries the session
-    # (CL-0028). No downside on this same-origin localhost app.
-    SESSION_COOKIE_SAMESITE = 'Lax'
+
+
+# Web request security, applied by create_app() before Config or a test_config,
+# so a test app gets it too and a test can still override one key.
+WEB_SECURITY = {
+    # The server binds 127.0.0.1, but a DNS-rebinding page reaches it under its
+    # own host name; Flask answers any other Host with 400 (CL-0130).
+    'TRUSTED_HOSTS': ['127.0.0.1', 'localhost'],
+    # Cookies are not separated by port, so every program on 127.0.0.1 shares
+    # them: a unique name stops another local Flask app overwriting ours
+    # (CL-0131).
+    'SESSION_COOKIE_NAME': 'contact_list_session',
+    # Not sent on cross-site form POSTs. 'Lax', not 'Strict', so following a
+    # link into the app still carries the session (CL-0028).
+    'SESSION_COOKIE_SAMESITE': 'Lax',
+}

@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Other websites can no longer reach the app.** (CL-0130, CL-0131)
+  A web page could trick the browser into treating it as the app (DNS
+  rebinding) and then read or change contacts. The app now answers only to
+  `127.0.0.1` and `localhost`, and refuses any change that the browser says
+  came from somewhere else. Its cookie now has its own name, so other
+  programs on the computer no longer share or overwrite it. You may need to
+  reload an open page once after updating.
+
+- **Other websites cannot tell which contacts have photos.** (CL-0132)
+
+- **Your contacts file is private to you.** (CL-0133)
+  When run from source, the database file could be read by other accounts on
+  the same computer. It is now made readable by you only, each time the app
+  starts.
+
+### Fixed
+
+- **A malformed form token now gives "Forbidden", not an error page.** (CL-0142)
+
 ## [1.3.0] - 2026-12-12
 
 **Theme:** An About page, and steadier Google sync
