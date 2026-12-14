@@ -46,9 +46,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (CL-0138) Google's downloaded key file, extra database files, and exported
   `.vcf` and `.csv` contact files are now ignored by git.
 
+- **Exported CSV files are safe in more spreadsheets.** (CL-0139, CL-0140)
+  Every field in a CSV export is now in quotes. A spreadsheet set to split
+  on semicolons could otherwise run part of a contact's name as a formula.
+
+- **Google sign-in listens on the computer's own address.** (CL-0141)
+  The short-lived helper that receives Google's reply now uses `127.0.0.1`
+  instead of the name `localhost`, which another program could claim.
+
 ### Fixed
 
 - **A malformed form token now gives "Forbidden", not an error page.** (CL-0142)
+
+- **Google sign-in opens the browser in the Linux download.** (CL-0143)
+  The downloaded Linux app could fail to open the Google sign-in page, so
+  connecting to Google just timed out. It now opens the page the same way it
+  opens the app itself.
 
 ## [1.3.0] - 2026-12-12
 

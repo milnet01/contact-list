@@ -247,7 +247,7 @@ class TestCSVExport:
         resp = client.get('/contacts/export')
         assert resp.status_code == 200
         assert resp.content_type == 'text/csv; charset=utf-8'
-        assert b'Name,Type,Email,Phone' in resp.data
+        assert b'"Name","Type","Email","Phone"' in resp.data
 
     def test_export_with_data(self, client):
         token = _get_csrf(client)
@@ -260,6 +260,18 @@ class TestCSVExport:
         resp = client.get('/contacts/export')
         assert b'Alice Test' in resp.data
         assert b'alice@test.com' in resp.data
+
+    def test_export_quotes_every_field(self, client):
+        # CL-0139: a spreadsheet that splits on ';' ignores the commas, so an
+        # unquoted 'x;=1+1' would start a cell '=1+1' that _csv_safe never saw.
+        # Quoted, the whole field stays one cell whatever the separator.
+        token = _get_csrf(client)
+        client.post('/contacts', data={
+            '_csrf_token': token, 'type': 'individual', 'name': 'x;=1+1',
+        })
+        lines = client.get('/contacts/export').get_data(as_text=True).splitlines()
+        assert lines[0].startswith('"Name","Type"')
+        assert lines[1].startswith('"x;=1+1","individual"')
 
 
 class TestSorting:

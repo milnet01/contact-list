@@ -49,7 +49,10 @@ def export() -> ResponseReturnValue:
         # The connection is opened in here, not in the view: Flask closes the
         # view's connection before the first chunk is sent (CL-0067).
         buf = io.StringIO()
-        writer = csv.writer(buf)
+        # Quote every field: a spreadsheet that splits on ';' ignores the commas,
+        # so an unquoted 'x;=1+1' would open a cell '=1+1' that _csv_safe never
+        # saw. Quoted, each field stays one cell whatever the separator (CL-0139).
+        writer = csv.writer(buf, quoting=csv.QUOTE_ALL)
 
         def take() -> str:
             chunk = buf.getvalue()

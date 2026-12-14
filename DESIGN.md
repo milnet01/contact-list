@@ -479,6 +479,7 @@ These are **mandatory** for all current and future code.
 | Scopes | Request `https://www.googleapis.com/auth/contacts` (read-write) — the minimum for two-way sync (CL-0033). `SCOPES` is defined once in `google_sync.py` and imported by `google_auth.py` so they cannot diverge. A legacy read-only token is rejected and prompts a reconnect. |
 | Client secret | Stored in `~/.config/contact-list/credentials.json`, never committed. `.gitignore` enforced. |
 | Token refresh | Use `google-auth` automatic refresh. Revoke and re-auth on persistent `RefreshError`. |
+| Sign-in listener | `google_auth.py` listens for Google's redirect on `127.0.0.1`, never the name `localhost`, which can resolve elsewhere (RFC 8252 §8.3). It opens the sign-in page through `browser.open_url`, so the Linux download starts the browser with the system's libraries. |
 
 ### 6.3 General
 
@@ -504,7 +505,7 @@ is escaped for the format it is written into, at the point it is written.
 | Output | Rule |
 |--------|------|
 | HTML | Jinja2 autoescaping (§6.1's XSS row). |
-| CSV export | Every contact-data field passes `_csv_safe` (`routes/import_export.py`): a leading `=`, `@`, tab or CR gets a `'` prefix, and so does a leading `+` or `-` unless the rest is number- or phone-shaped. This stops a spreadsheet running the field as a formula. |
+| CSV export | Every contact-data field passes `_csv_safe` (`routes/import_export.py`): a leading `=`, `@`, tab or CR gets a `'` prefix, and so does a leading `+` or `-` unless the rest is number- or phone-shaped. This stops a spreadsheet running the field as a formula. Every field is also quoted, so a spreadsheet that splits on `;` still sees one cell per field. |
 | vCard export | Every text property value passes `vcard._escape` (backslash, comma, semicolon and line breaks, CR included, so a value cannot start a new property or card). A `BDAY` value is written only when it matches the app's birthday format, which is digits and hyphens. Parameter values come only from names that passed `valid_field_name`, a whole-string match, so a name cannot carry a line break. |
 | A new export format | Its escaping ships in the same change as the format, with a test that writes a hostile value and reads it back as data. |
 | HTTP headers | No contact data in a header. Download filenames are fixed strings. |

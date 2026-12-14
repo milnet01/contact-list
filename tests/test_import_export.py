@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from routes.import_export import _csv_safe
 
 
@@ -16,6 +18,21 @@ class TestCsvSafeFormulaLeaders:
 
     def test_at_leader_is_quoted(self):
         assert _csv_safe('@SUM(1+1)') == "'@SUM(1+1)"
+
+    # CL-0140: one case per leader, so dropping any from the guard fails one.
+    @pytest.mark.parametrize(('value', 'expected'), [
+        ('=1+1', "'=1+1"),
+        ('@SUM(1+1)', "'@SUM(1+1)"),
+        ('\t=1+1', "'\t=1+1"),
+        ('\r=1+1', "'\r=1+1"),
+        ('+cmd', "'+cmd"),
+        ('-cmd|x', "'-cmd|x"),
+        (None, ''),
+        ('', ''),
+        ('Plain name', 'Plain name'),
+    ])
+    def test_every_formula_leader(self, value, expected):
+        assert _csv_safe(value) == expected
 
 
 class TestCsvSafePhoneNumbersUnquoted:
