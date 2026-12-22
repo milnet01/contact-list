@@ -2034,13 +2034,16 @@ efficiency / coding standards every item must comply with.
   Kind: fix.
   Source: code-quality-review-2026-12-22 sibling review of BUG-1.
 
-- 📋 [CL-0293] **Tags that differ only in the case of an accented letter become two tags.**
+- ✅ [CL-0293] **Tags that differ only in the case of an accented letter become two tags.**
   Review type: Codebase.
   tags.name is unique under NOCASE, which folds A-Z only, so Élite and élite
   are stored as two tags. Names had the same fault (CL-0156). Fix: compare
   tags on a case-folded key. Proof test: tagging one contact Élite and
   another élite leaves one tag.
   Severity: bug.
+  Resolved (2026-12-22): tags are matched on tag_keys.key, case-folded for
+  every script, and pairs already stored are joined at the next start.
+  Tests: tests/test_tags.py.
   **Layman:** Typing an accented tag in capitals creates a second copy of the tag.
   Kind: review-fix.
   Source: code-quality-review-2026-12-22 sibling review of BUG-2.
@@ -2079,7 +2082,7 @@ efficiency / coding standards every item must comply with.
   Kind: review-fix.
   Source: code-quality-review-2026-12-22 sibling review of BUG-5.
 
-- 📋 [CL-0296] **On Linux, a tray icon that cannot be drawn leaves the app running with no icon and no page.**
+- ✅ [CL-0296] **On Linux, a tray icon that cannot be drawn leaves the app running with no icon and no page.**
   Review type: Codebase.
   CL-0177 catches an error raised in pystray's setup callback. The GTK backend
   queues the drawing on its own loop (pystray/_util/gtk.py mainloop) and drops
@@ -2089,6 +2092,10 @@ efficiency / coding standards every item must comply with.
   private names where possible. Proof test: with the real backend and an
   unwritable temp folder, run_tray raises.
   Severity: bug.
+  Resolved (2026-12-22): tray._check_drawn queues a check behind the
+  drawing, and run_tray raises when the icon was not drawn. Proved on the
+  real backend with an unwritable temp folder. Test:
+  tests/test_launch_failures.py.
   **Layman:** On Linux, if the tray icon fails while being drawn, the app runs with nothing on screen to reach it.
   Kind: review-fix.
   Source: code-quality-review-2026-12-22 sibling review of BUG-6.
