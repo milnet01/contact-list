@@ -91,7 +91,9 @@ run_step() {  # run_step "<label>" <command...>
 
 # One matrix leg: refresh its venv, then run the checks; exits with its failure
 # count. The legs run at once, so each has its own tool caches: mypy keys its
-# cache by pyproject's python_version, which all legs share.
+# cache by pyproject's python_version, which all legs share. PYTEST_ADDOPTS is
+# replaced, not added to: an inherited "-k name" would run a few tests and still
+# record a full pass (CL-0182).
 run_leg() {  # run_leg <version> <interpreter>
     local ver="$1" py="$2" venv="$VENV_ROOT/py$1" cache="$VENV_ROOT/py$1-cache"
     local stamp want
@@ -136,15 +138,23 @@ run_leg() {  # run_leg <version> <interpreter>
 
     run_step "[$ver] Checks (scripts/gate.sh python)" env PATH="$venv/bin:$PATH" \
         MYPY_CACHE_DIR="$cache/mypy" RUFF_CACHE_DIR="$cache/ruff" \
-        PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-} -o cache_dir=$cache/pytest" \
+        PYTEST_ADDOPTS="-o cache_dir=$cache/pytest" \
         scripts/gate.sh python
     return "$failures"
 }
 
-# A background job ignores Ctrl-C, and so do the tools it starts: stop them.
-trap 'trap "" TERM; kill -TERM 0 2>/dev/null; exit 130' INT TERM
 mkdir -p "$VENV_ROOT"
 pids=""
+# Neither Ctrl-C nor a closed terminal reaches a background leg or the tools it
+# starts, so stop them here. Each leg leads a process group of its own (set -m below): signalling
+# this script's group would also stop whatever started it (CL-0184).
+stop_legs() {
+    local p
+    trap '' INT TERM HUP
+    for p in $pids; do kill -TERM -- "-$p" 2>/dev/null; done
+    exit 130
+}
+trap stop_legs INT TERM HUP
 legs=""
 for ver in $CI_PYTHONS; do
     if ! py=$(resolve_python "$ver"); then
@@ -155,8 +165,10 @@ for ver in $CI_PYTHONS; do
         unobtainable="$unobtainable $ver"
         continue
     fi
-    run_leg "$ver" "$py" > "$VENV_ROOT/py$ver.log" 2>&1 &
+    set -m
+    run_leg "$ver" "$py" > "$VENV_ROOT/py$ver.log" 2>&1 < /dev/null &
     pids="$pids $!"
+    set +m
     legs="$legs $ver"
 done
 # Print each leg's log in matrix order once it ends.

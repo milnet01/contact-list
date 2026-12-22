@@ -76,7 +76,9 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     # force-push, pruned objects -- and the discarded error left `changed`
     # whitespace-only, so the empty test below exited 0 and skipped local CI
     # entirely, indistinguishable from having nothing to push.
-    if ! diff_out=$(git diff --name-only "$base" "$local_sha" 2>/dev/null); then
+    # --no-renames lists the old name too: code renamed to a document is still a
+    # code change (CL-0183).
+    if ! diff_out=$(git diff --no-renames --name-only "$base" "$local_sha" 2>/dev/null); then
         run_anyway=1
         continue
     fi

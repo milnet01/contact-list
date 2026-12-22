@@ -776,7 +776,8 @@ class TestUpcomingBirthdaysView:
         self._create_with_birthday(client, token, 'Formatted', soon.strftime('%m-%d'))
         resp = client.get('/contacts/birthdays')
         assert soon.strftime(fmt).encode() in resp.data
-        assert soon.strftime('%B').encode() not in resp.data
+        if soon.strftime('%B') != soon.strftime('%b'):   # the same word for May
+            assert soon.strftime('%B').encode() not in resp.data
 
     def test_empty_state(self, client):
         resp = client.get('/contacts/birthdays')
