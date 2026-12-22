@@ -97,6 +97,13 @@ if sys.platform == 'win32':
     binaries += _b
     hiddenimports += _h
 
+# From Python 3.15, `cryptography` on Windows needs python3t.dll, which Python
+# keeps in a side folder PyInstaller 6.22.3 does not search. Without it the .exe
+# builds and starts, but every Google sync page is a 500 (CL-0214). Remove this
+# once a PyInstaller release includes the fix for its issue 9562.
+if sys.platform == 'win32' and sys.version_info >= (3, 15):
+    binaries.append((os.path.join(sys.base_prefix, 'abi3t-compat', 'python3t.dll'), '.'))
+
 a = Analysis(
     [os.path.join(ROOT, 'launcher.py')],
     pathex=[],
