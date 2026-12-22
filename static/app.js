@@ -73,19 +73,22 @@
         modal.addEventListener('click', function (e) {
             if (e.target === modal) { closeModal(false); }
         });
-        // Focus trap. `aria-modal` tells assistive technology the rest of the
-        // page is inert; without this, Tab walks out of the dialog anyway and
-        // the promise is false.
-        modal.addEventListener('keydown', function (e) {
-            if (e.key !== 'Tab' || modal.hidden || !modalYes || !modalNo) return;
-            if (e.shiftKey && document.activeElement === modalYes) {
-                e.preventDefault();
-                modalNo.focus();
-            } else if (!e.shiftKey && document.activeElement === modalNo) {
-                e.preventDefault();
-                modalYes.focus();
-            }
-        });
+    }
+
+    // Focus trap. `aria-modal` tells assistive technology the rest of the page
+    // is inert; without this, Tab walks out of the dialog anyway and the promise
+    // is false. Called for a Tab pressed anywhere: clicking the message leaves
+    // focus on the page body, outside the dialog (CL-0195).
+    function keepTabInModal(e) {
+        if (!modalYes || !modalNo) return;
+        var outside = !modal.contains(document.activeElement);
+        if (e.shiftKey && (outside || document.activeElement === modalYes)) {
+            e.preventDefault();
+            modalNo.focus();
+        } else if (!e.shiftKey && (outside || document.activeElement === modalNo)) {
+            e.preventDefault();
+            modalYes.focus();
+        }
     }
 
     // data-confirm attribute handler using custom modal
@@ -127,6 +130,7 @@
         // pressing "n" at a delete prompt navigates away from it.
         if (modal && !modal.hidden) {
             if (e.key === 'Escape') { closeModal(false); }
+            else if (e.key === 'Tab') { keepTabInModal(e); }
             return;
         }
 
@@ -152,8 +156,10 @@
             window.location.href = document.querySelector('a[href*="/contacts/new"]')?.href || '/contacts/new';
         } else if (e.key === 'Escape') {
             // The modal branch above has already returned if one was open.
-            // Dismiss all flash messages
-            document.querySelectorAll('.flash').forEach(function (f) { f.remove(); });
+            // Dismiss the messages that can be dismissed, not a form's error list.
+            document.querySelectorAll('.flash').forEach(function (f) {
+                if (f.querySelector('.flash-dismiss')) f.remove();
+            });
         }
     });
 
@@ -180,9 +186,31 @@
     var rowSelects = document.querySelectorAll('.row-select');
     var lastCount = 0;
 
-    // Count DISTINCT contact ids, not checkboxes. /contacts/duplicates renders
-    // three independent bucketings (name, email, phone), so a contact
-    // duplicated by two of them appears as two checkboxes with the same value.
+    // Tick or untick these boxes and every other box of the same contacts.
+    // /contacts/duplicates renders three independent bucketings (name, email,
+    // phone), so a contact duplicated by two of them has two boxes with the same
+    // value, and either one left ticked would send the contact (CL-0190).
+    function setSelected(boxes, on) {
+        var ids = {};
+        boxes.forEach(function (cb) { ids[cb.value] = true; });
+        rowSelects.forEach(function (cb) { if (ids[cb.value]) cb.checked = on; });
+        // Then make each "select all" or group box say whether all its rows are.
+        if (selectAll) selectAll.checked = allChecked(rowSelects);
+        document.querySelectorAll('.group-select').forEach(function (gs) {
+            gs.checked = allChecked(groupRows(gs));
+        });
+        updateBulkBar();
+    }
+
+    function allChecked(boxes) {
+        return Array.from(boxes).every(function (cb) { return cb.checked; });
+    }
+
+    function groupRows(groupBox) {
+        return groupBox.closest('table').querySelectorAll('.row-select');
+    }
+
+    // Count DISTINCT contact ids, not checkboxes, for the same reason.
     function selectedCount() {
         var ids = {};
         document.querySelectorAll('.row-select:checked').forEach(function (cb) {
@@ -209,42 +237,21 @@
 
     if (selectAll) {
         selectAll.addEventListener('change', function () {
-            rowSelects.forEach(function (cb) { cb.checked = selectAll.checked; });
-            updateBulkBar();
+            setSelected(rowSelects, selectAll.checked);
         });
     }
     rowSelects.forEach(function (cb) {
-        cb.addEventListener('change', function () {
-            if (!cb.checked) {
-                if (selectAll) selectAll.checked = false;
-                var group = cb.closest('table');
-                var groupBox = group && group.querySelector('.group-select');
-                if (groupBox) groupBox.checked = false;
-            }
-            updateBulkBar();
-        });
+        cb.addEventListener('change', function () { setSelected([cb], cb.checked); });
     });
 
     // Group-select checkboxes (duplicates page — select all in one table)
     document.querySelectorAll('.group-select').forEach(function (gs) {
         gs.addEventListener('change', function () {
-            var table = gs.closest('table');
-            if (!table) return;
-            table.querySelectorAll('.row-select').forEach(function (cb) {
-                cb.checked = gs.checked;
-            });
-            updateBulkBar();
+            setSelected(groupRows(gs), gs.checked);
         });
     });
     if (bulkClear) {
-        bulkClear.addEventListener('click', function () {
-            if (selectAll) selectAll.checked = false;
-            rowSelects.forEach(function (cb) { cb.checked = false; });
-            document.querySelectorAll('.group-select').forEach(function (gs) {
-                gs.checked = false;
-            });
-            updateBulkBar();
-        });
+        bulkClear.addEventListener('click', function () { setSelected(rowSelects, false); });
     }
     var bulkDeleteBtn = document.getElementById('bulk-delete-btn');
     var bulkForm = document.getElementById('bulk-form');
@@ -311,9 +318,9 @@
         }
     }
 
-    // Show recently viewed on list page
-    if (recentContainer && window.location.pathname === '/contacts') {
-        var shown = getRecent();
+    // Fill the "Recently viewed" row, or hide it when there is nothing to show.
+    function showRecent(shown) {
+        recentContainer.hidden = shown.length === 0;
         if (shown.length > 0) {
             // Build with createElement/textContent (not innerHTML) so a contact
             // name containing HTML can never be re-parsed as markup.
@@ -340,7 +347,26 @@
             });
 
             recentContainer.replaceChildren(titleEl, listEl);
-            recentContainer.hidden = false;
+        }
+    }
+
+    // On the list page, show the stored list at once, so nothing moves later, then
+    // correct it from the server: a contact may have been deleted, merged away or
+    // renamed since, here or by a Google sync (CL-0192).
+    if (recentContainer && window.location.pathname === '/contacts') {
+        var stored = getRecent();
+        showRecent(stored);
+        if (stored.length > 0) {
+            var query = new URLSearchParams(stored.map(function (r) { return ['selected', r.id]; }));
+            fetch('/contacts/names?' + query).then(function (response) {
+                if (!response.ok) throw new Error('HTTP ' + response.status);
+                return response.json();
+            }).then(function (names) {
+                var current = stored.filter(function (r) { return r.id in names; });
+                current.forEach(function (r) { r.name = names[r.id]; });
+                saveRecent(current);
+                showRecent(current);
+            }).catch(function () { /* no answer: the stored list stays */ });
         }
     }
 
@@ -544,11 +570,13 @@
             var prev = row.previousElementSibling;
             if (prev && prev.classList.contains('custom-field-row')) {
                 container.insertBefore(row, prev);
+                target.focus();   // moving the row dropped it (CL-0194)
             }
         } else if (target.classList.contains('move-down')) {
             var next = row.nextElementSibling;
             if (next && next.classList.contains('custom-field-row')) {
                 container.insertBefore(next, row);
+                target.focus();
             }
         }
     });
@@ -626,8 +654,21 @@
         var selected = tabs.querySelector('.tab[aria-selected="true"]') || tabList[0];
         select(selected, false);
 
+        // The browser cannot show its message on a value it refuses while that
+        // value's tab is hidden, so Save seemed to do nothing. Open the tab first
+        // (CL-0191). `invalid` does not bubble, hence the capture.
+        tabs.addEventListener('invalid', function (e) {
+            tabList.forEach(function (tab) {
+                var panel = panelFor(tab);
+                if (panel && panel.hidden && panel.contains(e.target)) {
+                    select(tab, false);
+                    e.target.focus();
+                }
+            });
+        }, true);
+
         tabList.forEach(function (tab, i) {
-            tab.addEventListener('click', function () { select(tab, false); });
+            tab.addEventListener('click', function () { select(tab, true); });
             tab.addEventListener('keydown', function (e) {
                 var next = null;
                 if (e.key === 'ArrowRight') next = tabList[(i + 1) % tabList.length];

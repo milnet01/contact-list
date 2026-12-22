@@ -508,6 +508,15 @@ def get_contact(db: sqlite3.Connection, contact_id: int) -> sqlite3.Row | None:
     ).fetchone()
 
 
+def get_contact_names(
+    db: sqlite3.Connection, contact_ids: Sequence[int],
+) -> dict[int, str]:
+    """The name of each of these contacts that exists."""
+    marks = ','.join('?' * len(contact_ids))
+    rows = db.execute(f'SELECT id, name FROM contacts WHERE id IN ({marks})', [*contact_ids])
+    return {row['id']: row['name'] for row in rows}
+
+
 def get_custom_fields(db: sqlite3.Connection, contact_id: int) -> list[sqlite3.Row]:
     return db.execute(
         'SELECT * FROM custom_fields WHERE contact_id = ? ORDER BY field_name COLLATE NOCASE',
@@ -909,9 +918,10 @@ def _validate_custom_field_names(
 
 
 def unix_lines(text: str) -> str:
-    """``text`` with each line break as one character. A browser sends a form's
-    line breaks as CRLF, which counted twice against a length cap (CL-0158)."""
-    return text.replace('\r\n', '\n')
+    """``text`` with each line break as one ``\\n``. A browser sends a form's line
+    breaks as CRLF, which counted twice against a length cap (CL-0158), and turns
+    a stored lone ``\\r`` into one too, so the two must compare equal (CL-0186)."""
+    return text.replace('\r\n', '\n').replace('\r', '\n')
 
 
 FIELD_CAPS: dict[str, int] = {
@@ -947,9 +957,7 @@ def field_over_cap(
 def held_values(db: sqlite3.Connection, contact_ids: Sequence[int]) -> set[str]:
     """What these contacts already hold that may be saved as a custom value
     whatever its length: their custom values, and the emails and phones a merge
-    keeps as custom fields. For custom_value_over_cap. A multi-line value is in
-    the set twice, the second time without its line breaks: that is how the
-    contact form's one-line box sends it back."""
+    keeps as custom fields. For custom_value_over_cap."""
     marks = ','.join('?' * len(contact_ids))
     rows = db.execute(
         f'SELECT field_value AS value FROM custom_fields WHERE contact_id IN ({marks}) '
@@ -957,8 +965,7 @@ def held_values(db: sqlite3.Connection, contact_ids: Sequence[int]) -> set[str]:
         f'UNION SELECT phone FROM contacts WHERE id IN ({marks})',
         [*contact_ids] * 3,
     )
-    held = {unix_lines(row['value']).strip() for row in rows if row['value']}
-    return held | {v.replace('\r', '').replace('\n', '') for v in held}
+    return {unix_lines(row['value']).strip() for row in rows if row['value']}
 
 
 def custom_value_over_cap(value: str, held: Set[str] = frozenset()) -> bool:

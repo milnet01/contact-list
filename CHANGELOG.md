@@ -180,6 +180,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A failed update no longer stops the app starting from source.** (CL-0180)
   `run.sh` keeps the old Python environment until the new one is ready.
 
+- **Editing a contact no longer squashes a multi-line address.** (CL-0186)
+  Custom fields lost their line breaks when a contact was saved, and the next
+  Google sync sent the squashed version. The value box now keeps them.
+
+- **Select all and sorting work in card view and in a narrow window.** (CL-0187)
+  Both were hidden there. So was Select group on the Duplicates page.
+
+- **Notes and addresses show their line breaks on the contact page.** (CL-0188)
+
+- **Photos no longer sit on a light grey box in dark themes.** (CL-0189)
+
+- **Unticking a contact on the Duplicates page unticks it everywhere.** (CL-0190)
+  A contact listed in two groups has two boxes. The other one stayed ticked,
+  so the contact could still be merged or deleted.
+
+- **Settings shows you the value it cannot save.** (CL-0191)
+  With a wrong "Contacts per page" on a tab you were not looking at, Save
+  seemed to do nothing. The tab now opens at that box.
+
+- **"Recently viewed" drops deleted contacts and follows new names.** (CL-0192)
+
+- **Keyboard fixes.** (CL-0193, CL-0194, CL-0195, CL-0196)
+  Escape no longer hides the list of things to correct on a form. Moving a
+  custom field keeps your place. Tab stays inside a confirmation box. Clicking
+  a Settings tab lets the arrow keys move between tabs.
+
 ## [1.3.0] - 2026-12-12
 
 **Theme:** An About page, and steadier Google sync

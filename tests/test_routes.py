@@ -948,9 +948,7 @@ class TestConfirmDialogSemantics:
 
     Asserted against a RENDERED page, not the template file, so the test fails
     if base.html stops being the layout as much as if the attributes are
-    dropped. The focus restore and focus trap live in static/app.js and are not
-    covered -- the project ships no JavaScript test runner, and adding one is a
-    new dependency (DESIGN.md §3). That gap is real and recorded on CL-0073.
+    dropped. The focus trap lives in static/app.js; test_app_js.py covers it.
     """
 
     def test_dialog_is_labelled_by_its_own_message(self, client):
@@ -968,9 +966,8 @@ class TestConfirmDialogSemantics:
 class TestCustomFieldLabels:
     """CL-0092: a custom-field row's inputs had only placeholder text.
 
-    Asserted against the rendered edit form. The rows static/app.js builds for
-    a new field carry the same labels, and are not covered: the project ships
-    no JavaScript test runner (CL-0073).
+    Asserted against the rendered edit form. A row static/app.js adds is a copy
+    of the page's template, which the same macro writes.
     """
 
     def test_existing_row_inputs_and_remove_are_labelled(self, client, app):
@@ -1013,7 +1010,7 @@ class TestFormErrorRerender:
         assert resp.status_code == 400
         assert b'Invalid field name' in resp.data
         assert b'value="bad!name"' in resp.data
-        assert b'value="two"' in resp.data
+        assert b'>two</textarea>' in resp.data
 
     def test_ticked_remove_photo_survives_an_error(self, client):
         token = _get_csrf(client)

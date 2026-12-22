@@ -754,7 +754,7 @@ class TestAccessibleNames:
         with app.app_context():
             models.create_contact(get_db(), 'individual', 'Ann')
         html = client.get('/contacts?sort=name&dir=desc').get_data(as_text=True)
-        assert re.search(r'<th aria-sort="descending"><a [^>]*sort=name', html)
+        assert re.search(r'<th [^>]*aria-sort="descending"><a [^>]*sort=name', html)
         assert 'aria-sort="ascending"' not in html
 
     @pytest.mark.parametrize('url', ['/contacts', '/contacts/duplicates'])

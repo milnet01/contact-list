@@ -172,6 +172,7 @@ python -m pytest tests/ -v
 `./local-ci.sh` runs the exact checks GitHub CI does — ruff, mypy, djlint and the test
 suite on every Python in the CI matrix, plus ESLint on the browser script — handy before
 pushing. ESLint needs Node.js; `npm ci` installs it and its config into `node_modules/`.
+The page-script tests need Chrome or Chromium.
 
 ## Project layout
 

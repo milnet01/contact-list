@@ -1,10 +1,15 @@
 """Rendered-HTML checks for the shared template pieces (readability review)."""
 import html
 import re
+from pathlib import Path
 
 import pytest
 
+import models
 from app import create_app
+from db import get_db
+
+STATIC = Path(__file__).parent.parent / 'static'
 
 
 @pytest.fixture()
@@ -86,10 +91,75 @@ class TestContactTypeLists:
 
 class TestCustomFieldCaps:
     def test_form_carries_the_model_caps_for_the_script(self, client):
-        import models
         page = client.get('/contacts/new').get_data(as_text=True)
         assert f'data-max-fields="{models.MAX_CUSTOM_FIELDS}"' in page
         template = page[page.index('<template id="custom-field-template">'):]
         template = template[:template.index('</template>')]
         assert f'maxlength="{models.MAX_CF_NAME_LEN}"' in template
         assert f'maxlength="{models.MAX_CF_VALUE_LEN}"' in template
+
+
+class TestLineBreaks:
+    def _edit_form_value(self, client, cid: int) -> str:
+        """The first custom value as a browser reads it from the edit form."""
+        page = client.get(f'/contacts/{cid}/edit').get_data(as_text=True)
+        return html.unescape(
+            re.search(r'<textarea name="cf_value"[^>]*>(.*?)</textarea>', page, re.S).group(1))
+
+    def _save(self, client, cid: int, value: str):
+        """Save the form as a browser does: each line break sent as CRLF."""
+        with client.session_transaction() as sess:
+            token = sess['_csrf_token']
+        return client.post(f'/contacts/{cid}', data={
+            '_csrf_token': token, 'type': 'individual', 'name': 'Ann',
+            'cf_name': 'Address', 'cf_value': value.replace('\n', '\r\n'),
+        })
+
+    @pytest.mark.parametrize('value', [
+        'Street 1\nCity',
+        '\n'.join(['x' * 99] * (models.MAX_CF_VALUE_LEN // 100)),
+    ], ids=['short', 'near the cap'])
+    def test_a_custom_value_survives_an_edit(self, client, value):
+        """CL-0186."""
+        with client.application.app_context():
+            cid = models.create_contact(get_db(), 'individual', 'Ann',
+                                        custom_fields=[('Address', value)])
+        shown = self._edit_form_value(client, cid)
+        assert shown == value
+        assert self._save(client, cid, shown).status_code == 302
+        with client.application.app_context():
+            assert models.get_custom_fields(get_db(), cid)[0]['field_value'] == value
+
+    def test_the_contact_page_keeps_them(self, client):
+        """CL-0188, and the same fault on a custom value."""
+        with client.application.app_context():
+            cid = models.create_contact(get_db(), 'individual', 'Ann', notes='one\ntwo',
+                                        custom_fields=[('Address', 'Street\nCity')])
+        page = client.get(f'/contacts/{cid}').get_data(as_text=True)
+        assert '<dd class="multiline">one\ntwo</dd>' in page
+        assert '<dd class="multiline">Street\nCity</dd>' in page
+        css = (STATIC / 'style.css').read_text(encoding='utf-8')
+        assert re.search(r'dd\.multiline \{[^}]*white-space: pre-line', css)
+
+
+def test_every_style_variable_used_is_defined():
+    """CL-0189. A variable app.js sets counts as defined."""
+    css = (STATIC / 'style.css').read_text(encoding='utf-8')
+    script = (STATIC / 'app.js').read_text(encoding='utf-8')
+    defined = set(re.findall(r'(--[\w-]+)\s*:', css))
+    defined |= set(re.findall(r"setProperty\(\s*'(--[\w-]+)'", script))
+    used = set(re.findall(r'var\((--[\w-]+)', css))
+    assert used
+    assert used - defined == set()
+
+
+class TestContactNames:
+    """CL-0192: what "Recently viewed" checks its list against."""
+
+    def test_only_existing_contacts_are_named(self, client):
+        _add(client, ['Ann', '<b>Ben</b>'])
+        got = client.get('/contacts/names?selected=1&selected=2&selected=3&selected=x')
+        assert got.get_json() == {'1': 'Ann', '2': '<b>Ben</b>'}
+
+    def test_none_asked_for(self, client):
+        assert client.get('/contacts/names').get_json() == {}

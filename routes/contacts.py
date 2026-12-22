@@ -44,6 +44,7 @@ from models import (
     find_duplicates,
     get_all_tags,
     get_contact,
+    get_contact_names,
     get_contact_photo_ext,
     get_contact_tags,
     get_custom_fields,
@@ -69,6 +70,8 @@ _PHONE_RE = re.compile(r'^[\d\s\+\-\(\)\.]{3,}$')
 # Search text past this is cut: SQLite refuses a LIKE pattern over 50,000 bytes,
 # which made a very long search an error page (CL-0155).
 _MAX_SEARCH_LEN = 200
+# More than static/app.js keeps for "Recently viewed" (MAX_RECENT there).
+_MAX_NAMES = 50
 
 
 def _validate_custom_fields(
@@ -82,7 +85,7 @@ def _validate_custom_fields(
     errors: list[str] = []
     seen: set[str] = set()
     for cn, cv in zip(cf_names, cf_values, strict=False):
-        cn, cv = cn.strip(), cv.strip()
+        cn, cv = cn.strip(), unix_lines(cv).strip()
         if not (cn and cv):
             continue
         if not valid_field_name(cn):
@@ -439,6 +442,14 @@ def create() -> ResponseReturnValue:
     )
     _apply_photo(db, contact_id)
     return redirect(url_for('contacts.detail', contact_id=contact_id, ref=ref))
+
+
+@bp.route('/contacts/names')
+def names() -> ResponseReturnValue:
+    """The current name of each `selected` contact that still exists, as JSON
+    keyed by id. static/app.js keeps "Recently viewed" true with it (CL-0192)."""
+    ids = selected_ids(request.args.getlist('selected'))[:_MAX_NAMES]
+    return {str(cid): name for cid, name in get_contact_names(get_db(), ids).items()}
 
 
 @bp.route('/contacts/<int:contact_id>')

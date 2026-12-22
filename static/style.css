@@ -439,7 +439,7 @@ h2 { font-size: 1.2rem; font-weight: 600; margin-bottom: 0.75rem; }
    known size immediately, so a lazy load never shifts the JS masonry layout. */
 img.avatar {
     object-fit: cover;
-    background: var(--surface-2, #e5e7eb);
+    background: var(--surface-hover);
 }
 .photo-edit {
     display: flex;
@@ -492,6 +492,9 @@ th {
 }
 th a { color: var(--text-muted); text-decoration: none; white-space: nowrap; }
 th a:hover { color: var(--primary); }
+/* The words beside "select all" show only where the heading row is a bar. */
+.th-check span { display: none; }
+.th-check label { display: inline-flex; align-items: center; gap: 0.35rem; }
 td {
     padding: 0.55rem 0.75rem;
     text-align: left;
@@ -637,6 +640,7 @@ dt {
 }
 dt svg { width: 0.9rem; height: 0.9rem; opacity: 0.5; }
 dd { word-break: break-word; }
+dd.multiline { white-space: pre-line; }
 
 .detail-meta {
     margin-top: 1rem;
@@ -777,7 +781,8 @@ input:focus, select:focus, textarea:focus {
     align-items: center;
     animation: slide-in 0.2s ease;
 }
-.custom-field-row input { flex: 1; }
+.custom-field-row input,
+.custom-field-row textarea { flex: 1; }
 .custom-field-row .move-up,
 .custom-field-row .move-down { padding: 0.3rem 0.45rem; min-width: 0; font-size: 0.7rem; }
 .drag-handle {
@@ -1067,14 +1072,21 @@ input:focus, select:focus, textarea:focus {
     .search-form input[type="search"] { width: 100%; min-width: 0; }
     .search-form select { width: 100%; }
     .custom-field-row { flex-direction: column; }
-    .custom-field-row input { width: 100%; }
+    .custom-field-row input,
+    .custom-field-row textarea { flex: none; width: 100%; }
     .detail-header { flex-wrap: wrap; }
     .avatar-lg { --avatar-size: 2.8rem; font-size: 1.1rem; }
     .stats-breakdown { display: none; }
 
     /* stack table into cards on mobile */
     table, thead, tbody, th, td, tr { display: block; }
-    thead { display: none; }
+    /* Only the headings that do something stay, as a bar above the cards:
+       select all (or group) and the sort links (CL-0187). */
+    thead:not(.has-controls), th:not(.th-control) { display: none; }
+    thead { position: static; }
+    thead tr { display: flex; flex-wrap: wrap; align-items: center; }
+    .th-check { width: auto; }
+    .th-check span { display: inline; }
     tbody tr {
         margin-bottom: 0.75rem;
         border: 1px solid var(--border);
@@ -1151,6 +1163,8 @@ input:focus, select:focus, textarea:focus {
     /* Print every settings tab, not just the active one; drop the tab bar. */
     .tab-panel[hidden] { display: block !important; }
     .tabs.js-tabs .tab-bar { display: none !important; }
+    /* Card view's bar of controls is no use on paper. */
+    body.view-card thead.has-controls { display: none; }
 }
 
 /* ---- Layout density (Settings) ---- */
@@ -1165,7 +1179,18 @@ body.density-compact .toolbar { margin-bottom: 0.5rem; }
    waiting for a narrow viewport. */
 body.view-card table, body.view-card thead, body.view-card tbody,
 body.view-card th, body.view-card td, body.view-card tr { display: block; }
-body.view-card thead { display: none; }
+/* The headings kept are those the narrow layout keeps (CL-0187). */
+body.view-card thead:not(.has-controls),
+body.view-card th:not(.th-control) { display: none; }
+body.view-card thead {
+    position: static;
+    margin-bottom: 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+}
+body.view-card thead tr { display: flex; flex-wrap: wrap; align-items: center; }
+body.view-card .th-check { width: auto; }
+body.view-card .th-check span { display: inline; }
 /* The table itself is just a layout host in card view; drop its surface so the
    individual cards read as the surfaces. tbody becomes a responsive grid that
    fits as many fixed-min-width cards per row as the container allows. */

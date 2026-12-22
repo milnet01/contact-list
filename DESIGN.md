@@ -603,7 +603,8 @@ onefile every-launch extraction, ~1–2 s — is exempt.
 
 ## 9. API / Route Design
 
-All routes are server-rendered HTML. No REST/JSON API in v1 (add in v2 if needed).
+Pages are server-rendered HTML. No REST/JSON API in v1 (add in v2 if needed); the
+one JSON route, `/contacts/names`, is a helper for `static/app.js`.
 
 | Method | Path | Description |
 |--------|------|-------------|
@@ -611,6 +612,7 @@ All routes are server-rendered HTML. No REST/JSON API in v1 (add in v2 if needed
 | GET | `/contacts` | Paginated contact list with search/filter/sort |
 | GET | `/contacts/new` | New contact form |
 | POST | `/contacts` | Create contact (with duplicate detection) |
+| GET | `/contacts/names` | Current names of the `selected` contacts, as JSON; "Recently viewed" uses it (CL-0192) |
 | GET | `/contacts/<id>` | Contact detail view |
 | GET | `/contacts/<id>/edit` | Edit contact form |
 | POST | `/contacts/<id>` | Update contact |
@@ -691,6 +693,9 @@ Every page is built to one standard so the app reads as one product. Full spec:
 - **Unit tests** for all `models.py` functions (use `tmp_path` file-based SQLite).
 - **Route tests** using Flask test client.
 - **No mocking of SQLite.** Tests use real in-memory databases.
+- **Page-script tests** (`tests/test_app_js.py`) run `static/app.js` in headless
+  Chrome or Chromium, with no driver package. Without either they are skipped,
+  except under `scripts/gate.sh`, where they fail.
 - **Google sync tests** mock the Google API client (external boundary).
 - **Run with:** `python -m pytest tests/ -v`
 

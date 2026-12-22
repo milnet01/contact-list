@@ -26,6 +26,8 @@ case "${1:-}" in
         step "Lint (ruff)" ruff check .
         step "Type-check (mypy)" mypy
         step "Lint templates (djlint)" djlint templates --lint
+        # Fail, not skip, the page-script tests when there is no Chrome (CL-0199).
+        export CONTACT_LIST_REQUIRE_CHROME=1
         step "Test (pytest)" pytest
         ;;
     js)

@@ -96,13 +96,13 @@
     <input type="hidden" name="ref" value="{{ request.full_path.rstrip('?') }}">
     {{ bulk_bar(url_for('contacts.merge_preview')) }}
 <table>
-    <thead>
+    <thead class="has-controls">
         <tr>
-            <th class="th-check"><input type="checkbox" id="select-all" aria-label="Select all"></th>
+            <th class="th-check th-control"><label><input type="checkbox" id="select-all" aria-label="Select all"> <span>Select all</span></label></th>
             {% set next_dir = 'desc' if sort == 'name' and sort_dir == 'asc' else 'asc' %}
-            <th{% if sort == 'name' %} aria-sort="{{ 'ascending' if sort_dir == 'asc' else 'descending' }}"{% endif %}><a href="{{ list_link({'sort': 'name', 'dir': next_dir}) }}">Name {{ '▲' if sort == 'name' and sort_dir == 'asc' else ('▼' if sort == 'name' else '') }}</a></th>
+            <th class="th-control"{% if sort == 'name' %} aria-sort="{{ 'ascending' if sort_dir == 'asc' else 'descending' }}"{% endif %}><a href="{{ list_link({'sort': 'name', 'dir': next_dir}) }}">Name {{ '▲' if sort == 'name' and sort_dir == 'asc' else ('▼' if sort == 'name' else '') }}</a></th>
             {% set next_dir = 'desc' if sort == 'type' and sort_dir == 'asc' else 'asc' %}
-            <th{% if sort == 'type' %} aria-sort="{{ 'ascending' if sort_dir == 'asc' else 'descending' }}"{% endif %}><a href="{{ list_link({'sort': 'type', 'dir': next_dir}) }}">Type {{ '▲' if sort == 'type' and sort_dir == 'asc' else ('▼' if sort == 'type' else '') }}</a></th>
+            <th class="th-control"{% if sort == 'type' %} aria-sort="{{ 'ascending' if sort_dir == 'asc' else 'descending' }}"{% endif %}><a href="{{ list_link({'sort': 'type', 'dir': next_dir}) }}">Type {{ '▲' if sort == 'type' and sort_dir == 'asc' else ('▼' if sort == 'type' else '') }}</a></th>
             <th>Email</th>
             <th>Phone</th>
             <th class="th-icon"></th>

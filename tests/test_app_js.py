@@ -1,0 +1,370 @@
+"""static/app.js and style.css in a real browser (CL-0199).
+
+Each test loads one page of the running app in headless Chrome, runs a few lines
+of JavaScript there after app.js, and checks what they return. No package drives
+the browser: the server under test adds the lines to app.js itself, so the page
+and its Content-Security-Policy are the ones a user gets, and Chrome prints the
+finished page.
+
+A key press made by a script does not move focus or type, so a keyboard test
+checks what app.js did with the key.
+
+Without Chrome the tests are skipped, except under scripts/gate.sh, which sets
+CONTACT_LIST_REQUIRE_CHROME so that a gate can never pass without running them.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from werkzeug.serving import make_server
+
+import models
+from app import create_app
+from db import get_db
+
+_CHROME = next(filter(None, map(shutil.which, (
+    'google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'))), None)
+
+# Runs before app.js. An error in app.js stops everything after it on the page,
+# so it must fail the test whatever the test looks at.
+_BEFORE = '''
+window.pageErrors = [];
+window.addEventListener('error', function (e) { window.pageErrors.push(e.message); });
+window.addEventListener('unhandledrejection', function (e) {
+    window.pageErrors.push(String(e.reason));
+});
+'''
+
+# Runs after app.js. CHECK is the test's own code, which returns a value.
+_AFTER = '''
+(async function () {
+    var press = function (target, key, more) {   // true when app.js took the key
+        return !target.dispatchEvent(new KeyboardEvent('keydown', Object.assign(
+            { key: key, bubbles: true, cancelable: true }, more)));
+    };
+    var tick = function (box, on) {
+        box.checked = on;
+        box.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    var $ = function (sel) { return document.querySelector(sel); };
+    var result = {};
+    try {
+        result.value = await (async function () { CHECK })();
+    } catch (e) {
+        window.pageErrors.push(String(e));
+    }
+    result.errors = window.pageErrors;
+    var out = document.createElement('pre');
+    out.id = 'js-result';
+    out.textContent = JSON.stringify(result);
+    document.body.appendChild(out);
+})();
+'''
+
+
+@pytest.fixture()
+def app(tmp_path):
+    gcreds = tmp_path / 'gcreds'
+    return create_app({
+        'TESTING': True,
+        'DATABASE': str(tmp_path / 'test.db'),
+        'SECRET_KEY': 'test-secret',
+        'GOOGLE_CREDENTIALS_DIR': str(gcreds),
+        'GOOGLE_CREDENTIALS_FILE': str(gcreds / 'creds.json'),
+        'GOOGLE_TOKEN_FILE': str(gcreds / 'token.json'),
+    })
+
+
+@pytest.fixture()
+def run_js(app, tmp_path) -> Iterator[Callable[..., Any]]:
+    """run_js(path, check): what the JavaScript `check` returns on that page.
+    `first` runs before app.js; `width` is the window's, in pixels."""
+    if _CHROME is None:
+        if os.environ.get('CONTACT_LIST_REQUIRE_CHROME'):
+            pytest.fail('Chrome or Chromium is needed for these tests and was not found')
+        pytest.skip('Chrome or Chromium not found')
+
+    script = {'before': '', 'after': ''}
+    source = (Path(app.static_folder) / 'app.js').read_text(encoding='utf-8')
+
+    def with_test_script(environ, start_response):
+        if environ['PATH_INFO'] != '/static/app.js':
+            return app(environ, start_response)
+        start_response('200 OK', [('Content-Type', 'text/javascript; charset=utf-8')])
+        return [(script['before'] + source + script['after']).encode()]
+
+    server = make_server('127.0.0.1', 0, with_test_script, threaded=True)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+
+    def run(path: str, check: str, first: str = '', width: int = 1200) -> Any:
+        script['before'] = _BEFORE + first
+        script['after'] = _AFTER.replace('CHECK', check)
+        done = subprocess.run(
+            [_CHROME, '--headless=new', '--disable-gpu', '--no-first-run',
+             '--disable-background-networking', '--disable-component-update',
+             f'--user-data-dir={tmp_path / "chrome"}', f'--window-size={width},900',
+             # The clock runs ahead until this much page time has passed, so a
+             # request the page makes has been answered before the page is printed.
+             '--virtual-time-budget=4000', '--dump-dom',
+             f'http://127.0.0.1:{server.server_port}{path}'],
+            capture_output=True, text=True, encoding='utf-8', timeout=60, check=False,
+            env={**os.environ, 'HOME': str(tmp_path), 'XDG_CONFIG_HOME': str(tmp_path)},
+        )
+        found = re.search(r'<pre id="js-result">(.*?)</pre>', done.stdout, re.S)
+        assert found, f'no result from Chrome ({done.returncode}): {done.stderr[-2000:]}'
+        result = json.loads(html.unescape(found.group(1)))
+        assert result['errors'] == []
+        return result.get('value')
+
+    yield run
+    server.shutdown()
+    thread.join()
+    server.server_close()
+
+
+def _contact(app, name: str, **kwargs: Any) -> int:
+    with app.app_context():
+        return models.create_contact(get_db(), 'individual', name, **kwargs)
+
+
+def _use_card_view(app) -> None:
+    client = app.test_client()
+    client.get('/settings')
+    with client.session_transaction() as sess:
+        token = sess['_csrf_token']
+    page = client.post('/settings', data={'_csrf_token': token, 'view': 'card'},
+                       follow_redirects=True).get_data(as_text=True)
+    assert 'view-card' in page
+
+
+class TestHarness:
+    @pytest.mark.parametrize('fault', [
+        "window.dispatchEvent(new ErrorEvent('error', { message: 'seeded' }));",
+        "Promise.reject(new Error('seeded'));",
+    ], ids=['thrown', 'in a promise'])
+    def test_an_error_in_the_page_script_fails_the_test(self, run_js, fault):
+        with pytest.raises(AssertionError, match='seeded'):
+            run_js('/contacts', 'await new Promise(function (r) { setTimeout(r, 50); });',
+                   first=fault)
+
+
+class TestDuplicatesSelection:
+    """CL-0190. Ann and her copy share a name and a phone, so each has two boxes."""
+
+    @pytest.fixture()
+    def twins(self, app) -> list[int]:
+        return [_contact(app, 'Ann', phone='+27 82 555 0101') for _ in range(2)]
+
+    def test_unticking_one_box_unticks_its_twin(self, run_js, twins):
+        got = run_js('/contacts/duplicates', '''
+            document.querySelectorAll('.group-select').forEach(function (g) { tick(g, true); });
+            tick($('.row-select'), false);
+            return {
+                boxes: document.querySelectorAll('.row-select').length,
+                sent: new FormData($('#bulk-form')).getAll('selected'),
+                count: $('#bulk-count').textContent,
+                groups: document.querySelectorAll('.group-select:checked').length,
+            };''')
+        assert got['boxes'] == 4
+        assert len(set(got['sent'])) == 1
+        assert got['count'] == '1'
+        assert got['groups'] == 0
+
+    def test_ticking_every_row_of_a_group_ticks_the_group_box(self, run_js, twins):
+        got = run_js('/contacts/duplicates', '''
+            var rows = $('table').querySelectorAll('.row-select');
+            tick(rows[0], true);
+            var before = $('.group-select').checked;
+            tick(rows[1], true);
+            return [before, $('.group-select').checked, $('#bulk-count').textContent];''')
+        assert got == [False, True, '2']
+
+
+class TestListSelection:
+    def test_select_all_and_clear(self, run_js, app):
+        for name in ('Ann', 'Ben'):
+            _contact(app, name)
+        got = run_js('/contacts', '''
+            var state = function () {
+                return [$('#select-all').checked,
+                        document.querySelectorAll('.row-select:checked').length,
+                        $('#bulk-bar').hidden];
+            };
+            var out = [state()];
+            tick($('#select-all'), true); out.push(state());
+            tick($('.row-select'), false); out.push(state());
+            $('#bulk-clear').click(); out.push(state());
+            return out;''')
+        assert got == [[False, 0, True], [True, 2, False], [False, 1, False], [False, 0, True]]
+
+
+# Whether each control can be seen, and whether any plain heading still shows.
+_HEADINGS = '''
+    var seen = function (sel) {
+        return Array.from(document.querySelectorAll(sel)).map(function (el) {
+            return el.checkVisibility() && el.getBoundingClientRect().height > 0;
+        });
+    };
+    return {
+        boxes: seen('#select-all, .group-select'),
+        words: seen('.th-check span'),
+        sorts: seen('th a'),
+        plain: seen('th:not(.th-control)'),
+    };'''
+
+
+class TestSelectAndSortWithoutTheTable:
+    """CL-0187: card view and a narrow window hid the whole heading row."""
+
+    @pytest.fixture(params=['card view', 'narrow window'])
+    def width(self, request, app) -> int:
+        if request.param == 'narrow window':
+            return 500
+        _use_card_view(app)
+        return 1200
+
+    def test_contacts(self, run_js, app, width):
+        _contact(app, 'Ann', email='a@example.com')
+        got = run_js('/contacts', _HEADINGS, width=width)
+        assert got == {'boxes': [True], 'words': [True], 'sorts': [True, True],
+                       'plain': [False] * 3}
+
+    def test_duplicates(self, run_js, app, width):
+        for _ in range(2):
+            _contact(app, 'Ann')
+        got = run_js('/contacts/duplicates', _HEADINGS, width=width)
+        assert got == {'boxes': [True], 'words': [True], 'sorts': [], 'plain': [False] * 4}
+
+    def test_the_wide_table_is_as_it_was(self, run_js, app):
+        _contact(app, 'Ann')
+        got = run_js('/contacts', _HEADINGS)
+        assert got == {'boxes': [True], 'words': [False], 'sorts': [True, True],
+                       'plain': [True] * 3}
+
+
+class TestSettingsTabs:
+    def test_a_bad_value_on_a_hidden_tab_is_shown(self, run_js):
+        """CL-0191."""
+        got = run_js('/settings', '''
+            $('#per_page').value = '0';
+            var before = $('#tab-contacts').hidden;
+            $('[data-tab-scope] button').click();
+            return [before, $('#tab-contacts').hidden, document.activeElement.id,
+                    $('#tabbtn-contacts').getAttribute('aria-selected')];''')
+        assert got == [True, False, 'per_page', 'true']
+
+    def test_clicking_a_tab_focuses_it(self, run_js):
+        """CL-0196: a scripted click moves no focus, as in a browser that does
+        not focus a clicked button."""
+        got = run_js('/settings', '''
+            $('#tabbtn-dates').click();
+            var clicked = document.activeElement.id;
+            press(document.activeElement, 'ArrowRight');
+            return [clicked, document.activeElement.id];''')
+        assert got == ['tabbtn-dates', 'tabbtn-contacts']
+
+
+class TestRecentlyViewed:
+    """CL-0192."""
+
+    @staticmethod
+    def _stored(*entries: tuple[int, str]) -> str:
+        value = json.dumps([{'id': str(i), 'name': n, 'href': f'/contacts/{i}'}
+                            for i, n in entries])
+        return f"localStorage.setItem('contact_list_recent', {json.dumps(value)});"
+
+    # The list is filled in once the server has answered.
+    CHECK = '''
+        await new Promise(function (done) { setTimeout(done, 1000); });
+        return {
+            shown: Array.from(document.querySelectorAll('.recently-viewed-item'))
+                .filter(function (a) { return a.checkVisibility(); })
+                .map(function (a) { return a.lastChild.textContent.trim(); }),
+            hidden: $('#recently-viewed').hidden,
+            kept: JSON.parse(localStorage.getItem('contact_list_recent')).map(
+                function (r) { return r.name; }),
+        };'''
+
+    def test_a_deleted_contact_goes_and_a_renamed_one_is_updated(self, run_js, app):
+        ann, ben = _contact(app, 'Ann Smith'), _contact(app, 'Ben')
+        got = run_js('/contacts', self.CHECK,
+                     first=self._stored((ben, 'Ben'), (999, 'Gone'), (ann, 'Ann')))
+        assert got == {'shown': ['Ben', 'Ann Smith'], 'hidden': False,
+                       'kept': ['Ben', 'Ann Smith']}
+
+    def test_nothing_left_shows_nothing(self, run_js):
+        got = run_js('/contacts', self.CHECK, first=self._stored((999, 'Gone')))
+        assert got == {'shown': [], 'hidden': True, 'kept': []}
+
+    def test_the_stored_list_shows_when_the_server_cannot_answer(self, run_js):
+        got = run_js('/contacts', self.CHECK, first=self._stored((7, 'Ann')) +
+                     "window.fetch = function () { return Promise.reject(new Error('down')); };")
+        assert got == {'shown': ['Ann'], 'hidden': False, 'kept': ['Ann']}
+
+
+class TestKeyboard:
+    def test_escape_keeps_a_message_without_a_dismiss_button(self, run_js):
+        """CL-0193. The page is given one message of each kind, as the
+        templates write them."""
+        got = run_js('/contacts/new', '''
+            var add = function (id, inner) {
+                var el = document.createElement('div');
+                el.className = 'flash flash-error';
+                el.id = id;
+                el.innerHTML = inner;
+                $('main').prepend(el);
+            };
+            add('errors', '<ul><li>Name is required.</li></ul>');
+            add('notice', 'Saved. <button class="flash-dismiss">x</button>');
+            press(document.body, 'Escape');
+            return [!!$('#errors'), !!$('#notice')];''')
+        assert got == [True, False]
+
+    def test_moving_a_field_keeps_focus_on_the_button(self, run_js, app):
+        """CL-0194."""
+        cid = _contact(app, 'Ann', custom_fields=[('a', '1'), ('b', '2')])
+        got = run_js(f'/contacts/{cid}/edit', '''
+            var names = function () {
+                return Array.from(document.querySelectorAll('#custom-fields [name=cf_name]'))
+                    .map(function (i) { return i.value; }).join('');
+            };
+            var out = [];
+            [['.move-up', 1], ['.move-down', 0]].forEach(function (step) {
+                var btn = document.querySelectorAll('#custom-fields ' + step[0])[step[1]];
+                btn.focus();
+                btn.click();
+                out.push(names(), document.activeElement === btn);
+            });
+            return out;''')
+        assert got == ['ba', True, 'ab', True]
+
+    def test_tab_stays_in_the_confirm_dialog(self, run_js, app):
+        """CL-0195: clicking the message leaves focus on the page itself."""
+        cid = _contact(app, 'Ann')
+        got = run_js(f'/contacts/{cid}', '''
+            $('[data-confirm]').click();
+            var out = [$('#confirm-modal').hidden];
+            [['', false], ['', true], ['confirm-no', false], ['confirm-yes', true],
+             ['confirm-yes', false]].forEach(function (from) {
+                document.activeElement.blur();
+                if (from[0]) document.getElementById(from[0]).focus();
+                var taken = press(document.activeElement, 'Tab', { shiftKey: from[1] });
+                out.push([taken, document.activeElement.id]);
+            });
+            return out;''')
+        assert got == [False,
+                       [True, 'confirm-yes'], [True, 'confirm-no'],     # from the page
+                       [True, 'confirm-yes'], [True, 'confirm-no'],     # round the ends
+                       [False, 'confirm-yes']]    # the browser moves it to the next button

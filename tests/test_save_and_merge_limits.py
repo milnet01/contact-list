@@ -76,11 +76,12 @@ class TestLongCustomValue:
             assert models.get_contact(get_db(), cid)['email'] == 'a@x.com'
         assert _values(app, cid) == {'address': LONG_VALUE}
 
-    def test_a_long_value_with_line_breaks_saves(self, app, client):
-        # A one-line text box sends the value back without its line breaks.
+    @pytest.mark.parametrize('stored', ['\n', '\r'], ids=['LF', 'CR'])
+    def test_a_long_value_with_line_breaks_saves(self, app, client, stored):
         cid = _contact(app)
-        _synced_value(app, cid, 'address', f'Street\n{LONG_VALUE}')
-        assert self._edit(client, cid, f'Street{LONG_VALUE}').status_code == 302
+        _synced_value(app, cid, 'address', f'Street{stored}{LONG_VALUE}')
+        assert self._edit(client, cid, f'Street\r\n{LONG_VALUE}').status_code == 302
+        assert _values(app, cid) == {'address': f'Street\n{LONG_VALUE}'}
 
     def test_line_breaks_added_to_a_held_value_give_no_allowance(self, app):
         cid = _contact(app, custom_fields=[('address', 'ab')])

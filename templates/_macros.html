@@ -83,9 +83,9 @@
    Duplicates page uses it, so its links name that page as Back (CL-0120). #}
 {% macro dup_group(group, bold='') -%}
 <table class="mb-md">
-    <thead>
+    <thead class="has-controls">
         <tr>
-            <th class="th-check"><input type="checkbox" class="group-select" aria-label="Select group"></th>
+            <th class="th-check th-control"><label><input type="checkbox" class="group-select" aria-label="Select group"> <span>Select group</span></label></th>
             <th>Name</th>
             <th>Type</th>
             <th>Email</th>

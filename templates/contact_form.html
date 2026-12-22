@@ -109,9 +109,11 @@
                 <input name="cf_name" type="text" placeholder="Field name" maxlength="{{ cf_limits.name }}"
                        aria-label="Field name"
                        value="{{ name }}" required>
-                <input name="cf_value" type="text" placeholder="Value" maxlength="{{ cf_limits.value }}"
-                       aria-label="Field value"
-                       value="{{ value }}" required>
+                {# A textarea, because a one-line input drops the line breaks of a
+                   value that has them, such as a Google address (CL-0186). #}
+                <textarea name="cf_value" placeholder="Value" maxlength="{{ cf_limits.value }}"
+                          aria-label="Field value"
+                          rows="{{ [value.count('\n') + 1, 6]|min }}" required>{{ value }}</textarea>
                 <button type="button" class="btn btn-small btn-danger remove-field"
                         aria-label="Remove this custom field">Remove</button>
             </div>
