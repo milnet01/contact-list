@@ -41,7 +41,7 @@ def repo(tmp_path):
     fake_python = ('if [ "$2" = venv ]; then mkdir -p "$3/bin"; '
                    'for t in python pip; do printf "#!/bin/sh\\n" > "$3/bin/$t"; '
                    'chmod +x "$3/bin/$t"; done; else echo fake; fi')
-    for version in ('3.12', '3.13', '3.14'):
+    for version in ('3.12', '3.13', '3.14', '3.15'):
         _script(tools / f'python{version}', fake_python)
     _script(tools / 'npm', 'exit 0')
     _script(tools / 'gh', 'echo success')

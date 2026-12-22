@@ -44,7 +44,7 @@ tree_before=$(worktree_hash)
 # The checks themselves are scripts/gate.sh, which ci.yml runs too; the dev-tool
 # pins are requirements-dev.txt, which both install. What this script owns is
 # the matrix loop, so it checks its list against ci.yml's below.
-CI_PYTHONS="3.12 3.13 3.14"
+CI_PYTHONS="3.12 3.13 3.14 3.15"
 
 VENV_ROOT="$APP_DIR/.ci-venvs"
 failures=0
