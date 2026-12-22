@@ -245,7 +245,8 @@ class TestTwoStartsTogether:
         folder = tmp_path / 'migrations'
         folder.mkdir()
         (folder / '001.sql').write_text(
-            '-- a note; with a semicolon\nCREATE TABLE one (a TEXT);\nINSERT INTO missing VALUES (1);\n')
+            '-- a note; with a semicolon\nCREATE TABLE one (a TEXT);\n'
+            'INSERT INTO missing VALUES (1);\n')
         app.config['DATABASE'] = str(tmp_path / 'fresh.db')
         monkeypatch.setattr(db_mod, 'resource_path', lambda name: str(folder))
         with app.app_context():

@@ -32,7 +32,8 @@ def test_quit_shuts_down_then_stops_icon():
             calls.append('stop')
 
     tray._quit(FakeIcon(), FakeServer())
-    assert calls == ['shutdown', 'stop']  # order matters: unblock serve_forever, then return Icon.run()
+    # order matters: unblock serve_forever, then return Icon.run()
+    assert calls == ['shutdown', 'stop']
 
 
 def test_icon_image_is_the_committed_one():

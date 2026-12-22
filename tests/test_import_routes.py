@@ -764,7 +764,8 @@ class TestAccessibleNames:
         html = client.get(url).get_data(as_text=True)
         # Outside the bulk bar, which is hidden until the first selection: a
         # live region must exist before it changes to be announced.
-        assert re.search(r'<span id="bulk-status" class="visually-hidden" role="status"></span>', html)
+        assert re.search(
+            r'<span id="bulk-status" class="visually-hidden" role="status"></span>', html)
         assert html.index('id="bulk-status"') < html.index('id="bulk-bar"')
 
 

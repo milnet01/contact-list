@@ -22,6 +22,7 @@ builtins = ["Analysis", "PYZ", "EXE", "COLLECT", "BUNDLE"]
 # work, tracked as CL-0062 — not something a dependency bump should do by itself.
 select = [
     "E4", "E7", "E9", "F",
+    "E501",                          # the line-length above
     # Adopted one by one in CL-0062 after reviewing each finding. Named codes,
     # not families, so a ruff upgrade cannot widen the set unannounced.
     "I001",                          # import order

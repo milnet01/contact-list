@@ -314,7 +314,8 @@ class TestQuotedPrintable:
             assert card['name'] == 'José', charset
 
     def test_vcard_21_bare_parameter(self):
-        card = _one('BEGIN:VCARD\nVERSION:2.1\nN;CHARSET=UTF-8;QUOTED-PRINTABLE:Garc=C3=ADa;Jos=C3=A9;;;\n'
+        card = _one('BEGIN:VCARD\nVERSION:2.1\n'
+                    'N;CHARSET=UTF-8;QUOTED-PRINTABLE:Garc=C3=ADa;Jos=C3=A9;;;\n'
                     'FN;CHARSET=UTF-8;QUOTED-PRINTABLE:Jos=C3=A9 Garc=C3=ADa\nEND:VCARD\n')
         assert card['name'] == 'José García'
         assert card['type'] == 'individual'

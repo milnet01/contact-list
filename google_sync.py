@@ -829,7 +829,9 @@ def _fetch_photo_bytes(url: str) -> bytes:
     return b''.join(chunks)
 
 
-def _store_person_photo(config: Mapping[str, Any], db: sqlite3.Connection, contact_id: int, person: dict) -> None:
+def _store_person_photo(
+    config: Mapping[str, Any], db: sqlite3.Connection, contact_id: int, person: dict
+) -> None:
     """Download and store the first real (non-default) Google photo, if any.
 
     Non-fatal: any network/validation error is logged and swallowed so it never

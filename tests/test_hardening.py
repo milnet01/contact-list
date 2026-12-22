@@ -359,7 +359,8 @@ class TestSyncPhotos:
         import google_sync
         import models
         calls = self._counting_fetch(monkeypatch)
-        cid = google_sync._upsert_person(db, self._person('https://lh3.googleusercontent.com/a'), 'US')
+        cid = google_sync._upsert_person(
+            db, self._person('https://lh3.googleusercontent.com/a'), 'US')
         google_sync._store_person_photo(app.config, db, cid, self._person('https://lh3.googleusercontent.com/a'))
         google_sync._store_person_photo(app.config, db, cid, self._person('https://lh3.googleusercontent.com/b'))
         assert calls == ['https://lh3.googleusercontent.com/a', 'https://lh3.googleusercontent.com/b']
@@ -369,7 +370,8 @@ class TestSyncPhotos:
         import google_sync
         import models
         self._counting_fetch(monkeypatch)
-        cid = google_sync._upsert_person(db, self._person('https://lh3.googleusercontent.com/a'), 'US')
+        cid = google_sync._upsert_person(
+            db, self._person('https://lh3.googleusercontent.com/a'), 'US')
         google_sync._store_person_photo(app.config, db, cid, self._person('https://lh3.googleusercontent.com/a'))
 
         def boom(url):

@@ -869,9 +869,10 @@ def set_contact_tags(
 ) -> None:
     """Replace a contact's tag set with `tag_names` (already normalized).
 
-    Upserts each name into `tags` (matched on its `tag_keys` key, CL-0293), replaces the contact's `contact_tags` rows, then GCs orphans. NO
-    transaction of its own — composes into the caller's `with db:` block, the same
-    way _write_contact handles custom fields."""
+    Upserts each name into `tags` (matched on its `tag_keys` key, CL-0293),
+    replaces the contact's `contact_tags` rows, then GCs orphans. NO transaction
+    of its own — composes into the caller's `with db:` block, the same way
+    _write_contact handles custom fields."""
     db.execute('DELETE FROM contact_tags WHERE contact_id = ?', [contact_id])
     for name in tag_names:
         key = fold_key(name)
@@ -942,9 +943,10 @@ def _validate_custom_field_names(
     custom_fields: list[tuple[str, str]] | None, held: Set[str] = frozenset(),
 ) -> None:
     """Validate a whole custom-field list: its count (MAX_CUSTOM_FIELDS), each
-    value's length (`held`: see custom_value_over_cap), and invalid or case-insensitively-duplicate names, before
-    any DML, so the persistence layer enforces the contract for every caller
-    (and so a colliding name can't trip the idx_cf_unique constraint mid-write)."""
+    value's length (`held`: see custom_value_over_cap), and invalid or
+    case-insensitively-duplicate names, before any DML, so the persistence layer
+    enforces the contract for every caller (and so a colliding name can't trip
+    the idx_cf_unique constraint mid-write)."""
     if not custom_fields:
         return
     if len(custom_fields) > MAX_CUSTOM_FIELDS:

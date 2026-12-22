@@ -370,7 +370,8 @@ def _apply_photo(db: sqlite3.Connection, contact_id: int) -> None:
             try:
                 ext = photos.save_photo(current_app.config, contact_id, data)
             except ValueError:
-                flash(f'Photo must be a JPEG, PNG, GIF or WebP under {megabytes_text(photos.MAX_PHOTO_BYTES)}.', 'error')
+                limit = megabytes_text(photos.MAX_PHOTO_BYTES)
+                flash(f'Photo must be a JPEG, PNG, GIF or WebP under {limit}.', 'error')
             except OSError:
                 # A full disk or an unwritable PHOTOS_DIR must not become a 500 after
                 # the contact is written: tell the user the contact was saved.

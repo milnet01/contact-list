@@ -102,7 +102,8 @@ class TestSetContactTags:
         models.set_contact_tags(db, cid, ['x'])
         db.commit()
         assert models.get_contact_tags(db, cid) == ['x']
-        assert db.execute('SELECT COUNT(*) FROM contact_tags WHERE contact_id = ?', [cid]).fetchone()[0] == 1
+        assert db.execute(
+            'SELECT COUNT(*) FROM contact_tags WHERE contact_id = ?', [cid]).fetchone()[0] == 1
 
     def test_get_all_tags_counts(self, db):
         models.create_contact(db, 'individual', 'A', tags=['shared'])
@@ -178,7 +179,9 @@ class TestTransactionComposition:
     def test_failed_write_rolls_back_tags(self, db, monkeypatch):
         # Force a failure after set_contact_tags inside create_contact's `with db:`
         # — the whole write, tags included, must roll back.
-        monkeypatch.setattr(models, '_mark_edited', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('boom')))
+        monkeypatch.setattr(
+            models, '_mark_edited',
+            lambda *a, **k: (_ for _ in ()).throw(RuntimeError('boom')))
         with pytest.raises(RuntimeError):
             models.create_contact(db, 'individual', 'Doomed', tags=['ephemeral'])
         assert db.execute("SELECT COUNT(*) FROM contacts WHERE name = 'Doomed'").fetchone()[0] == 0

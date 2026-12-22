@@ -126,8 +126,8 @@ def main() -> int:
         _install_file_logging()
 
     # On Linux ONLY, pin pystray to the appindicator backend (SNI over DBus)
-    # BEFORE tray.py imports pystray (docs/specs/2026-07-12-system-tray-icon.md §4.2). setdefault honours an explicit
-    # user PYSTRAY_BACKEND override.
+    # BEFORE tray.py imports pystray (docs/specs/2026-07-12-system-tray-icon.md
+    # §4.2). setdefault honours an explicit user PYSTRAY_BACKEND override.
     #
     # The platform guard is load-bearing, not tidiness. pystray honours this
     # variable by importing pystray._<name> unconditionally and does NOT fall

@@ -646,7 +646,8 @@ class TestEditedAt:
         assert models.get_edited_at(db, cid) is None
 
     def test_import_create_sets_edited_at(self, db):
-        cid, action, _dropped = models.import_contact(db, {'name': 'Imported', 'type': 'individual'})
+        cid, action, _dropped = models.import_contact(
+            db, {'name': 'Imported', 'type': 'individual'})
         assert action == 'created'
         assert models.get_edited_at(db, cid) is not None
 

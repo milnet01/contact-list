@@ -265,11 +265,12 @@ def avatar_filename(config: Mapping[str, Any], contact_id: int, ext: str) -> str
 
     Prefer the cached ``<id>_thumb.<ext>``, unless it is older than the original:
     then it shows a replaced photo and could not be removed (a locked file,
-    CL-0165). If it is missing or old (a photo saved before thumbnails existed, or a cleared cache) regenerate it lazily from the
-    stored original — self-healing. If the original is unreadable or Pillow can't
-    decode it, fall back to the original basename so the avatar still renders (the
-    pre-CL-0035 behaviour). Always a basename, never a path, so
-    ``send_from_directory``'s traversal/404 guarantees are preserved.
+    CL-0165). If it is missing or old (a photo saved before thumbnails existed, or
+    a cleared cache) regenerate it lazily from the stored original —
+    self-healing. If the original is unreadable or Pillow can't decode it, fall
+    back to the original basename so the avatar still renders (the pre-CL-0035
+    behaviour). Always a basename, never a path, so ``send_from_directory``'s
+    traversal/404 guarantees are preserved.
     """
     thumb_name = f'{int(contact_id)}_thumb.{ext}'
     if _thumbnail_is_current(config, contact_id, ext):
