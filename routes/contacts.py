@@ -359,35 +359,36 @@ def _apply_photo(db: sqlite3.Connection, contact_id: int) -> None:
     upload flashes a friendly error but never blocks saving the contact.
     """
     stale_ext: str | None = None    # a photo this change replaces or removes
-    file = request.files.get('photo')
-    if file and file.filename:
-        old_ext = get_contact_photo_ext(db, contact_id)
-        # Read one byte past the cap so an oversize body is detectable without
-        # buffering the whole stream; save_photo rejects len > MAX_PHOTO_BYTES.
-        data = file.read(photos.MAX_PHOTO_BYTES + 1)
-        try:
-            ext = photos.save_photo(current_app.config, contact_id, data)
-        except ValueError:
-            flash(f'Photo must be a JPEG, PNG, GIF or WebP under {megabytes_text(photos.MAX_PHOTO_BYTES)}.', 'error')
-        except OSError:
-            # A full disk or an unwritable PHOTOS_DIR must not become a 500 after
-            # the contact is written: tell the user the contact was saved.
-            current_app.logger.exception('Could not store photo for contact %s', contact_id)
-            flash('Contact saved, but the photo could not be stored.', 'error')
-        else:
-            set_contact_photo(db, contact_id, ext)
-            # No longer Google's photo, so the next sync must not skip it (CL-0088).
+    with photos.change_lock:    # a sync may be storing this contact's photo (CL-0294)
+        file = request.files.get('photo')
+        if file and file.filename:
+            old_ext = get_contact_photo_ext(db, contact_id)
+            # Read one byte past the cap so an oversize body is detectable without
+            # buffering the whole stream; save_photo rejects len > MAX_PHOTO_BYTES.
+            data = file.read(photos.MAX_PHOTO_BYTES + 1)
+            try:
+                ext = photos.save_photo(current_app.config, contact_id, data)
+            except ValueError:
+                flash(f'Photo must be a JPEG, PNG, GIF or WebP under {megabytes_text(photos.MAX_PHOTO_BYTES)}.', 'error')
+            except OSError:
+                # A full disk or an unwritable PHOTOS_DIR must not become a 500 after
+                # the contact is written: tell the user the contact was saved.
+                current_app.logger.exception('Could not store photo for contact %s', contact_id)
+                flash('Contact saved, but the photo could not be stored.', 'error')
+            else:
+                set_contact_photo(db, contact_id, ext)
+                # No longer Google's photo, so the next sync must not skip it (CL-0088).
+                clear_photo_source(db, contact_id)
+                if old_ext != ext:
+                    stale_ext = old_ext
+        elif request.form.get('remove_photo'):
+            stale_ext = clear_contact_photo(db, contact_id)
             clear_photo_source(db, contact_id)
-            if old_ext != ext:
-                stale_ext = old_ext
-    elif request.form.get('remove_photo'):
-        stale_ext = clear_contact_photo(db, contact_id)
-        clear_photo_source(db, contact_id)
-    # set_contact_photo / clear_contact_photo no longer commit themselves (they
-    # run inside the Google-sync savepoint too — CL-0045); the manual route owns
-    # the commit. A no-op branch above makes this a harmless flush.
-    db.commit()
-    photos.discard_photo(current_app.config, contact_id, stale_ext)
+        # set_contact_photo / clear_contact_photo no longer commit themselves (they
+        # run inside the Google-sync savepoint too — CL-0045); the manual route owns
+        # the commit. A no-op branch above makes this a harmless flush.
+        db.commit()
+        photos.discard_photo(current_app.config, contact_id, stale_ext)
 
 
 @bp.route('/contacts/<int:contact_id>/photo')
@@ -537,13 +538,14 @@ def bulk_delete() -> ResponseReturnValue:
         flash('No contacts selected.', 'error')
         return redirect(redirect_to)
     int_ids = selected_ids(ids)
-    try:
-        deleted = delete_contacts(get_db(), int_ids)
-    except ValueError as exc:
-        flash(f'Too many contacts selected. {exc}.', 'error')
-        return redirect(redirect_to)
-    for cid_int, old_ext in deleted:
-        photos.discard_photo(current_app.config, cid_int, old_ext)
+    with photos.change_lock:
+        try:
+            deleted = delete_contacts(get_db(), int_ids)
+        except ValueError as exc:
+            flash(f'Too many contacts selected. {exc}.', 'error')
+            return redirect(redirect_to)
+        for cid_int, old_ext in deleted:
+            photos.discard_photo(current_app.config, cid_int, old_ext)
     count = len(deleted)
     flash(f'Deleted {count} contact{"s" if count != 1 else ""}.', 'success')
     return redirect(redirect_to)
@@ -555,9 +557,10 @@ def delete(contact_id: int) -> ResponseReturnValue:
     contact = get_contact(db, contact_id)
     if not contact:
         abort(404)
-    old_ext = get_contact_photo_ext(db, contact_id)
-    delete_contact(db, contact_id)
-    photos.discard_photo(current_app.config, contact_id, old_ext)
+    with photos.change_lock:
+        old_ext = get_contact_photo_ext(db, contact_id)
+        delete_contact(db, contact_id)
+        photos.discard_photo(current_app.config, contact_id, old_ext)
     ref = _safe_ref(_get_ref())
     if ref:
         return redirect(ref)

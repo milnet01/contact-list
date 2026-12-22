@@ -648,6 +648,23 @@ def set_contact_etag(db: sqlite3.Connection, contact_id: int, etag: str | None) 
     db.execute('UPDATE contacts SET etag = ? WHERE id = ?', [etag, contact_id])
 
 
+def record_push_echo(db: sqlite3.Connection, google_id: str) -> None:
+    """Remember that this app just wrote a contact to Google, whose next delta
+    will return it (CL-0295). A repeat gets a new id, so a sync that clears the
+    echoes it began with leaves this one. Caller commits."""
+    db.execute('INSERT OR REPLACE INTO push_echoes (google_id) VALUES (?)', [google_id])
+
+
+def get_push_echoes(db: sqlite3.Connection) -> dict[str, int]:
+    """Echo ids by Google resourceName."""
+    return {r['google_id']: r['id'] for r in db.execute('SELECT id, google_id FROM push_echoes')}
+
+
+def clear_push_echoes(db: sqlite3.Connection, echo_ids: list[int]) -> None:
+    """Forget the echoes a completed pull returned. Caller commits."""
+    db.executemany('DELETE FROM push_echoes WHERE id = ?', [(i,) for i in echo_ids])
+
+
 # Birthdays are stored as a 'birthday' custom field, either 'YYYY-MM-DD' or the
 # year-less 'MM-DD' (see google_sync._upsert_person and DESIGN.md § data model).
 # Despite the underscore, vcard.py and google_sync.py import this: changing it

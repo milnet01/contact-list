@@ -139,7 +139,10 @@ user-triggered, no background threads (DESIGN.md §7.2 — sync adds no threads)
   managed field on a contact that still exists **is** pushed, per §6.1 (CL-0064).
   Because sync is delta (`syncToken`), a deleted-locally contact does
   **not** silently reappear on the next normal sync (Google only returns *changed*
-  contacts); it can reappear only on a **full re-sync** (expired token). This
+  contacts). A contact this app has just written to Google is a changed one, so it
+  is remembered and not added again (§5 Step 1, CL-0295). A deleted contact can
+  reappear on a **full re-sync** (expired token), or when it is later changed on
+  Google. This
   trade-off was the maintainer's choice ("edits + new contacts", not "everything
   incl. deletions") and is stated to the user in the §8 report and the README.
   **This narrows CL-0033's original ROADMAP scope**, whose body/Layman line
@@ -381,7 +384,7 @@ why Step 0 built `dirty_google_ids`, not just the local-`id` set). The per-conta
 because `skip_google_ids` defaults to empty. (CL-0070 later dropped `config`, which
 only the photo fetch used: the signature is now
 `_upsert_person(db, person, region, skip_google_ids=frozenset(),
-linked_before=frozenset())`.)
+not_added=frozenset())`.)
 
 **A delete tombstone is checked before the deferral (CL-0070).** A pulled person
 with `metadata.deleted` set is handled first:
@@ -423,8 +426,14 @@ For each id captured in Step 0:
   fail. This re-routes contacts that are already in the Step 0 sets. It does not
   recompute dirtiness, and it adds no contact that Step 0 did not capture.
 - **A contact deleted here since Step 0 is skipped**, both before the `get` and
-  after it, and gets no pending row (CL-0173). In Step 1, `linked_before` (the
-  `google_id`s linked at Step 0) stops an unedited one from being added again.
+  after it, and gets no pending row (CL-0173). In Step 1, `not_added` stops one
+  from being added again. It holds the `google_id`s linked at Step 0, and those
+  in `push_echoes`.
+- **Every successful write to Google records its `resourceName` in
+  `push_echoes`**, in the commit that stores the etag (CL-0295). Google's next
+  delta returns that contact (*Self-echo*, below), and if it was deleted here
+  during the write or since, the pull would add it again. Step 3 deletes the
+  rows this run's pull returned, but not one Step 2 has recorded again.
 - **`local_only` → `createContact`.** Skip one that has a `google_id` by now
   (CL-0171). Build a full person body from the local row
   (§6), call `people().createContact(body=…)`, then store the returned
@@ -1043,3 +1052,4 @@ older logs use.
 | impl | 2026-11-08 | 0 | — | — | — | — | — | — | Not a review loop; no reviewer was dispatched. CL-0126 amendment to §7 (a pending contact with no `updateTime` on three syncs, counted in `sync_no_time`, takes Google's copy and is named in the report), §8.1 (`SyncResult.no_time_google`) and §9 Partial run. Decided by the user 2026-11-08. No invariant added or withdrawn. No gate: an amendment gets no automatic review (global rule 14). |
 | impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0167 amendment to §4: a migration and its `schema_version` row now commit together, so the crash-window reason is gone. No invariant added or withdrawn. |
 | impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0171, CL-0172, CL-0173 and CL-0175 amendments to §5, §6 and §7: one sync at a time, a linked company keeps its type, a contact deleted meanwhile is skipped, a long name list is cut. No invariant added or withdrawn. |
+| impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0295 amendment to §2 and §5: contacts written to Google are recorded in `push_echoes`, so one deleted here is not added again by its own echo. No invariant added or withdrawn. |

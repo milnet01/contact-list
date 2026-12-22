@@ -160,8 +160,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   It used to come back from Google as a person.
 
 - **Deleting a contact while a sync runs no longer brings it back.** (CL-0173)
-  It could also make the sync fail. One case remains: a contact deleted while
-  it is being sent to Google returns at the next sync.
+  It could also make the sync fail.
+
+- **Deleting a contact the last sync sent to Google no longer brings it back.** (CL-0295)
+  Google reports the app's own changes back at the next sync, which added the
+  contact again. The contact itself stays on Google, as before, so a later
+  change to it there can still bring it back.
+
+- **Changing a photo while a sync runs no longer loses it.** (CL-0294)
+  A sync fetching the same person's photo could replace yours or remove its
+  file. Your change now wins.
 
 - **A very slow photo download no longer holds up a sync.** (CL-0174)
 

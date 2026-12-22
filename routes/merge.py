@@ -199,19 +199,19 @@ def merge_apply() -> ResponseReturnValue:
         flash(_too_many_fields(len(customs), extras=True), 'error')
         return redirect(back)
 
-    # Read loser photo exts before the merge deletes their rows, so we can
-    # unlink the orphaned files afterwards (the survivor keeps its own photo).
-    loser_photo_exts = {lid: get_contact_photo_ext(db, lid) for lid in loser_ids}
-
     tags = _normalize_tags(request.form.get('tags', ''))
-    try:
-        merge_contacts(db, survivor_id, loser_ids, fields, customs, tags)
-    except ValueError as exc:
-        flash(f'Could not merge: {exc}', 'error')
-        return redirect(back)
+    with photos.change_lock:
+        # Read loser photo exts before the merge deletes their rows, so we can
+        # unlink the orphaned files afterwards (the survivor keeps its own photo).
+        loser_photo_exts = {lid: get_contact_photo_ext(db, lid) for lid in loser_ids}
+        try:
+            merge_contacts(db, survivor_id, loser_ids, fields, customs, tags)
+        except ValueError as exc:
+            flash(f'Could not merge: {exc}', 'error')
+            return redirect(back)
 
-    for lid, lext in loser_photo_exts.items():
-        photos.discard_photo(current_app.config, lid, lext)
+        for lid, lext in loser_photo_exts.items():
+            photos.discard_photo(current_app.config, lid, lext)
 
     flash(f'Merged {len(loser_ids) + 1} contacts into one.', 'success')
     return redirect(url_for('contacts.detail', contact_id=survivor_id))

@@ -19,6 +19,7 @@ import io
 import logging
 import os
 import tempfile
+import threading
 from collections.abc import Mapping
 from typing import Any
 
@@ -27,6 +28,13 @@ from PIL import Image, ImageOps
 from config import ensure_private_dir
 
 log = logging.getLogger(__name__)
+
+# Held for every change to a contact's stored photo, from reading which file the
+# database names to removing the old one. A sync and an upload that overlapped
+# there each removed the other's file (CL-0294). Never hold it across a
+# download, and never take it with a database write open: the holder may be
+# waiting for that write to finish.
+change_lock = threading.Lock()
 
 # Deliberately below the app-wide MAX_CONTENT_LENGTH (5 MiB, config.py) so an
 # oversize upload reaches our friendly ValueError flash instead of Flask's raw
@@ -128,6 +136,21 @@ def _photo_path(config: Mapping[str, Any], contact_id: int, ext: str) -> str:
     # int() on the id + an allow-listed ext means no request string reaches the
     # path — no traversal vector.
     return os.path.join(config['PHOTOS_DIR'], f'{int(contact_id)}.{ext}')
+
+
+def photo_stamp(
+    config: Mapping[str, Any], contact_id: int, ext: str | None,
+) -> tuple[str, int, int] | None:
+    """What identifies the stored photo file: it differs after every save, even
+    one of the same type. None when there is no photo; zeros when its file is
+    gone, so that removing the photo still differs."""
+    if not ext:
+        return None
+    try:
+        st = os.stat(_photo_path(config, contact_id, ext))
+    except OSError:
+        return ext, 0, 0
+    return ext, st.st_mtime_ns, st.st_ino
 
 
 def photo_file_exists(config: Mapping[str, Any], contact_id: int, ext: str) -> bool:

@@ -293,14 +293,20 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
         r['google_id'] for r in db.execute(
             'SELECT google_id FROM contacts WHERE google_id IS NOT NULL'))
     local_only = models.get_local_only_ids(db)
+    echoes = models.get_push_echoes(db)
     db.commit()
 
     log.info('Starting Google Contacts sync')
+
+    # Gone here now means deleted here, whether during this sync (CL-0173) or
+    # since this app last wrote the contact to Google (CL-0295).
+    not_added = linked_before.union(echoes)
 
     # --- Step 1: pull. Pages are committed one at a time (a later API error keeps
     # the earlier pages), each contact in its own savepoint, and photos are
     # fetched only after their page commits.
     synced = 0
+    echoed: list[int] = []      # the echoes this pull returned
     next_page_token: str | None = None
     new_sync_token: str | None = None
 
@@ -354,6 +360,8 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
         # the page's transaction held SQLite's write lock across the network.
         photo_jobs: list[tuple[int, dict]] = []
         for person in results.get('connections', []):
+            if person.get('resourceName') in echoes:
+                echoed.append(echoes[person['resourceName']])
             # Isolate each contact in its own SAVEPOINT: a malformed record must
             # not abort the run, nor leave a half-applied upsert behind (the
             # upsert does UPDATE + DELETE custom_fields + INSERT, which has to be
@@ -364,7 +372,7 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
             try:
                 db.execute('SAVEPOINT person')
                 imported = _upsert_person(
-                    db, person, region, dirty_google_ids, linked_before)
+                    db, person, region, dirty_google_ids, not_added)
                 db.execute('RELEASE SAVEPOINT person')
             except Exception:
                 db.execute('ROLLBACK TO SAVEPOINT person')
@@ -416,6 +424,8 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
     # An edit saved after Step 0 is in no snapshot, and Step 2 may have pushed
     # its contact as it was before the edit: mark it pending (CL-0124).
     models.mark_edited_during_sync(db, started)
+    # Only now: a pull that failed part-way returns the same echoes again.
+    models.clear_push_echoes(db, echoed)
     db.commit()
     log.info('Sync complete: pulled=%d created=%d updated=%d',
              result.pulled, result.created, result.updated)
@@ -599,6 +609,7 @@ def _push_update(
         resourceName=google_id, updatePersonFields=','.join(fields), body=body,
     ).execute(num_retries=_API_RETRIES)
     models.set_contact_etag(db, contact_id, updated.get('etag'))
+    models.record_push_echo(db, google_id)
     db.commit()
     return True
 
@@ -681,6 +692,7 @@ def _push_local_changes(
                 num_retries=_API_RETRIES)
             models.link_google_contact(
                 db, contact_id, created.get('resourceName'), created.get('etag'))
+            models.record_push_echo(db, created.get('resourceName'))
             models.clear_sync_pending(db, contact_id)  # an unlinked dirty contact
             db.commit()  # persist the link at once so a re-run never re-creates
             result.created += 1
@@ -837,25 +849,34 @@ def _store_person_photo(config: Mapping[str, Any], db: sqlite3.Connection, conta
         if (stored_ext and models.get_photo_source(db, contact_id) == url
                 and photos.photo_file_exists(config, contact_id, stored_ext)):
             return
+        before = photos.photo_stamp(config, contact_id, stored_ext)
         try:
             data = _fetch_photo_bytes(url)
-            old_ext = models.get_contact_photo_ext(db, contact_id)
-            ext = photos.save_photo(config, contact_id, data)
         except Exception:  # noqa: BLE001 -- a photo never aborts the import (photos spec INV-5); logged
-            log.warning('Skipping photo for contact %s (download/validation failed)', contact_id)
+            log.warning('Skipping photo for contact %s (download failed)', contact_id)
             return
-        models.set_contact_photo(db, contact_id, ext)
-        models.set_photo_source(db, contact_id, url)
-        db.commit()
-        if old_ext != ext:   # only once the row names the new file (CL-0166)
-            photos.discard_photo(config, contact_id, old_ext)
+        with photos.change_lock:
+            old_ext = models.get_contact_photo_ext(db, contact_id)
+            if (models.get_contact(db, contact_id) is None
+                    or photos.photo_stamp(config, contact_id, old_ext) != before):
+                return  # deleted, or its photo changed here, meanwhile (CL-0294)
+            try:
+                ext = photos.save_photo(config, contact_id, data)
+            except Exception:  # noqa: BLE001 -- as above
+                log.warning('Skipping photo for contact %s (not storable)', contact_id)
+                return
+            models.set_contact_photo(db, contact_id, ext)
+            models.set_photo_source(db, contact_id, url)
+            db.commit()
+            if old_ext != ext:   # only once the row names the new file (CL-0166)
+                photos.discard_photo(config, contact_id, old_ext)
         return  # first usable photo only
 
 
 def _upsert_person(
     db: sqlite3.Connection, person: dict, region: str,
     skip_google_ids: frozenset[str] = frozenset(),
-    linked_before: frozenset[str] = frozenset(),
+    not_added: frozenset[str] = frozenset(),
 ) -> int | None:
     """Import one Google person. Returns the contact's id if it was imported or
     updated, None for a delete tombstone, a record with no usable name, or a
@@ -864,8 +885,8 @@ def _upsert_person(
 
     A resourceName in skip_google_ids is a locally-edited contact whose pull we
     DEFER so the local edit survives for the push phase to resolve (CL-0033).
-    One in linked_before had a local contact when the sync began: if that is gone
-    now, the user deleted it meanwhile, and it is not added again (CL-0173)."""
+    One in not_added had a local contact: if that is gone now, the user deleted
+    it, and it is not added again (CL-0173, CL-0295)."""
     metadata = person.get('metadata', {})
     google_id = person.get('resourceName')
 
@@ -937,7 +958,7 @@ def _upsert_person(
             "AND LOWER(field_name) IN ('birthday', 'address', 'organization')",
             [contact_id],
         )
-    elif google_id in linked_before:
+    elif google_id in not_added:
         return None
     else:
         cursor = db.execute(

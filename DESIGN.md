@@ -331,6 +331,17 @@ CREATE TABLE sync_no_time (
 );
 ```
 
+`push_echoes` (CL-0295) holds the contacts this app wrote to Google that no pull
+has returned yet, so that one deleted here is not added again. The rule is the
+two-way sync spec's §5.
+
+```sql
+CREATE TABLE push_echoes (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    google_id   TEXT NOT NULL UNIQUE
+);
+```
+
 ### 4.4 `contact_edits` Table (CL-0033)
 
 ```sql

@@ -247,7 +247,10 @@ required change in the same commit, or those tests break. (CL-0070 later removed
 `config` again: `_upsert_person` no longer fetches photos.) `sync_contacts`
 fetches each imported contact's photo through `_store_person_photo` **after that
 contact's page has committed**, so the download runs with no transaction open
-and never holds SQLite's write lock across the network (CL-0070). For the
+and never holds SQLite's write lock across the network (CL-0070). A photo
+changed or removed here, or a contact deleted, during the download wins: the
+download is dropped. `photos.change_lock` keeps each photo change whole, from
+reading the stored type to removing the old file (CL-0294). For the
 person's photos:
 
 - Take the first entry in `person['photos']` **whose `default` is not true** —
