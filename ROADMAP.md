@@ -1198,13 +1198,19 @@ efficiency / coding standards every item must comply with.
   Kind: fix.
   Source: review-2026-12-12 RC-10; 02 lane G (release.yml:147).
 
-- 📋 [CL-0214] **Windows and macOS release builds use Python 3.12 with no recorded reason.**
+- 🚧 [CL-0214] **Windows and macOS release builds use Python 3.12 with no recorded reason.**
   Review type: Debt.
   release.yml:76, :95 use 3.12 while CI tests 3.12-3.14 and the DESIGN §3
   register says nothing is held. Fix: build on the newest matrix Python, or
   add a §3 register row with the reason and a re-test trigger. Proof test:
   none (workflow); a workflow_dispatch dry run builds both.
   Severity: other. Batch: DEP-1.
+  2026-12-22: both moved to 3.15 in 4d8cc19. Windows needed python3t.dll
+  added to the bundle (c7ecb08); the .exe from rehearsal run 51049714966
+  answers 200 on /sync on the Windows test PC. Left: a macOS build on 3.15.
+  GitHub had no macOS runner free that day and cancelled the job unstarted.
+  Re-run with: gh run rerun 51049714966 --failed. Close this once build-macos
+  is green, before any release.
   **Layman:** The Windows and Mac downloads are built with an older Python than the rules allow, with no reason written down.
   Kind: audit-fix.
   Source: review-2026-12-12 RC-10; DEP Python in release builds; DESIGN §3 (F166 part).
