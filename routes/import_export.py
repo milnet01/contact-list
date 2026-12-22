@@ -31,15 +31,17 @@ import vcard
 from config import VALID_CONTACT_TYPES, Config, megabytes_text
 from db import get_db
 from models import (
+    MAX_CF_VALUE_LEN,
     MAX_CUSTOM_FIELDS,
     export_contacts,
     export_contacts_with_fields,
+    get_custom_fields,
     get_import_profile,
     import_contact,
     sanitize_field_name,
     save_import_profile,
 )
-from routes.contacts import bp
+from routes.contacts import bp, validate_core_fields
 
 
 @bp.route('/contacts/export')
@@ -108,16 +110,60 @@ def _csv_safe(value: object) -> str:
     return text
 
 
-def _count_vcard_blocks(text: str) -> int:
-    """Count BEGIN:VCARD markers, so a card the parser dropped can be reported.
+def _as_the_form_stores(key: str, value: str) -> str | None:
+    """An email or phone as the contact form would store it, or None when the
+    form would refuse it. ``key`` is 'email' or 'phone'."""
+    core = {'email': None, 'phone': None, key: value}
+    checked, errors = validate_core_fields(
+        'individual', 'any name', core['email'], core['phone'], None)
+    return None if errors else checked[key]
 
-    vcard.parse returns only cards it could finalise; the difference between
-    this count and len(parse(...)) is the number silently discarded.
-    """
-    return sum(
-        1 for line in text.splitlines()
-        if line.strip().upper().startswith('BEGIN:VCARD')
-    )
+
+def _check_email_phone(
+    fields: dict, custom_fields: list[tuple[str, str]],
+) -> tuple[dict, list[tuple[str, str]], list[tuple[str, str]]]:
+    """Hold an imported email and phone to the contact form's rules: a phone is
+    formatted, and a value the form refuses moves to the row's next free
+    'Email 2' or 'Phone 2' field. Kept as the email or phone, it would block
+    every later edit of the contact (CL-0147). Returns (fields, custom_fields,
+    moved), ``moved`` being the (label, value) pairs also put first in
+    custom_fields, so that the field limit drops them last."""
+    fields = dict(fields)
+    moved: list[tuple[str, str]] = []
+    used = {label.lower() for label, _ in custom_fields}
+    for key, kind in (('email', 'Email'), ('phone', 'Phone')):
+        value = fields[key]
+        # A value too long even for a custom field stays put: import_contact
+        # then refuses the row, naming the column the user knows.
+        if not value or len(value) > MAX_CF_VALUE_LEN:
+            continue
+        fields[key] = _as_the_form_stores(key, value)
+        if fields[key] is None:
+            n = 2
+            while f'{kind} {n}'.lower() in used:
+                n += 1
+            moved.append((f'{kind} {n}', value))
+    return fields, moved + custom_fields, moved
+
+
+def _moved_warnings(
+    db: sqlite3.Connection, contact_id: int, moved: list[tuple[str, str]],
+) -> list[str]:
+    """One warning per value _check_email_phone moved, read back from the saved
+    contact: a matched contact may already use that field name, or be full."""
+    if not moved:
+        return []
+    saved = {r['field_name'].lower(): r['field_value']
+             for r in get_custom_fields(db, contact_id)}
+    warnings = []
+    for label, value in moved:
+        problem = f'"{value[:40]}" is not a valid {label.split()[0].lower()}'
+        if saved.get(label.lower()) == value:
+            warnings.append(f'{problem}, so it was put in "{label}".')
+        else:
+            warnings.append(
+                f'{problem} and was not saved: the contact has no free "{label}" field.')
+    return warnings
 
 
 def _import_rows(
@@ -125,9 +171,10 @@ def _import_rows(
 ) -> dict:
     """Run ``import_contact`` over (fields, custom_fields) rows, for both import
     paths. A row it refuses (ValueError) counts as ``refused`` and gets a warning
-    naming it, so the summary never reads as an unqualified success. A row with
-    more custom fields than ``MAX_CUSTOM_FIELDS`` is imported without the extras,
-    with a warning naming it.
+    naming it, so the summary never reads as an unqualified success. Custom
+    fields that would take a contact past ``MAX_CUSTOM_FIELDS`` are dropped, and
+    an email or phone the form would refuse is moved (_check_email_phone), each
+    with a warning naming the row.
 
     Returns the keyword arguments the summary page takes, minus ``skipped``:
     the caller adds the rows it dropped before this point.
@@ -137,19 +184,22 @@ def _import_rows(
     warnings: list[str] = []
     for fields, cfs in rows:
         name = fields['name'] or '(unnamed)'
-        if len(cfs) > MAX_CUSTOM_FIELDS:
-            # A card or row with more fields than a contact may hold still
-            # imports; only the fields past the cap are dropped.
-            warnings.append(
-                f'{name[:40]}: {len(cfs) - MAX_CUSTOM_FIELDS} custom field(s) past '
-                f'the limit of {MAX_CUSTOM_FIELDS} were dropped.')
-            cfs = cfs[:MAX_CUSTOM_FIELDS]
+        fields, cfs, moved = _check_email_phone(fields, cfs)
+        # A card or row with more fields than a contact may hold still
+        # imports; only the fields past the cap are dropped.
+        dropped = max(0, len(cfs) - MAX_CUSTOM_FIELDS)
         try:
-            _cid, action = import_contact(db, fields, cfs)
+            cid, action, no_room = import_contact(db, fields, cfs[:MAX_CUSTOM_FIELDS])
         except ValueError as exc:
             refused += 1
             warnings.append(f'{name[:40]}: {exc}')
             continue
+        warnings.extend(f'{name[:40]}: {text}' for text in _moved_warnings(db, cid, moved))
+        dropped += no_room
+        if dropped:
+            warnings.append(
+                f'{name[:40]}: {dropped} custom field(s) past '
+                f'the limit of {MAX_CUSTOM_FIELDS} were dropped.')
         if action == 'created':
             created += 1
         else:
@@ -183,7 +233,7 @@ def _import_vcard_text(text: str) -> ResponseReturnValue:
     # vcard.parse drops any card with no usable name, and those are skips the
     # user is entitled to hear about; the cards import_contact refuses are
     # counted by _import_rows.
-    unusable = _count_vcard_blocks(text) - len(cards)
+    unusable = vcard.count_cards(text) - len(cards)
     warnings: list[str] = []
     if unusable > 0:
         warnings.append(f'{unusable} card(s) had no usable name and were skipped.')
@@ -285,7 +335,7 @@ def import_apply() -> ResponseReturnValue:
         target = request.form.get(f'map_{i}', 'ignore')
         mapping[i] = target if target in importer.TARGETS else 'ignore'
 
-    built, blank = importer.apply_mapping(headers, rows, mapping, default_type)
+    built, blank, bad_types = importer.apply_mapping(headers, rows, mapping, default_type)
     db = get_db()
     outcome = _import_rows(db, built)
 
@@ -294,6 +344,10 @@ def import_apply() -> ResponseReturnValue:
         [mapping[i] for i in range(len(headers))], default_type,
     )
     warnings = [f'{blank} row(s) had no name or email and were skipped.'] if blank else []
+    warnings += [
+        f'Type "{value[:40]}" is not known: {count} row(s) read as {default_type}.'
+        for value, count in bad_types.items()
+    ]
     return _render_summary(outcome, blank, warnings)
 
 

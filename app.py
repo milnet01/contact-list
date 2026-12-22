@@ -253,6 +253,12 @@ def create_app(test_config: dict | None = None) -> Flask:
     def not_found(e: Exception) -> ResponseReturnValue:
         return render_template('error.html', code=404, message='Page not found.'), 404
 
+    @app.errorhandler(413)
+    def too_large(e: Exception) -> ResponseReturnValue:
+        return render_template(
+            'error.html', code=413, message='That is too large to upload.'
+        ), 413
+
     @app.errorhandler(500)
     def server_error(e: Exception) -> ResponseReturnValue:
         log.error('500 Internal Server Error: %s', e, exc_info=e)

@@ -141,22 +141,33 @@ For each parsed row, resolve a **match** against existing contacts:
    `models.find_all_duplicates` with a case-insensitive
    `LOWER(email) = LOWER(?)` compare; `ORDER BY id LIMIT 1` makes the winner
    deterministic since `contacts.email` is not unique.
-2. Else (no mapped email, or it was blank), on the mapped name:
+2. Only when the row has no email (none mapped, blank, or moved by the check
+   below), on the mapped name — a row whose email matches nobody is a new
+   contact, even when its name is taken (CL-0145):
    `SELECT id FROM contacts WHERE name = ? COLLATE NOCASE ORDER BY id LIMIT 1`
    — the `COLLATE NOCASE` idiom from `models.find_duplicates`.
 
 - **No match** → create a new contact.
-- **Match** → **additive update only**: set a core field (email, phone, notes,
-  type) on the existing contact **only if that field is currently NULL/empty**;
-  never overwrite a non-empty value. Add a custom field **only if the existing
+- **Match** → **additive update only**: set phone or notes on the existing
+  contact **only if that field is currently NULL/empty**; never overwrite a
+  non-empty value. Add a custom field **only if the existing
   contact has no custom field of that name** (case-insensitive, per
   `idx_cf_unique`, `migrations/002:17`).
 - **Empty rows** (no mapped name and no mapped email) are skipped.
 
+Before matching, both import paths hold the email and phone to the contact
+form's rules (CL-0147): the phone is formatted, and a value the form would refuse
+becomes the row's next free `Email <n>` / `Phone <n>` custom field. A warning says
+so, or says the value was not saved when a matched contact has no free field of
+that name.
+New custom fields stop at `MAX_CUSTOM_FIELDS`, counting those a matched contact
+already has; the rest are dropped with a warning (CL-0146). The Type cell is
+read in any letter case (CL-0148).
+
 The summary reports: created N, updated M (listing updated names), skipped S
-(blank), and per-row warnings (invalid type coerced to default; a label that
-failed sanitising). This satisfies "advise the user the contact exists and only
-new fields are imported."
+(blank), and warnings: one per value or row for the cases above, and one per
+unknown type value, counting the rows read as the default type. This satisfies
+"advise the user the contact exists and only new fields are imported."
 
 ### 2.6 Edge cases (CSV)
 
@@ -177,10 +188,13 @@ new fields are imported."
 ### 2.7 Data-layer helper
 
 `import_contact(db, fields: dict, custom_fields: list[tuple[str, str]]) ->
-tuple[int, str]` in `models.py`: takes a parsed dict (deliberately — the
+tuple[int, str, int]` in `models.py`: takes a parsed dict (deliberately — the
 importer builds fields dynamically from the mapping, unlike `create_contact`'s
-flat kwargs), resolves the match (§2.5), performs create-or-additive-update
-atomically (`with db:`), and returns `(contact_id, 'created' | 'updated')`.
+flat kwargs), resolves the match (§2.5) and performs create-or-additive-update
+in one transaction opened with `BEGIN IMMEDIATE`, so two imports at once cannot
+both miss the match (CL-0149), and returns
+`(contact_id, 'created' | 'updated', dropped)`, `dropped` being the custom
+fields a matched contact had no room for.
 Reuses `_validate_contact_type` / `_validate_custom_field_names`.
 
 ## 3. vCard import & export (CL-0023)
@@ -270,7 +284,9 @@ POST like any other (§6).
   (`google_sync._upsert_person`, CL-0010, which keys on People-API
   `givenName`/`familyName` — "an org with no personal name"); vCard has no such
   fields, so the predicate is defined here on `N`/`KIND`.
-- **Values.** First `EMAIL` → email; first `TEL` → phone; `NOTE` → notes.
+- **Values.** First `EMAIL` → email; first `TEL` → phone; `NOTE` → notes. A
+  `tel:` URI (4.0) is read as its number, and its `ext=` becomes a `Phone
+  extension` custom field (CL-0151).
   Additional `EMAIL`/`TEL` → custom fields labelled `Email 2`, `Phone 2`, …
   (numbered + sanitised per §2.3 — never the raw `TYPE=` param, which may hold
   characters `valid_field_name` rejects).
@@ -379,7 +395,9 @@ up in order and must be idempotent (`CREATE TABLE IF NOT EXISTS`) — it is.
   mapping form re-posts `csv_text` (§2.1) as `multipart/form-data`, which only
   turns each line break into CRLF, so the re-post stays at most twice the upload
   and under `MAX_CONTENT_LENGTH`. Urlencoded, a byte grows up to three times and
-  a line break six (CL-0097). Both
+  a line break six (CL-0097). Flask's separate cap on form fields
+  (`MAX_FORM_MEMORY_SIZE`, set in `config.WEB_SECURITY`) leaves room for that
+  re-post (CL-0144), and a 413 shows the app's own error page. Both
   bounds are tested (§8).
 - **CSRF.** The new POST endpoints — `import_view` (POST), `import_apply`,
   `merge_preview`, `merge_apply` — all carry the signed token in the body,
@@ -461,7 +479,9 @@ up in order and must be idempotent (`CREATE TABLE IF NOT EXISTS`) — it is.
   the same contacts and custom fields. (Lossless because custom-field names are
   constrained to `valid_field_name`, and every custom field — including numbered
   extras — round-trips via `X-CL`, or via `BDAY`/`ADR`/`ORG` carrying its name
-  in `X-LABEL`, never as a second `EMAIL`/`TEL`.)
+  in `X-LABEL`, never as a second `EMAIL`/`TEL`.) The exception is an email or
+  phone the contact form would refuse or reformat, which a Google sync or an
+  import before CL-0147 can have stored: import applies §2.5's check to it.
 - **INV-3.** Merge is atomic: on any failure survivor and all losers are left
   exactly as before (single `with db:` block).
 - **INV-4.** No import/merge value bypasses `_validate_contact_type` /
@@ -486,3 +506,4 @@ questions the current gate asks.
 | 2 | 2026-09-28 | 2 | 0 | 1 | 2 | 0 | 3 | 3 | Gate armed by the CL-0075 amendment (§3.1 standard BDAY/ADR/ORG export, company `N`, folding; §3.2 their import, X-CL precedence, quoted-printable; INV-2; §8). **One loop only, at the user's standing instruction** — not run to convergence. Both lanes held all four questions. Both found the X-CL precedence sentence builds two ways: read broadly it drops every company's `X-CL organization` (INV-2), and a case-sensitive name match inserts two names `idx_cf_unique` treats as one; it is now scoped to a standard property that produced a custom field, compared case-insensitively. One lane found a foreign `X-LABEL` on BDAY/ADR/ORG used unchecked, against INV-4; it now falls back to the default name. A lane's open question became the third fix: quoted-printable soft breaks must be joined during unfolding, since §3.2 unfolds before it splits. All three anchor inside the amendment. **Unverified, declared:** whether other readers accept `BDAY:--MM-DD` in a 3.0 card needs a target app, which this machine cannot run. Open question resolved clean, not tallied: `ORG`'s whole unescaped value is the builder's call. Neither lane arrived with a git snapshot. |
 | 3 | 2026-10-02 | 2 | 0 | 1 | 1 | 0 | 2 | 0 | Gate armed by the CL-0093 amendment (§3.1: an individual's `N` split at the last word). **One loop only, at the user's standing instruction** — not run to convergence. Both lanes held all four questions and confirmed import reads `FN` before `N`, so INV-2 holds. Both raised that the emitter and `test_vcard` still write the whole-name `N`; dismissed — the amendment precedes its code, which lands next with the test. Out of radius, filed as CL-0097 at lane detail: a saved CSV mapping keyed by header loses a duplicate header's target (also a code defect); §2.6 calls the header signature "raw" against §2.4; and, unverified, the 1 MiB limit's unit is unstated. Dismissed as false on checking the code: label collisions on `idx_cf_unique` (the importer bumps `n` until unique) and a missing vCard skip count (the route counts unusable cards). Second share: 0 of 2 verified inside the armed span. Neither lane arrived with a git snapshot. |
 | impl | 2026-11-05 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0120 amendment to §4.2: merge returns to the page it started from (its `ref`), not always to Duplicates. The old sentence was already untrue of the preview's guard, which used the `ref`. |
+| impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0144 to CL-0149 and CL-0151 amendment: §2.5 (name match only without an email, email and phone checks, field cap, type case and warnings), §2.7 (`BEGIN IMMEDIATE`, third return value), vCard values (`tel:`), §6 (form-field cap, 413 page), INV-2 (its exception). No invariant added or withdrawn. |

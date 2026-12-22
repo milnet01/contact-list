@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+from collections import Counter
 
 from config import VALID_CONTACT_TYPES
 from models import MAX_CF_NAME_LEN, sanitize_field_name
@@ -90,12 +91,13 @@ def apply_mapping(
     rows: list[list[str]],
     mapping: dict[int, str],
     default_type: str,
-) -> tuple[list[tuple[dict, list[tuple[str, str]]]], int]:
-    """Apply a column mapping to CSV rows. Returns (built, skipped) where each
-    built entry is (fields, custom_fields) ready for models.import_contact, and
-    skipped counts rows with no name and no email. Duplicate/extra values fold
-    into numbered custom fields with row-unique labels (never a dup that would
-    trip idx_cf_unique)."""
+) -> tuple[list[tuple[dict, list[tuple[str, str]]]], int, Counter[str]]:
+    """Apply a column mapping to CSV rows. Returns (built, skipped, bad_types)
+    where each built entry is (fields, custom_fields) ready for
+    models.import_contact, skipped counts rows with no name and no email, and
+    bad_types counts the built rows per unknown type that got default_type.
+    Duplicate/extra values fold into numbered custom fields with row-unique
+    labels (never a dup that would trip idx_cf_unique)."""
     n = len(headers)
     # A mapping entry for a column the file does not have is ignored.
     mapping = {i: target for i, target in mapping.items() if i < n}
@@ -107,6 +109,7 @@ def apply_mapping(
 
     built: list[tuple[dict, list[tuple[str, str]]]] = []
     skipped = 0
+    bad_types: Counter[str] = Counter()
     for row in rows:
         cells = (list(row) + [''] * n)[:n]
         names: list[str] = []
@@ -151,7 +154,10 @@ def apply_mapping(
             (unique_label(label, used), val)
             for label, val in (raw_customs + email_extras + phone_extras)
         ]
-        ctype = type_val if type_val in VALID_CONTACT_TYPES else default_type
+        ctype = type_val.lower() or default_type
+        if ctype not in VALID_CONTACT_TYPES:
+            bad_types[type_val] += 1
+            ctype = default_type
         fields = {
             'type': ctype,
             'name': name,
@@ -160,4 +166,4 @@ def apply_mapping(
             'notes': '\n'.join(notes_parts) if notes_parts else None,
         }
         built.append((fields, customs))
-    return built, skipped
+    return built, skipped, bad_types

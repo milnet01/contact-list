@@ -272,4 +272,9 @@ WEB_SECURITY = {
     # Not sent on cross-site form POSTs. 'Lax', not 'Strict', so following a
     # link into the app still carries the session (CL-0028).
     'SESSION_COOKIE_SAMESITE': 'Lax',
+    # Flask caps the form fields of one request at 500 kB; the mapping page
+    # posts a whole import file back as one. Twice the file limit, since a
+    # browser turns each line break into CRLF, plus Flask's own cap for the
+    # other fields (CL-0144). MAX_CONTENT_LENGTH still bounds the request.
+    'MAX_FORM_MEMORY_SIZE': 2 * Config.MAX_IMPORT_BYTES + 500_000,
 }

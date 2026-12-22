@@ -122,8 +122,8 @@ def validate_core_fields(
 ) -> tuple[dict, list[str]]:
     """Check and normalise the five core contact fields. Returns (fields, errors).
 
-    The one copy of these checks: the contact form and the merge screen both
-    call it, so merge cannot write a value the form would reject (CL-0079).
+    The one copy of these checks: the contact form, the merge screen and both
+    imports call it, so none can write a value the form would reject (CL-0079).
     `stored` is the contact's current row when editing, so a long value it
     already holds is not refused (models.field_over_cap, CL-0115).
     """

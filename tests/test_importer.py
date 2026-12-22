@@ -64,7 +64,7 @@ class TestApplyMapping:
         return importer.apply_mapping(headers, rows, mapping, default_type)
 
     def test_basic_row(self):
-        built, skipped = self._apply(
+        built, skipped, _bad = self._apply(
             ['Name', 'Email'], [['Alice', 'a@x.com']], {0: 'name', 1: 'email'}
         )
         assert skipped == 0
@@ -74,13 +74,13 @@ class TestApplyMapping:
         assert fields['type'] == 'individual'
 
     def test_two_name_columns_join(self):
-        built, _ = self._apply(
+        built, *_ = self._apply(
             ['First', 'Last'], [['Alice', 'Smith']], {0: 'name', 1: 'name'}
         )
         assert built[0][0]['name'] == 'Alice Smith'
 
     def test_extra_email_column_becomes_custom_field(self):
-        built, _ = self._apply(
+        built, *_ = self._apply(
             ['Email', 'Email2'], [['a@x.com', 'b@x.com']], {0: 'email', 1: 'email'}
         )
         fields, cfs = built[0]
@@ -88,20 +88,20 @@ class TestApplyMapping:
         assert ('Email 2', 'b@x.com') in cfs
 
     def test_custom_column_label_sanitised(self):
-        built, _ = self._apply(
+        built, *_ = self._apply(
             ['Contact (work)'], [['hi']], {0: 'custom'}
         )
         # 'Contact (work)' -> sanitised 'Contact work'; but no name/email -> the
         # row still counts as data because a custom value is present? No: a row
         # with no name and no email is skipped. Give it a name column too.
-        built, _ = self._apply(
+        built, *_ = self._apply(
             ['Name', 'Contact (work)'], [['Zoe', 'hi']], {0: 'name', 1: 'custom'}
         )
         cfs = dict(built[0][1])
         assert cfs.get('Contact work') == 'hi'
 
     def test_duplicate_custom_headers_disambiguated(self):
-        built, _ = self._apply(
+        built, *_ = self._apply(
             ['Name', 'Tag', 'Tag'], [['Zoe', 'x', 'y']],
             {0: 'name', 1: 'custom', 2: 'custom'},
         )
@@ -110,18 +110,23 @@ class TestApplyMapping:
         assert cfs.get('Tag 2') == 'y'
 
     def test_default_type_applied_when_no_type_column(self):
-        built, _ = self._apply(['Name'], [['Acme']], {0: 'name'}, default_type='company')
+        built, *_ = self._apply(['Name'], [['Acme']], {0: 'name'}, default_type='company')
         assert built[0][0]['type'] == 'company'
 
     def test_type_column_overrides_default(self):
-        built, _ = self._apply(
+        built, *_ = self._apply(
             ['Name', 'Type'], [['Acme', 'company']], {0: 'name', 1: 'type'},
             default_type='individual',
         )
         assert built[0][0]['type'] == 'company'
 
+    def test_type_is_read_whatever_its_case(self):
+        # CL-0148: 'Company' used to fall back to the default type unnoticed.
+        built = self._apply(['Name', 'Type'], [['Acme', 'Company']], {0: 'name', 1: 'type'})[0]
+        assert built[0][0]['type'] == 'company'
+
     def test_mapping_past_the_headers_is_ignored(self):
-        built, skipped = self._apply(
+        built, skipped, _bad = self._apply(
             ['Name'], [['Alice']], {0: 'name', 3: 'email'}
         )
         assert skipped == 0
@@ -129,7 +134,7 @@ class TestApplyMapping:
         assert built[0][0]['email'] is None
 
     def test_blank_row_skipped(self):
-        built, skipped = self._apply(
+        built, skipped, _bad = self._apply(
             ['Name', 'Email'], [['', ''], ['Bob', '']], {0: 'name', 1: 'email'}
         )
         assert skipped == 1
@@ -139,7 +144,7 @@ class TestApplyMapping:
     def test_email_only_row_uses_the_email_as_name(self):
         # CL-0112, decided by the user 2026-11-05: keep the row, never store an
         # empty name (every other way of adding a contact refuses one).
-        built, skipped = self._apply(
+        built, skipped, _bad = self._apply(
             ['Name', 'Email'], [['', 'sam@x.com']], {0: 'name', 1: 'email'}
         )
         assert skipped == 0
@@ -147,7 +152,7 @@ class TestApplyMapping:
         assert built[0][0]['email'] == 'sam@x.com'
 
     def test_ragged_row_padded(self):
-        built, _ = self._apply(
+        built, *_ = self._apply(
             ['Name', 'Email', 'Notes'], [['Bob']], {0: 'name', 1: 'email', 2: 'notes'}
         )
         fields = built[0][0]

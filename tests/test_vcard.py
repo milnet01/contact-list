@@ -105,6 +105,16 @@ class TestParse:
         assert cf.get('Email 2') == 'second@x.com'
         assert cf.get('Phone 2') == '555-2'
 
+    def test_tel_uri_becomes_a_plain_number(self):
+        # CL-0151: vCard 4.0 writes a phone as a tel: URI.
+        card = _one(
+            'BEGIN:VCARD\nVERSION:4.0\nFN:Tess\n'
+            'TEL;VALUE=uri:tel:+1-555-555-5555;ext=12\n'
+            'TEL;VALUE=uri:TEL:+27821234567\nEND:VCARD\n')
+        assert card['phone'] == '+1-555-555-5555'
+        fields = dict(card['custom_fields'])
+        assert fields == {'Phone extension': '12', 'Phone 2': '+27821234567'}
+
     def test_card_with_no_name_is_skipped(self):
         text = 'BEGIN:VCARD\nVERSION:3.0\nEMAIL:x@y.com\nEND:VCARD\n'
         assert vcard.parse(text) == []

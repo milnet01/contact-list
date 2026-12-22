@@ -267,6 +267,22 @@ def _unfold(text: str) -> list[str]:
     return lines
 
 
+def _split_tel_uri(value: str) -> tuple[str, str | None]:
+    """(number, extension) from a TEL value. vCard 4.0 writes a phone as a URI,
+    'tel:+1-555-555-5555;ext=12', which the contact form refuses (CL-0151). Any
+    other value comes back unchanged, with no extension."""
+    if not value.lower().startswith('tel:'):
+        return value, None
+    number, *params = value[len('tel:'):].split(';')
+    return number, _param_value(params, 'EXT')
+
+
+def count_cards(text: str) -> int:
+    """How many cards the document starts, read line by line as ``parse`` reads
+    it. Less len(parse(text)), it is the number of cards parse skipped."""
+    return sum(1 for line in _unfold(text) if line.upper().startswith('BEGIN:VCARD'))
+
+
 def parse(text: str) -> list[dict]:
     """Parse a vCard 3.0/4.0 document into contact dicts. Cards with no usable
     name are skipped.
@@ -283,7 +299,7 @@ def parse(text: str) -> list[dict]:
       adr           (label, RAW value); _finalize splits and unescapes it.
       emails,
       phones        unescaped values in file order.
-      custom        (label, unescaped value) per X-CL line.
+      custom        (label, unescaped value) per X-CL line or phone extension.
     A single-valued property keeps its first occurrence for ORG, BDAY and ADR
     and its last for FN, N, KIND and NOTE; a line is read once and not compared.
     """
@@ -349,7 +365,10 @@ def parse(text: str) -> list[dict]:
         elif prop == 'EMAIL':
             card['emails'].append(_unescape(value))
         elif prop == 'TEL':
-            card['phones'].append(_unescape(value))
+            number, extension = _split_tel_uri(_unescape(value))
+            card['phones'].append(number)
+            if extension:
+                card['custom'].append(('Phone extension', extension))
         elif prop == 'NOTE':
             card['notes'] = _unescape(value)
         elif prop == 'X-CL':

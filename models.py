@@ -1113,13 +1113,14 @@ def import_contact(
     db: sqlite3.Connection,
     fields: dict,
     custom_fields: list[tuple[str, str]] | None = None,
-) -> tuple[int, str]:
+) -> tuple[int, str, int]:
     """Create a contact, or additively update an existing match, from one parsed
-    import row. Matches an existing contact by email (case-insensitive) else by
-    name; on a match, fills only blank core fields and adds only
-    not-yet-present custom-field names — never overwrites (INV-1). Returns
-    (contact_id, 'created' | 'updated'). Takes a parsed dict because the
-    importer builds fields dynamically from the column mapping."""
+    import row. Matches an existing contact by email (case-insensitive), or by
+    name when the row has no email; on a match, fills only a blank phone or
+    notes and adds only not-yet-present custom-field names — never overwrites
+    (INV-1). Returns (contact_id, 'created' | 'updated', dropped), where dropped
+    counts new custom fields a matched contact had no room for. Takes a parsed
+    dict because the importer builds fields dynamically from the column mapping."""
     contact_type = (fields.get('type') or '').strip() or 'individual'
     _validate_contact_type(contact_type)
     name = (fields.get('name') or '').strip()
@@ -1130,21 +1131,26 @@ def import_contact(
     _validate_field_lengths(name, email, phone, notes)
     _validate_custom_field_names(custom_fields)
 
-    match_id = _find_import_match(db, email, name)
     with db:
+        # Take the write lock before the lookup, or two imports running at once
+        # both find no match and both insert (CL-0149).
+        db.execute('BEGIN IMMEDIATE')
+        match_id = _find_import_match(db, email, name)
         if match_id is None:
             return _insert_imported(
                 db, contact_type, name, email, phone, notes, custom_fields
-            ), 'created'
-        _fill_existing(db, match_id, email, phone, notes, custom_fields)
-        return match_id, 'updated'
+            ), 'created', 0
+        dropped = _fill_existing(db, match_id, phone, notes, custom_fields)
+        return match_id, 'updated', dropped
 
 
 def _find_import_match(
     db: sqlite3.Connection, email: str | None, name: str
 ) -> int | None:
     """The id import_contact merges into: the first contact with this email
-    (case-insensitive), else the first with this name, else None."""
+    (case-insensitive) or, for a row with no email, the first with this name;
+    else None. A row whose email matches nobody is a new person even when the
+    name is taken (CL-0145)."""
     if email:
         row = db.execute(
             "SELECT id FROM contacts "
@@ -1154,7 +1160,7 @@ def _find_import_match(
         ).fetchone()
         if row:
             return row['id']
-    if name:
+    elif name:
         row = db.execute(
             'SELECT id FROM contacts WHERE name = ? COLLATE NOCASE ORDER BY id LIMIT 1',
             [name],
@@ -1192,31 +1198,30 @@ def _insert_imported(
 def _fill_existing(
     db: sqlite3.Connection,
     match_id: int,
-    email: str | None,
     phone: str | None,
     notes: str | None,
     custom_fields: list[tuple[str, str]],
-) -> None:
-    """Additively update the matched contact: fill a core field only when the
+) -> int:
+    """Additively update the matched contact: fill phone and notes only when the
     existing value is blank (never overwrite), add only custom-field names it
-    lacks. Runs inside import_contact's transaction."""
+    lacks, up to MAX_CUSTOM_FIELDS. Returns how many fields had no room. The
+    email is never filled: a row with one matched on it. Runs inside
+    import_contact's transaction."""
     existing = db.execute(
-        'SELECT name, email, phone, notes FROM contacts WHERE id = ?', [match_id]
+        'SELECT name, phone, notes FROM contacts WHERE id = ?', [match_id]
     ).fetchone()
 
     def _fill(new: str | None, old: str | None) -> str | None:
         return new if (new and not (old or '').strip()) else old
 
-    new_email = _fill(email, existing['email'])
     new_phone = _fill(phone, existing['phone'])
     new_notes = _fill(notes, existing['notes'])
-    current = (existing['email'], existing['phone'], existing['notes'])
-    core_changed = (new_email, new_phone, new_notes) != current
+    core_changed = (new_phone, new_notes) != (existing['phone'], existing['notes'])
     if core_changed:
         db.execute(
-            "UPDATE contacts SET email=?, phone=?, notes=?, "
+            "UPDATE contacts SET phone=?, notes=?, "
             "updated_at=strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id=?",
-            [new_email, new_phone, new_notes, match_id],
+            [new_phone, new_notes, match_id],
         )
         # CL-0066: this path never changes the name, but it can fill a blank
         # phone, which re-keys the contact for duplicate detection.
@@ -1229,13 +1234,16 @@ def _fill_existing(
             'SELECT field_name FROM custom_fields WHERE contact_id = ?', [match_id]
         )
     }
-    to_add = [(fn, fv) for fn, fv in custom_fields if fn.lower() not in existing_names]
+    missing = [(fn, fv) for fn, fv in custom_fields if fn.lower() not in existing_names]
+    # A Google-synced contact can already be past the cap: no room, not negative.
+    to_add = missing[:max(0, MAX_CUSTOM_FIELDS - len(existing_names))]
     if to_add:
         insert_custom_fields(db, match_id, to_add)
     # Mark edited only when the import actually changed data -- a pure no-op
     # match must not move edited_at (CL-0033).
     if core_changed or to_add:
         _mark_edited(db, match_id)
+    return len(missing) - len(to_add)
 
 
 def merge_contacts(

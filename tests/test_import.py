@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import threading
+import time
+
 import pytest
 
 import models
@@ -57,7 +60,7 @@ class TestSanitizeFieldName:
 
 class TestImportContact:
     def test_creates_new(self, db):
-        cid, action = models.import_contact(
+        cid, action, _dropped = models.import_contact(
             db, {'type': 'individual', 'name': 'Alice', 'email': 'a@b.com'}, []
         )
         assert action == 'created'
@@ -65,7 +68,7 @@ class TestImportContact:
 
     def test_matches_existing_by_email_case_insensitive(self, db):
         existing = models.create_contact(db, 'individual', 'Alice', 'a@b.com')
-        cid, action = models.import_contact(
+        cid, action, _dropped = models.import_contact(
             db, {'type': 'individual', 'name': 'Alice Smith', 'email': 'A@B.COM'}, []
         )
         assert action == 'updated'
@@ -73,18 +76,57 @@ class TestImportContact:
 
     def test_matches_existing_by_name_when_no_email(self, db):
         existing = models.create_contact(db, 'individual', 'Bob')
-        cid, action = models.import_contact(db, {'type': 'individual', 'name': 'bob'}, [])
+        cid, action, _dropped = models.import_contact(db, {'type': 'individual', 'name': 'bob'}, [])
         assert action == 'updated'
         assert cid == existing
+
+    def test_same_name_with_another_email_is_a_new_contact(self, db):
+        # CL-0145: a name match for a row that has an email merged two people.
+        models.create_contact(db, 'individual', 'John Smith', 'john1@y.com')
+        cid, action, _dropped = models.import_contact(
+            db, {'type': 'individual', 'name': 'John Smith', 'email': 'john2@y.com'}, []
+        )
+        assert action == 'created'
+        assert models.get_contact(db, cid)['email'] == 'john2@y.com'
+
+    def test_same_row_imported_twice_at_once_makes_one_contact(self, app, db, monkeypatch):
+        # CL-0149. The pause holds each import between its lookup and its write,
+        # so without a lock around both, the two always overlap.
+        find = models._find_import_match
+
+        def slow_find(*args):
+            match = find(*args)
+            time.sleep(0.2)
+            return match
+
+        monkeypatch.setattr(models, '_find_import_match', slow_find)
+        start = threading.Barrier(2)
+        actions = []
+
+        def run():
+            with app.app_context():
+                conn = get_db()
+                start.wait(timeout=5)
+                actions.append(models.import_contact(
+                    conn, {'type': 'individual', 'name': 'Alice'}, [])[1])
+
+        threads = [threading.Thread(target=run) for _ in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10)
+        assert sorted(actions) == ['created', 'updated']
+        assert db.execute('SELECT COUNT(*) FROM contacts').fetchone()[0] == 1
 
     def test_additive_fills_blank_only_never_overwrites(self, db):
         cid = models.create_contact(db, 'individual', 'Carol', 'c@x.com', None)
         models.import_contact(
             db,
-            {'type': 'individual', 'name': 'Carol', 'email': 'other@x.com',
-             'phone': '555-9', 'notes': 'hi'},
+            {'type': 'individual', 'name': 'Carol', 'phone': '555-9', 'notes': 'hi'},
             [],
         )
+        models.import_contact(
+            db, {'type': 'individual', 'name': 'Carol', 'phone': '555-0'}, [])
         c = models.get_contact(db, cid)
         assert c['email'] == 'c@x.com'   # existing non-empty kept
         assert c['phone'] == '555-9'     # was blank -> filled
@@ -109,7 +151,7 @@ class TestImportContact:
         existing = models.create_contact(db, 'individual', 'Erin')
         db.execute("UPDATE contacts SET email = '' WHERE id = ?", [existing])
         db.commit()
-        cid, action = models.import_contact(
+        cid, action, _dropped = models.import_contact(
             db, {'type': 'individual', 'name': 'Erin', 'email': ''}, []
         )
         assert action == 'updated'

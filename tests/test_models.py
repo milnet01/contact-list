@@ -647,7 +647,7 @@ class TestEditedAt:
         assert models.get_edited_at(db, cid) is None
 
     def test_import_create_sets_edited_at(self, db):
-        cid, action = models.import_contact(db, {'name': 'Imported', 'type': 'individual'})
+        cid, action, _dropped = models.import_contact(db, {'name': 'Imported', 'type': 'individual'})
         assert action == 'created'
         assert models.get_edited_at(db, cid) is not None
 
@@ -658,7 +658,8 @@ class TestEditedAt:
         person = {'resourceName': 'people/c2', 'names': [{'displayName': 'Nora'}],
                   'emailAddresses': [{'value': 'nora@x.com'}]}
         google_sync._upsert_person(db, person, 'US')
-        cid, action = models.import_contact(
+        db.commit()
+        cid, action, _dropped = models.import_contact(
             db, {'name': 'Nora', 'email': 'nora@x.com', 'type': 'individual'})
         assert action == 'updated'
         assert models.get_edited_at(db, cid) is None
@@ -667,7 +668,8 @@ class TestEditedAt:
         import google_sync
         person = {'resourceName': 'people/c3', 'names': [{'displayName': 'Omar'}]}
         google_sync._upsert_person(db, person, 'US')
-        cid, action = models.import_contact(
+        db.commit()
+        cid, action, _dropped = models.import_contact(
             db, {'name': 'Omar', 'phone': '+1 202-555-0111', 'type': 'individual'})
         assert action == 'updated'
         assert models.get_edited_at(db, cid) is not None
@@ -818,7 +820,7 @@ class TestFieldCaps:
     def test_import_normal_contact_still_succeeds(self, db):
         # A rejection-only test would pass even if the cap rejected everything,
         # so lock that a within-bounds import is unaffected.
-        cid, action = models.import_contact(
+        cid, action, _dropped = models.import_contact(
             db,
             {
                 'name': 'Normal Person',

@@ -63,6 +63,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   connecting to Google just timed out. It now opens the page the same way it
   opens the app itself.
 
+- **Medium-sized spreadsheets import again.** (CL-0144)
+  A CSV file between about 500 KB and the 1 MB limit showed its preview, then
+  failed on Import. Anything over a limit now gets a readable page.
+
+- **Importing no longer merges two people who share a name.** (CL-0145)
+  A row with a valid email address that no contact has is now added as a new
+  contact. Rows with no usable email address are still matched by name.
+
+- **Importing can't overfill a contact.** (CL-0146)
+  An import could take a contact past 50 custom fields, after which it could
+  not be saved. The extra fields are now left out, and the summary says so.
+
+- **Imported emails and phone numbers follow the same rules as typed ones.**
+  (CL-0147) Phone numbers are formatted. An email or phone number the app would
+  refuse goes in an extra field such as "Email 2". The summary says so, or says
+  it was not saved if the contact has no free field for it.
+
+- **"Company" with a capital C is imported as a company.** (CL-0148)
+  The summary also lists any contact type it did not recognise.
+
+- **Clicking Import twice no longer creates people twice.** (CL-0149)
+
+- **No more false "card had no usable name" warning.** (CL-0150)
+  A long note in a contacts file could be mistaken for a skipped contact.
+
+- **Phone numbers from newer contact files import properly.** (CL-0151)
+  They arrived with "tel:" in front, which the app then refused to save. An
+  extension number is kept in its own field.
+
 ## [1.3.0] - 2026-12-12
 
 **Theme:** An About page, and steadier Google sync

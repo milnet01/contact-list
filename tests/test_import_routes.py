@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import html
 import io
 import re
 
@@ -166,6 +167,121 @@ class TestImportApply:
             'csv_text': 'Name\nAlice\n', 'default_type': 'individual', 'map_0': 'name',
         })
         assert resp.status_code == 403
+
+
+class TestImportFixes:
+    """The import bugs from the 2026-12-12 full review (CL-0144 to CL-0150)."""
+
+    def _apply(self, client, csv_text, *targets, multipart=False):
+        data = {'_csrf_token': _csrf(client), 'csv_text': csv_text,
+                'default_type': 'individual'}
+        data.update({f'map_{i}': t for i, t in enumerate(targets)})
+        kind = {'content_type': 'multipart/form-data'} if multipart else {}
+        return client.post('/contacts/import/apply', data=data, **kind)
+
+    def test_csv_near_the_import_limit_can_be_applied(self, client, app):
+        # CL-0144: Flask's own 500 kB cap on a form field refused the CSV the
+        # mapping page carries, although the upload had accepted it.
+        rows = ''.join(f'P{i},{"x" * 100_000}\r\n' for i in range(9))
+        resp = self._apply(client, 'Name,Junk\r\n' + rows, 'name', 'ignore', multipart=True)
+        assert resp.status_code == 200
+        with app.app_context():
+            assert models.list_contacts(get_db())[1] == 9
+
+    def test_oversize_request_gets_a_readable_page(self, client, app):
+        token = _csrf(client)
+        app.config['MAX_CONTENT_LENGTH'] = 2048
+        data = _upload(b'Name\n' + b'x' * 4096)
+        data['_csrf_token'] = token
+        resp = client.post('/contacts/import', data=data,
+                           content_type='multipart/form-data')
+        assert resp.status_code == 413
+        assert b'too large' in resp.data and b'Back to contacts' in resp.data
+
+    def test_import_into_a_full_contact_stops_at_the_cap_and_warns(self, client, app):
+        # CL-0146: past the cap, the contact's own edit form refused to save it.
+        with app.app_context():
+            cid = models.create_contact(
+                get_db(), 'individual', 'Alice',
+                custom_fields=[(f'F{i}', 'v') for i in range(models.MAX_CUSTOM_FIELDS)])
+        resp = self._apply(client, 'Name,Extra\nAlice,e\n', 'name', 'custom')
+        assert b'1 custom field(s) past the limit' in resp.data
+        with app.app_context():
+            assert len(models.get_custom_fields(get_db(), cid)) == models.MAX_CUSTOM_FIELDS
+
+    def test_values_the_form_refuses_are_kept_as_numbered_fields(self, client, app):
+        # CL-0147: stored as typed, they blocked every later edit of the contact.
+        resp = self._apply(
+            client, 'Name,Email,Email,Phone\nAlice,a@b.com; c@d.com,e@f.com,call me\n',
+            'name', 'email', 'email', 'phone')
+        page = resp.get_data(as_text=True)
+        assert 'Email 3' in page and 'Phone 2' in page
+        with app.app_context():
+            db = get_db()
+            contact = models.list_contacts(db)[0][0]
+            fields = {r['field_name']: r['field_value']
+                      for r in models.get_custom_fields(db, contact['id'])}
+        assert contact['email'] is None and contact['phone'] is None
+        assert fields == {'Email 2': 'e@f.com', 'Email 3': 'a@b.com; c@d.com',
+                          'Phone 2': 'call me'}
+        names = sorted(fields)
+        saved = client.post(f'/contacts/{contact["id"]}', data={
+            '_csrf_token': _csrf(client), 'type': 'individual', 'name': 'Alice',
+            'field_name': names, 'field_value': [fields[n] for n in names]})
+        assert saved.status_code == 302
+
+    def test_a_refused_phone_with_no_free_field_is_reported_as_not_saved(self, client, app):
+        # The summary must not say "put in Phone 2" when that field was taken.
+        resp = self._apply(client, 'Name,Phone\nAlice,call me\nAlice,ask bob\n',
+                           'name', 'phone')
+        page = html.unescape(resp.get_data(as_text=True))
+        assert '"call me" is not a valid phone, so it was put in "Phone 2".' in page
+        assert '"ask bob" is not a valid phone and was not saved' in page
+        with app.app_context():
+            db = get_db()
+            contact = models.list_contacts(db)[0][0]
+            assert [r['field_value'] for r in models.get_custom_fields(db, contact['id'])] \
+                == ['call me']
+
+    def test_a_refused_phone_on_a_full_contact_is_reported_as_not_saved(self, client, app):
+        with app.app_context():
+            models.create_contact(
+                get_db(), 'individual', 'Alice',
+                custom_fields=[(f'F{i}', 'v') for i in range(models.MAX_CUSTOM_FIELDS)])
+        resp = self._apply(client, 'Name,Phone\nAlice,call me\n', 'name', 'phone')
+        page = html.unescape(resp.get_data(as_text=True))
+        assert '"call me" is not a valid phone and was not saved' in page
+        assert 'put in' not in page
+
+    def test_a_value_too_long_for_a_field_is_refused_under_its_own_name(self, client):
+        resp = self._apply(client, 'Name,Phone\nAlice,' + 'x' * 501 + '\n', 'name', 'phone')
+        page = html.unescape(resp.get_data(as_text=True))
+        assert 'Phone 2' not in page
+        assert f'exceeds {models.MAX_PHONE_LEN} characters' in page
+
+    def test_imported_phone_is_formatted_like_the_form(self, client, app):
+        self._apply(client, 'Name,Phone\nAlice,0821234567\n', 'name', 'phone')
+        with app.app_context():
+            assert models.list_contacts(get_db())[0][0]['phone'] == '+27 82 123 4567'
+
+    def test_unknown_type_is_reported(self, client):
+        # CL-0148
+        resp = self._apply(client, 'Name,Type\nA,Friend\nB,Friend\nC,Company\n',
+                           'name', 'type')
+        page = resp.get_data(as_text=True)
+        assert 'Friend' in page and '2 row(s) read as individual' in page
+        assert 'Company' not in page
+
+    def test_folded_begin_vcard_text_is_not_a_skipped_card(self, client):
+        # CL-0150: a folded note line that reads BEGIN:VCARD is not a card.
+        vcf = (b'BEGIN:VCARD\nVERSION:3.0\nFN:Zara\nNOTE:see\n'
+               b' BEGIN:VCARD tail\nEND:VCARD\n')
+        data = _upload(vcf, 'contacts.vcf')
+        data['_csrf_token'] = _csrf(client)
+        resp = client.post('/contacts/import', data=data,
+                           content_type='multipart/form-data')
+        assert b'Created: 1' in resp.data
+        assert b'no usable name' not in resp.data
 
 
 class TestVcardImportExport:
