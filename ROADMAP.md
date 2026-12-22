@@ -1169,7 +1169,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 RT 1.6.
 
-- 📋 [CL-0212] **Adding a setting needs three hand-kept lists that no test keeps in step.**
+- ✅ [CL-0212] **Adding a setting needs three hand-kept lists that no test keeps in step.**
   Review type: Debt.
   settings.py:94-105 SETTINGS_VALIDATORS, SETTINGS_DEFAULTS and _ALLOWED
   must agree; a key missing from the validators makes save fail "Unknown
@@ -1177,6 +1177,10 @@ efficiency / coding standards every item must comply with.
   test asserting the key sets are equal. Proof test: it fails if a key is
   missing from either.
   Severity: other. Batch: TST-2.
+  Resolved (2026-12-22): the defaults and validators must hold the same keys,
+  a choice set must belong to a real setting, and each default must pass its
+  own validator. _ALLOWED holds only the fixed-choice settings, so it is not
+  held equal. Tests: tests/test_settings.py.
   **Layman:** Adding a new setting is easy to get half right.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-33.
