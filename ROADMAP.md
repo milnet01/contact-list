@@ -806,7 +806,7 @@ efficiency / coding standards every item must comply with.
   Kind: audit-fix.
   Source: review-2026-12-12 RT-02.
 
-- 📋 [CL-0186] **Custom-field values and Google addresses lose their line breaks when a contact is edited and saved.**
+- ✅ [CL-0186] **Custom-field values and Google addresses lose their line breaks when a contact is edited and saved.**
   Review type: Codebase.
   templates/contact_form.html:112 renders cf_value as a single-line input; a
   Google address (google_sync.py:928-932) loses its breaks on save, becomes
@@ -814,11 +814,13 @@ efficiency / coding standards every item must comply with.
   (also in the template row), styled like the inputs. Proof test: a custom
   value 'a\nb' round-trips the edit form unchanged.
   Severity: bug. Batch: FE-1.
+  Resolved (2026-12-22): the value box is a textarea, and line breaks
+  are stored as one character. Tests: tests/test_frontend.py.
   **Layman:** Editing a contact can squash a multi-line address into one line and send that to Google.
   Kind: fix.
   Source: review-2026-12-12 RC-F open question (contact_form.html:112); RC-D (Google addresses).
 
-- 📋 [CL-0187] **Card view and the narrow-screen layout hide Select all, Select group and the sort links.**
+- ✅ [CL-0187] **Card view and the narrow-screen layout hide Select all, Select group and the sort links.**
   Review type: Codebase.
   static/style.css:1061 and :1152 set thead display:none, which holds
   select-all (contacts.html:101), the Name/Type sort links (:103-105) and
@@ -826,33 +828,39 @@ efficiency / coding standards every item must comply with.
   (labels visually hidden), or add them to the card-view toolbar. Proof
   test: card view still renders select-all and sort links; a CSS scrape.
   Severity: bug. Batch: FE-1.
+  Resolved (2026-12-22): the heading row stays as a bar holding only the
+  controls. Tests: tests/test_app_js.py.
   **Layman:** In card view you cannot select all contacts or change the sort order.
   Kind: fix.
   Source: review-2026-12-12 RC-20 (part); RC-F (style.css:1152).
 
-- 📋 [CL-0188] **Multi-line notes display as one run-on paragraph on the contact page.**
+- ✅ [CL-0188] **Multi-line notes display as one run-on paragraph on the contact page.**
   Review type: Codebase.
   templates/contact_detail.html:60 renders notes in a dd and style.css has
   no white-space rule for it, so line breaks collapse. Fix: a class on that
   dd with white-space: pre-line. Proof test: a note with a newline renders
   the dd with the new class, and a style.css scrape finds the rule.
   Severity: bug. Batch: FE-1.
+  Resolved (2026-12-22): custom values too, which had the same fault.
+  Tests: tests/test_frontend.py.
   **Layman:** Notes written on several lines show as one long line.
   Kind: fix.
   Source: review-2026-12-12 RC-28 (part); RC-F (contact_detail.html:60).
 
-- 📋 [CL-0189] **The photo placeholder colour uses a style variable that is never defined.**
+- ✅ [CL-0189] **The photo placeholder colour uses a style variable that is never defined.**
   Review type: Codebase.
   static/style.css:426 uses var(--surface-2), defined nowhere, so the
   light-grey fallback shows behind photos on dark themes. Fix: use
   var(--surface-hover) or define --surface-2 per theme. Proof test: a
   style.css scrape asserting every var(--x) used is defined.
   Severity: bug. Batch: FE-1.
+  Resolved (2026-12-22): uses --surface-hover. Tests:
+  tests/test_frontend.py checks every variable used.
   **Layman:** On dark themes, photos sit on a light grey box.
   Kind: fix.
   Source: review-2026-12-12 04/RR-12.
 
-- 📋 [CL-0190] **On the Duplicates page, unticking one copy of a contact leaves its twin ticked, so it is still merged or deleted.**
+- ✅ [CL-0190] **On the Duplicates page, unticking one copy of a contact leaves its twin ticked, so it is still merged or deleted.**
   Review type: Codebase.
   static/app.js:216-238: a contact in two groups has two boxes; unticking
   one left the other checked and the bar still counted it. Fix: on any
@@ -860,11 +868,13 @@ efficiency / coding standards every item must comply with.
   boxes, keep the count distinct. Proof test: headless-Chrome harness case,
   red before, green after.
   Severity: bug. Batch: FE-2.
+  Resolved (2026-12-22): every box of a contact changes together. Tests:
+  tests/test_app_js.py.
   **Layman:** Unticking a contact on the Duplicates page may not stop it being merged or deleted.
   Kind: fix.
   Source: review-2026-12-12 RC-19; RC-F (app.js:217).
 
-- 📋 [CL-0191] **On Settings, a bad "Contacts per page" number on a hidden tab makes Save seem to do nothing.**
+- ✅ [CL-0191] **On Settings, a bad "Contacts per page" number on a hidden tab makes Save seem to do nothing.**
   Review type: Codebase.
   templates/settings.html:94 and static/app.js:600-641: an invalid number
   input on a hidden tab blocks submit with no visible message. Fix: an
@@ -872,11 +882,13 @@ efficiency / coding standards every item must comply with.
   control and focuses it. Proof test: headless-Chrome harness case, red
   before, green after.
   Severity: bug. Batch: FE-2.
+  Resolved (2026-12-22): the tab holding the refused value opens. Tests:
+  tests/test_app_js.py.
   **Layman:** Saving settings can silently fail because the problem is on a tab you cannot see.
   Kind: fix.
   Source: review-2026-12-12 RC-20 (part); RC-F (settings.html:94).
 
-- 📋 [CL-0192] **"Recently viewed" keeps contacts that were deleted, merged away or renamed.**
+- ✅ [CL-0192] **"Recently viewed" keeps contacts that were deleted, merged away or renamed.**
   Review type: Codebase.
   static/app.js:299-345 only adds and trims entries; nothing removes one on
   delete or merge, or refreshes a name, so the list links to a 404. Fix:
@@ -884,11 +896,14 @@ efficiency / coding standards every item must comply with.
   the detail page (or a small server id check). Proof test: headless-Chrome
   harness case, red before, green after.
   Severity: bug. Batch: FE-2.
+  Resolved (2026-12-22): the list page asks the server for current
+  names, which also covers a Google sync. Tests: tests/test_app_js.py,
+  tests/test_frontend.py.
   **Layman:** The "Recently viewed" list can show people you deleted, and the link leads nowhere.
   Kind: fix.
   Source: review-2026-12-12 RC-20 (part); RC-F (app.js:316).
 
-- 📋 [CL-0193] **Pressing Escape removes the form error list that should stay on screen.**
+- ✅ [CL-0193] **Pressing Escape removes the form error list that should stay on screen.**
   Review type: Codebase.
   static/app.js:153-157 removes every .flash on Escape, including the error
   lists at contact_form.html:23 and settings.html:9, which have no dismiss
@@ -896,21 +911,25 @@ efficiency / coding standards every item must comply with.
   holding .flash-dismiss. Proof test: headless-Chrome harness case, red
   before, green after.
   Severity: bug. Batch: FE-2.
+  Resolved (2026-12-22): only messages with a dismiss button go. Tests:
+  tests/test_app_js.py.
   **Layman:** Pressing Escape hides the list of things you still need to fix on a form.
   Kind: fix.
   Source: review-2026-12-12 RC-28 (part); RC-F (app.js:156).
 
-- 📋 [CL-0194] **"Move field up/down" drops keyboard focus to the page.**
+- ✅ [CL-0194] **"Move field up/down" drops keyboard focus to the page.**
   Review type: Codebase.
   static/app.js:543-552 moves the row with insertBefore and focus falls to
   BODY. Fix: call target.focus() after insertBefore in both branches. Proof
   test: headless-Chrome harness case, red before, green after.
   Severity: bug. Batch: FE-2.
+  Resolved (2026-12-22): focus returns to the button. Tests:
+  tests/test_app_js.py.
   **Layman:** Keyboard users lose their place after moving a custom field.
   Kind: fix.
   Source: review-2026-12-12 RC-28 (part); RC-F (app.js:546).
 
-- 📋 [CL-0195] **In the confirm dialog, Tab escapes the focus trap after clicking the message text.**
+- ✅ [CL-0195] **In the confirm dialog, Tab escapes the focus trap after clicking the message text.**
   Review type: Codebase.
   static/app.js:72-89, 123-131: the Tab trap listens on the modal; clicking
   the message moves focus to BODY and the document branch handles only
@@ -918,17 +937,21 @@ efficiency / coding standards every item must comply with.
   document-level modal branch (or tabindex=-1 on the modal). Proof test:
   headless-Chrome harness case, red before, green after.
   Severity: bug. Batch: FE-2.
+  Resolved (2026-12-22): Tab is handled wherever focus is. Tests:
+  tests/test_app_js.py.
   **Layman:** Keyboard users can slip out of a confirmation box to the page behind it.
   Kind: fix.
   Source: review-2026-12-12 RC-28 (part); RC-F (app.js:79); CL-0073 missed case.
 
-- 📋 [CL-0196] **Clicking a Settings tab does not move keyboard focus to it, as the spec requires.**
+- ✅ [CL-0196] **Clicking a Settings tab does not move keyboard focus to it, as the spec requires.**
   Review type: Codebase.
   static/app.js:630 calls select(tab, false) on click; page-construction
   spec :331 says focus moves to the clicked tab, so in browsers that do not
   focus buttons on click the arrow keys stay dead. Fix: pass true on click.
   Proof test: headless-Chrome harness case, red before, green after.
   Severity: bug. Batch: FE-2.
+  Resolved (2026-12-22): a click focuses the tab. Tests:
+  tests/test_app_js.py.
   **Layman:** After clicking a Settings tab, the arrow keys may not move between tabs.
   Kind: fix.
   Source: review-2026-12-12 RC-28 (part); RC-F (app.js:630).
@@ -957,7 +980,7 @@ efficiency / coding standards every item must comply with.
   Kind: audit-fix.
   Source: review-2026-12-12 lane D open question (google_sync.py:857-860).
 
-- 📋 [CL-0199] **Add a headless-Chrome test harness so static/app.js fixes can be proven.**
+- ✅ [CL-0199] **Add a headless-Chrome test harness so static/app.js fixes can be proven.**
   Review type: Test.
   No JavaScript test runner exists (CL-0073/CL-0084 recorded the gap). The
   frontend verifier proved its JS findings by driving headless Chrome on a
@@ -965,6 +988,8 @@ efficiency / coding standards every item must comply with.
   skipped when Chrome is absent, run in local CI. Proof test: one harness
   test red on a seeded JS bug, green on fixed code.
   Severity: other. Batch: FE-1.
+  Resolved (2026-12-22): tests/test_app_js.py drives Chrome on the
+  running app; scripts/gate.sh fails without Chrome.
   **Layman:** The web page scripts have no automatic tests; this adds the tool needed to test them.
   Kind: audit-fix.
   Source: review-2026-12-12 RT 1.3 (no JS test runner); D method note.
