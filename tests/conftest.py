@@ -25,6 +25,26 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 # persists a real key after all (CL-0069).
 os.environ.setdefault("SECRET_KEY", "test-key-not-persisted-padded-to-the-minimum-length")
 
+# Settings that steer the launcher. A value set in the shell would change what
+# the launcher tests see (CL-0181); config reads one of them at import, so they
+# go before any test module loads.
+_LAUNCH_VARS = ('PORT', 'CONTACT_LIST_PORT', 'LWSM_MANAGED', 'PYSTRAY_BACKEND')
+
+
+def _clear_launch_vars() -> None:
+    for name in _LAUNCH_VARS:
+        os.environ.pop(name, None)
+
+
+_clear_launch_vars()
+
+
+@pytest.fixture(autouse=True)
+def _no_launch_vars() -> Iterator[None]:
+    """launcher.main() sets PYSTRAY_BACKEND itself, so clear up after each test."""
+    yield
+    _clear_launch_vars()
+
 
 @pytest.fixture(autouse=True)
 def _restore_signal_handlers() -> Iterator[None]:

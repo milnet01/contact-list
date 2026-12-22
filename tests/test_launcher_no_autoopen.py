@@ -116,9 +116,7 @@ class TestPystrayBackendGuard:
     def _run(self, monkeypatch: pytest.MonkeyPatch, platform: str) -> None:
         monkeypatch.delenv('PORT', raising=False)
         monkeypatch.delenv('LWSM_MANAGED', raising=False)
-        # Snapshotting the (absent) key here means monkeypatch's teardown
-        # deletes it again afterwards, however main() sets it -- the test must
-        # not leak PYSTRAY_BACKEND into the environment of other tests.
+        # conftest clears it again after the test, since main() sets it.
         monkeypatch.delenv('PYSTRAY_BACKEND', raising=False)
         monkeypatch.setattr(sys, 'platform', platform)
         opened: list[str] = []

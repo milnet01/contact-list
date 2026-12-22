@@ -86,7 +86,10 @@ def _on_ready(icon: pystray.Icon, stopper: TrayStopper) -> None:
 def run_tray(server: _ServerHandle, port: int, stopper: TrayStopper) -> None:
     """Build the icon and run the pystray event loop ON THE CALLING (main)
     thread — blocks until Quit or stopper.stop(). Raises on any tray-init
-    failure so the caller can fall back to headless."""
+    failure so the caller can fall back to headless, including one raised in the
+    setup callback, which pystray runs on a thread of its own (CL-0177). On Linux
+    pystray draws the icon later, on the GTK loop, and drops any error there, so
+    a failure to draw it is not seen (CL-0296)."""
     import pystray  # lazy: backend is chosen at import time, after launcher sets PYSTRAY_BACKEND
 
     menu = pystray.Menu(
@@ -95,4 +98,15 @@ def run_tray(server: _ServerHandle, port: int, stopper: TrayStopper) -> None:
         pystray.MenuItem('Quit', lambda icon, item: _quit(icon, server)),
     )
     icon = pystray.Icon('contact-list', _load_icon_image(), 'Contact List', menu)
-    icon.run(setup=lambda icon: _on_ready(icon, stopper))
+    failures: list[Exception] = []
+
+    def setup(icon: pystray.Icon) -> None:
+        try:
+            _on_ready(icon, stopper)
+        except Exception as exc:  # noqa: BLE001 -- re-raised below, on the main thread
+            failures.append(exc)
+            icon.stop()
+
+    icon.run(setup=setup)
+    if failures:
+        raise failures[0]

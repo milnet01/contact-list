@@ -6,6 +6,7 @@ contacts.db-wal
 contacts.db-shm
 .env
 venv/
+venv.old/
 *.egg-info/
 dist/
 build/

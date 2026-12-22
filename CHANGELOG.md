@@ -168,6 +168,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The report after a very large sync always appears.** (CL-0175)
   It now names the first ten affected contacts and counts the rest.
 
+- **On Windows, the page opens if the tray icon breaks while starting.** (CL-0177)
+  Before, the app ran with no icon and no way to reach it.
+
+- **A port taken at the last moment is written to the log.** (CL-0178)
+  Before, the downloaded app closed without saying why.
+
+- **A start by a process manager never opens a browser.** (CL-0179)
+  It did when the app was already running.
+
+- **A failed update no longer stops the app starting from source.** (CL-0180)
+  `run.sh` keeps the old Python environment until the new one is ready.
+
 ## [1.3.0] - 2026-12-12
 
 **Theme:** An About page, and steadier Google sync

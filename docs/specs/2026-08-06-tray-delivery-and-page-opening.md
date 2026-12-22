@@ -130,7 +130,8 @@ together dissolve it. The managed path returns from `main` **before** the tray b
 (`launcher.py::main`, unchanged), so it never reaches either the deleted startup open
 or decision 6's fallback: a managed server opens nothing without anything having to
 suppress it. **No new environment variable or flag is introduced**, and
-`LWSM_MANAGED` keeps gating exactly one thing — whether the tray icon is shown.
+`LWSM_MANAGED` gates only what is shown: the tray icon, and the page that decision
+4's hand-off would open (CL-0179).
 INV-9 locks that in, deliberately using a *failing* tray stub so the test proves the
 managed branch returns early rather than merely passing through a working tray.
 
@@ -159,16 +160,13 @@ if [ -d "$VENV_DIR" ] && {
        ! grep -q '^include-system-site-packages = true' "$VENV_DIR/pyvenv.cfg" 2>/dev/null ||
        ! "$VENV_DIR/bin/python" -c '' 2>/dev/null
    }; then
-    echo "Rebuilding venv so the tray icon can find the system GTK libraries..."
-    rm -rf "$VENV_DIR"
+    rm -rf "$VENV_DIR.old"
+    mv "$VENV_DIR" "$VENV_DIR.old"      # put back if the rebuild fails (CL-0180)
 fi
 
-if [ ! -d "$VENV_DIR" ]; then
-    python3 -m venv --system-site-packages "$VENV_DIR"
-    # Force OUR pinned deps into the venv even where the distro already satisfies
-    # the range — see §4.2. One-time cost; the per-launch sync below stays a no-op.
-    "$VENV_DIR/bin/pip" install --quiet --ignore-installed -r "$APP_DIR/requirements.txt"
-fi
+# If "$VENV_DIR" is missing, build_venv makes it with --system-site-packages, then
+# forces OUR pinned deps into it even where the distro already satisfies the
+# range -- see §4.2. One-time cost; the per-launch sync below stays a no-op.
 ```
 
 Both halves of the guard were executed before being written here. `"$VENV_DIR/bin/python" -c ''`
@@ -364,7 +362,7 @@ Everything else in `main` is untouched, and three things are explicitly preserve
 
 - the already-serving hand-off, which keeps its `browser.open_url` call and its
   `PORT`-explicit failure branch (CL-0056);
-- the `LWSM_MANAGED` tray gate, still governing the icon and nothing else;
+- the `LWSM_MANAGED` tray gate;
 - the graceful tray fallback (`2026-07-12-system-tray-icon.md` INV-3, restated here
   as INV-7), still INFO, still joining the server thread.
 
@@ -473,9 +471,14 @@ fatal, and only at build time.
 
 - **INV-3** — `run.sh` rebuilds a venv that is unusable for either reason — its
   `pyvenv.cfg` lacks `include-system-site-packages = true`, or its base interpreter
-  no longer runs — exactly once, and the rebuilt venv then satisfies INV-1.
-  *Test:* two manual recipes, one per branch — the invariant has two halves and a
-  recipe for one proves nothing about the other.
+  no longer runs — and the rebuilt venv then satisfies INV-1, so the next start does
+  not rebuild it again. The old venv is kept as `venv.old` until the new one is
+  ready. If the rebuild fails, the old one is put back and started, and the next
+  start tries again (CL-0180).
+  *Test:* `tests/test_launch_failures.py::TestRebuildingTheVenv`, with stand-ins for
+  python3 and pip, covers success and failure. Two manual recipes cover real tools,
+  one per branch — the invariant has two halves and a recipe for one proves nothing
+  about the other.
   (a) marker branch: `sed -i 's/^include-system-site-packages = true/include-system-site-packages = false/' venv/pyvenv.cfg`, then `./run.sh`; the rebuild message appears, and a second `./run.sh` does not repeat it.
   (b) orphaned-interpreter branch: `ln -sf /usr/bin/python3.99 venv/bin/python`, then `./run.sh`; the same rebuild message appears.
   (Both edit the working venv on purpose; the same `./run.sh` restores it by rebuilding, so neither needs a cleanup step.)
@@ -501,7 +504,8 @@ fatal, and only at build time.
   in `tests/test_packaging.py` stubs it for this reason.
 
 - **INV-5** — The single-instance hand-off still opens the browser and exits 0 when
-  the port came from the default chain, and still exits non-zero opening nothing
+  the port came from the default chain and the start is not managed (INV-9 wins: a
+  managed one says where the app runs and exits 0), and still exits non-zero opening nothing
   when `PORT` named it.
   *Test:* `python -m pytest tests/test_packaging.py::test_launcher_single_instance_opens_browser tests/test_port.py::test_busy_port_with_explicit_port_fails_without_a_browser -q`
   → `2 passed`.
@@ -553,6 +557,8 @@ fatal, and only at build time.
   set `LWSM_MANAGED=1`, stub as INV-4 but make `tray.run_tray` raise; assert
   `main()` returns 0 and nothing was recorded. The raise proves the managed path
   returns before the tray block rather than merely passing through it.
+  `tests/test_launch_failures.py::test_a_managed_start_on_a_busy_port_opens_no_browser`
+  covers the hand-off (CL-0179).
   *Breaks when:* the fallback open is moved above the `LWSM_MANAGED` return, or the
   managed branch is rewritten to fall through to the tray block. Either turns a
   managed server into one that sprays a browser tab on every start — the outcome
@@ -703,16 +709,16 @@ The per-launch `pip install` stays a no-op, measured at 0.68 s.
 |------|----------------------|
 | INV-1 | **nothing automated** — needs the real distro packages and a real venv; manual clause in §5, and CL-0059's acceptance re-checks it |
 | INV-2 | **nothing automated** — asserting an import path inside CI's own venv would pass vacuously where no system Flask exists to shadow; manual clause in §5 |
-| INV-3 | **nothing automated** — manual recipe in §5; a shell-level guard has no test harness in this project |
+| INV-3 | `tests/test_launch_failures.py::TestRebuildingTheVenv`; a real rebuild is the manual recipe in §5 |
 | INV-4 | `tests/test_launcher_no_autoopen.py::test_start_with_working_tray_opens_no_browser` |
 | INV-5 | `tests/test_packaging.py::test_launcher_single_instance_opens_browser` + `tests/test_port.py::test_busy_port_with_explicit_port_fails_without_a_browser` |
 | INV-6 | **nothing automated** — the AppImage build is not run in the test suite; the §4.3 pre-flight is itself the mechanical catcher at build time |
 | INV-7 | `tests/test_packaging.py::test_launcher_falls_back_to_headless_when_tray_fails` |
 | INV-8 | `tests/test_launcher_no_autoopen.py::test_tray_failure_opens_browser` |
-| INV-9 | `tests/test_launcher_no_autoopen.py::test_managed_start_opens_no_browser` |
+| INV-9 | `tests/test_launcher_no_autoopen.py::test_managed_start_opens_no_browser`, `tests/test_launch_failures.py::test_a_managed_start_on_a_busy_port_opens_no_browser` |
 
-Nine invariants, four `nothing` rows. Three of the four (INV-1, INV-2, INV-3) are
-honest limits of a Python test suite over shell and distro state; the fourth (INV-6)
+Of the `nothing` rows, INV-1 and INV-2 are
+honest limits of a Python test suite over shell and distro state; INV-6
 is converted from "silent wrong output" to "loud failure" by §4.3, which is the best
 available rung short of building an AppImage in CI on every push.
 
@@ -765,3 +771,4 @@ return — fails the suite instead of shipping.
 | 3 | 2026-08-06 | 2 | 1 | 3 | 5 | 8 | All 17 verified, 0 unverified, all fixed. **Converged by cap** (`--max-loops` 3). Dimensions: dim 2×4, dim 5×3, dim 7×3, dim 1×2, dim 6×2, dim 4×1, dim 10×1, dim 15×1. Origin split: ~12 fix collateral from loop 2's additions, ~5 draft defects — the sweep-harder signal, so this loop ended with consolidation (three-times-stated facts in §4.2/INV-2/§8 and §3/§4.4 reduced to one home plus pointers) rather than a fourth dispatch. The CRITICAL was self-inflicted and caught by executing the spec's own code: loop 2's probe redirected stderr to `/dev/null`, discarding the `ValueError: Namespace <X> not available` line INV-6 requires it to report — it now captures stderr and echoes the interpreter's last line (verified in both the missing-typelib and missing-PyGObject shapes). Also: decision 1 still promised `--system-site-packages` in `build-linux.sh`, which creates no venv (corrected to name the pre-flight); §4.3's gate applies to the release job, whose apt list names neither `gir1.2-gtk-3.0` nor a DBus typelib and works only transitively — now §4.6 plus a §12 assignment; `release.yml`'s own `--system-site-packages` build-venv lacks `--ignore-installed`, recorded as an accepted risk with a runner-image-bump re-test trigger; and §7 described the at-risk test set by the wrong predicate (audited into a four-row table, conclusion unchanged: exactly one test needs the new stub). |
 | 2 | 2026-08-06 | 2 | 2 | 3 | 5 | 8 | All 18 verified, 0 unverified. 17 fixed; 1 surfaced to the user as a design decision and answered, becoming decision 6 + INV-8 + INV-9. Dimensions: dim 2×5, dim 4×4, dim 5×3, dim 10×3, dim 15×2, dim 7×1. Origin split: ~10 fix collateral from loop 1, ~8 draft defects. The decisive finding was **not a doc defect**: with the auto-open gone, a frozen windowed build whose tray fails has no icon, no tab and no visible URL (`_emit` writes nothing when `console=False`), i.e. an unreachable running app — the user chose to keep the open as a tray-failure fallback. That answer also removed the daemon thread entirely, dissolving loop 1's swallowed-assertion and race problems. Also corrected: §4.3's probe omitted `DBus`/`Gio` (the very typelibs CL-0052 shipped commit `3c817fc` for, and the one named in the error string INV-6 forbids), §1 applied the distro prerequisite to downloaded releases against `DESIGN.md` §3, INV-1 tested Ayatana-only while §4.3 accepted either indicator, and `test_launcher_falls_back_to_headless_when_tray_fails` would have launched a real browser on every suite run. Orchestrator error recorded: the loop-2 packet carried a stale 377-line count (the doc was 503), which both lanes flagged. |
 | 1 | 2026-08-06 | 2 | 1 | 6 | 8 | 10 | All 25 verified, 0 unverified, all fixed. Dimensions: dim 2×6, dim 6×6, dim 4×4, dim 7×4, dim 5×2, dim 9×1, dim 10×1, dim 15×1. Two of the draft's own prescriptions were executed and found wrong: the §4.3 pre-flight checked `AyatanaAppIndicator3` only, but `pystray._appindicator` probes `AppIndicator3` first (would have failed a working host); and §4.1's rebuild guard missed a venv orphaned by a system-Python upgrade, which §6 wrongly called handled. Also corrected: an `INV-3`/`INV-6` label collision with borrowed invariants, INV-4's test contract omitting the `tray.run_tray` stub (would hang on exactly the machines this change creates), INV-4's pre-fix red run being vacuous, INV-7 claiming "no traceback" against `exc_info=True`, and a resource figure wrong by 6× (400 KB → measured 2.5 MB). |
+| impl | 2026-12-22 | 0 | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0179 amendment to INV-5 (a managed hand-off opens nothing, as INV-9 says) and CL-0180 amendment to INV-3 (the old venv is kept until the new one is ready); §11 names their tests. |

@@ -684,7 +684,8 @@ at minimum that the job is green) **before** pushing a real `v*` tag.
   - **The port came from the default chain** (`CONTACT_LIST_PORT` → 5002, i.e.
     the `PORT` env var was unset or empty): the browser opens on the existing
     instance and the launcher exits 0 — a hand launch finding its own app
-    already running. This is best-effort, not a hard mutual-exclusion — any
+    already running. A managed start (`LWSM_MANAGED=1`) opens nothing and exits
+    0 (tray-delivery spec INV-9, CL-0179). This is best-effort, not a hard mutual-exclusion — any
     listener is treated as our instance (foreign-service edge accepted, §3).
   - **The port was named explicitly via `PORT`**: the launcher exits **non-zero
     and opens no browser**. An external process manager asked for one specific

@@ -4,6 +4,7 @@ set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "$0")" && pwd)"
 VENV_DIR="$APP_DIR/venv"
+OLD_VENV="$VENV_DIR.old"
 
 # The tray icon's appindicator backend imports `gi` (PyGObject), a distro package
 # with no binary wheel — so the venv must be able to see the system one (CL-0057).
@@ -15,18 +16,47 @@ if [ -d "$VENV_DIR" ] && {
        ! grep -q '^include-system-site-packages = true' "$VENV_DIR/pyvenv.cfg" 2>/dev/null ||
        ! "$VENV_DIR/bin/python" -c '' 2>/dev/null
    }; then
-    echo "Rebuilding venv so the tray icon can find the system GTK libraries..."
-    rm -rf "$VENV_DIR"
+    echo "Rebuilding the app's Python environment (needed once after an update)..."
+    # Kept until the new one is ready, so a rebuild that fails, offline for
+    # example, does not leave the app unable to start (CL-0180).
+    rm -rf "$OLD_VENV"
+    mv "$VENV_DIR" "$OLD_VENV"
 fi
 
-if [ ! -d "$VENV_DIR" ]; then
-    python3 -m venv --system-site-packages "$VENV_DIR"
+build_venv() {
     # --system-site-packages makes pip treat distro packages as already installed,
     # so a plain install would leave the app running on the distro's Flask/Pillow
     # instead of our pinned ones. --ignore-installed forces OURS into the venv;
     # `gi` isn't in requirements.txt so it stays borrowed from the system. One-time
     # cost — the per-launch sync below stays a no-op.
-    "$VENV_DIR/bin/pip" install --quiet --ignore-installed -r "$APP_DIR/requirements.txt"
+    python3 -m venv --system-site-packages "$VENV_DIR" &&
+        "$VENV_DIR/bin/pip" install --quiet --ignore-installed \
+            --retries 1 --timeout 10 -r "$APP_DIR/requirements.txt"
+}
+
+# Drop a half-built venv, and put the old one back if there is one.
+undo_build() {
+    rm -rf "$VENV_DIR"
+    [ ! -d "$OLD_VENV" ] || mv "$OLD_VENV" "$VENV_DIR"
+}
+
+if [ ! -d "$VENV_DIR" ]; then
+    # Ctrl-C has its own trap: pip turns it into an ordinary failure, after which
+    # this script would carry on and start the app.
+    trap undo_build EXIT
+    trap 'exit 130' INT TERM HUP
+    if build_venv; then
+        trap - EXIT INT TERM HUP
+        rm -rf "$OLD_VENV"
+    else
+        trap - EXIT INT TERM HUP
+        undo_build
+        if ! "$VENV_DIR/bin/python" -c '' 2>/dev/null; then
+            echo "error: could not set up the app's Python environment (offline?)." >&2
+            exit 1
+        fi
+        echo "warning: could not rebuild the app's Python environment (offline?) -- starting with the old one." >&2
+    fi
 fi
 
 # Sync dependencies on EVERY launch so a pulled update (e.g. the new pystray dep

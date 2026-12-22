@@ -114,6 +114,11 @@ def main() -> int:
                 err=True,
             )
             return 1
+        if os.environ.get('LWSM_MANAGED') == '1':
+            # A managed start opens no browser, here either (CL-0179; INV-9 of
+            # docs/specs/2026-08-06-tray-delivery-and-page-opening.md).
+            _emit(f'Contact List is already running on http://127.0.0.1:{port}')
+            return 0
         open_url(f'http://127.0.0.1:{port}')
         return 0
 
@@ -143,10 +148,11 @@ def main() -> int:
         # The tray must own the main thread, so the server moves to a dedicated
         # non-daemon thread via a stoppable handle. threaded=True preserves
         # app.run()'s default concurrency (make_server defaults threaded=False;
-        # docs/specs/2026-07-12-system-tray-icon.md §5). The constructor binds the socket, so a bind failure (port in
-        # use) is caught here and returns 1, like create_app().
+        # docs/specs/2026-07-12-system-tray-icon.md §5). The constructor binds the
+        # socket. Werkzeug answers a port already in use with SystemExit, which
+        # is not an Exception, so it is named below (CL-0178).
         server = make_server('127.0.0.1', port, app, threaded=True)
-    except Exception:
+    except (Exception, SystemExit):
         log.exception('Server startup failed')
         return 1
 
@@ -193,9 +199,10 @@ def main() -> int:
         # A process manager that launches this app sets LWSM_MANAGED=1 (README,
         # environment table). Presentation hint only: a managed run shows no tray icon and serves
         # headless, logging as normal (CL-0056). Taken BEFORE the try so the
-        # fallback below keeps logging the truth — nothing here failed. Nothing
-        # else is conditioned on this variable: it is unauthenticated and
-        # trivially forged, so it may change only whether an icon appears.
+        # fallback below keeps logging the truth — nothing here failed. The
+        # hand-off above opens no page for it either. Nothing else is
+        # conditioned on this variable: it is unauthenticated and trivially
+        # forged, so it may change only whether an icon or a page appears.
         # No quit path without a tray is correct — a managed server must be
         # stoppable only by its manager.
         server_thread.join()
