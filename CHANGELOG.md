@@ -36,7 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Running from source keeps its libraries up to date.** (CL-0136)
   `run.sh` used to keep any old library that still met the minimum version,
   so security fixes in the web server and other libraries never arrived. It
-  now updates them each time the app starts. Starting offline still works.
+  now updates them on the first start of each day. Starting offline still works.
 
 - **Developer tools updated to fix known holes.** (CL-0137)
   The code-checking tools used only by developers had a critical and a
@@ -62,6 +62,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Importing a large file is much faster.** (CL-0220)
   The app saved after every contact. It now saves 500 at a time.
+
+- **Starting from source is about two seconds faster.** (CL-0222)
+  `run.sh` checked for library updates every time. It now checks on the first
+  start of each day, and whenever the app's own list of libraries changes.
 
 - **Syncing many new or edited contacts takes far fewer trips to Google.** (CL-0221)
   The app sent one request per contact. It now sends up to 200 contacts in one.

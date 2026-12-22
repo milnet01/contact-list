@@ -58,7 +58,7 @@ emergency override, and it skips the gate only, not the secret scan.
 
 ### Verifying a launch by hand
 
-- **Wait for the port, never for a duration.** `run.sh` pip-installs on every
+- **Wait for the port, never for a duration.** `run.sh` may pip-install on
   launch, so a fixed `sleep` gives a false negative on a server that was
   starting perfectly. Poll instead, with your port in `port`:
   `port=5002; for _ in $(seq 90); do ss -ltn "sport = :$port" | grep -q LISTEN && break; sleep 1; done`

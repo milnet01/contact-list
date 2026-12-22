@@ -111,7 +111,7 @@ cd contact-list
 ./run.sh
 ```
 
-`run.sh` creates a virtual environment, installs/updates dependencies on each launch, and
+`run.sh` creates a virtual environment, updates dependencies once a day, and
 starts the app (via `launcher.py`, which shows the tray icon; it opens no browser unless
 the tray is unavailable). Or do it by hand:
 

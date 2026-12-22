@@ -28,7 +28,7 @@ build_venv() {
     # so a plain install would leave the app running on the distro's Flask/Pillow
     # instead of our pinned ones. --ignore-installed forces OURS into the venv;
     # `gi` isn't in requirements.txt so it stays borrowed from the system. One-time
-    # cost — the per-launch sync below stays a no-op.
+    # cost — the daily sync below stays a no-op.
     python3 -m venv --system-site-packages "$VENV_DIR" &&
         "$VENV_DIR/bin/pip" install --quiet --ignore-installed \
             --retries 1 --timeout 10 -r "$APP_DIR/requirements.txt"
@@ -59,17 +59,21 @@ if [ ! -d "$VENV_DIR" ]; then
     fi
 fi
 
-# Sync dependencies on EVERY launch so a pulled update (e.g. the new pystray dep
-# for the tray icon) installs even into an existing venv.
+# Sync dependencies on the first launch of each day, and on any launch after
+# requirements.txt or the venv changed, so a pulled update (e.g. the new pystray
+# dep for the tray icon) installs even into an existing venv. The check takes
+# about two seconds, so a launch already covered by today's skips it (CL-0222).
+# Not "until requirements.txt changes": security fixes would stop arriving.
 #
 # --upgrade --upgrade-strategy eager moves every requirement AND the libraries
-# they pull in (werkzeug, urllib3, ...) to the newest release each launch, so a
+# they pull in (werkzeug, urllib3, ...) to the newest release, so a
 # security fix reaches an old venv (DESIGN.md §3: dependencies track latest).
 # Without it pip keeps any installed version that satisfies requirements.txt,
-# and those floors say nothing about the pulled-in libraries (CL-0136). The cost
-# is one index check per launch; --retries/--timeout keep an offline launch quick.
+# and those floors say nothing about the pulled-in libraries (CL-0136). --retries
+# and --timeout keep an offline launch quick.
 # Offline, pip prints a "Retrying" warning per package and still exits 0, so its
-# output is shown only when it fails.
+# output is shown only when it fails, and such a launch does not count as today's
+# check.
 #
 # A requirement with no copy inside the venv is installed with --ignore-installed,
 # as at creation above: otherwise pip counts the distro's copy as installed and a
@@ -78,24 +82,30 @@ fi
 #
 # Failure here is a warning, not a stop: the venv already holds what the app
 # needed yesterday, so being offline must not stop it starting (CL-0078).
-sync_ok=1
-local_pkgs=$("$VENV_DIR/bin/pip" list --local --format=freeze 2>/dev/null \
-             | cut -d= -f1 | tr 'A-Z_.' 'a-z--') || sync_ok=0
-missing=()
-while IFS= read -r req; do
-    name=$(printf '%s' "$req" | sed -E 's/[[:space:]<>=~!;[].*//' | tr 'A-Z_.' 'a-z--')
-    grep -qx -- "$name" <<<"$local_pkgs" || missing+=("$req")
-done < <(grep -Ev '^[[:space:]]*(#|$)' "$APP_DIR/requirements.txt")
-if [ "${#missing[@]}" -gt 0 ]; then
-    "$VENV_DIR/bin/pip" install --quiet --ignore-installed "${missing[@]}" || sync_ok=0
-fi
-if ! pip_out=$("$VENV_DIR/bin/pip" install --quiet --upgrade --upgrade-strategy eager \
-                   --retries 1 --timeout 10 -r "$APP_DIR/requirements.txt" 2>&1); then
-    printf '%s\n' "$pip_out" >&2
-    sync_ok=0
-fi
-if [ "$sync_ok" -eq 0 ]; then
-    echo "warning: could not update dependencies (offline?) -- starting with the ones already installed." >&2
+SYNC_STAMP="$VENV_DIR/.last-dependency-check"
+sync_key="$(date +%F) $(cat "$APP_DIR/requirements.txt" "$VENV_DIR/pyvenv.cfg" | cksum)"
+if [ "$(cat "$SYNC_STAMP" 2>/dev/null)" != "$sync_key" ]; then
+    sync_ok=1
+    local_pkgs=$("$VENV_DIR/bin/pip" list --local --format=freeze 2>/dev/null \
+                 | cut -d= -f1 | tr 'A-Z_.' 'a-z--') || sync_ok=0
+    missing=()
+    while IFS= read -r req; do
+        name=$(printf '%s' "$req" | sed -E 's/[[:space:]<>=~!;[].*//' | tr 'A-Z_.' 'a-z--')
+        grep -qx -- "$name" <<<"$local_pkgs" || missing+=("$req")
+    done < <(grep -Ev '^[[:space:]]*(#|$)' "$APP_DIR/requirements.txt")
+    if [ "${#missing[@]}" -gt 0 ]; then
+        "$VENV_DIR/bin/pip" install --quiet --ignore-installed "${missing[@]}" || sync_ok=0
+    fi
+    if ! pip_out=$("$VENV_DIR/bin/pip" install --quiet --upgrade --upgrade-strategy eager \
+                       --retries 1 --timeout 10 -r "$APP_DIR/requirements.txt" 2>&1); then
+        printf '%s\n' "$pip_out" >&2
+        sync_ok=0
+    fi
+    if [ "$sync_ok" -eq 0 ]; then
+        echo "warning: could not update dependencies (offline?) -- starting with the ones already installed." >&2
+    elif ! grep -q Retrying <<<"$pip_out"; then
+        printf '%s\n' "$sync_key" >"$SYNC_STAMP"
+    fi
 fi
 
 # Run the app. launcher.py owns the tray, and owns the only two browser-opens left:

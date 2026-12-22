@@ -193,6 +193,48 @@ class TestRebuildingTheVenv:
         assert (tmp_path / 'venv/marker').read_text() == 'old'
         assert not (tmp_path / 'venv.old').exists()
 
+    def _launches(self, folder: Path, pip: str, between=lambda: None) -> list[int]:
+        """Launch twice, with `between` run in the middle; how many times each
+        launch called pip. The first builds the venv, so it always does."""
+        log = folder / 'pip.log'
+        counts = []
+        (folder / 'today').write_text('2026-01-01\n')
+        self._script(folder / 'path/date', f'cat "{folder / "today"}"')
+        done = self._run(folder, old=None, pip=f'echo x >>"{log}"; {pip}')
+        for relaunch in (False, True):
+            if relaunch:
+                between()
+                log.write_text('')
+                done = subprocess.run(
+                    ['bash', str(folder / 'run.sh')], capture_output=True, text=True,
+                    timeout=30, check=False,
+                    env={'PATH': f'{folder / "path"}{os.pathsep}{os.environ["PATH"]}'})
+            assert 'started new' in done.stdout, done.stderr
+            counts.append(len(log.read_text().splitlines()))
+        assert counts[0] > 0
+        return counts
+
+    def test_a_second_launch_the_same_day_calls_no_pip(self, tmp_path):
+        """CL-0222."""
+        assert self._launches(tmp_path, 'exit 0')[1] == 0
+
+    @pytest.mark.parametrize('change', ['requirements', 'day'])
+    def test_a_change_brings_the_check_back(self, tmp_path, change):
+        def between() -> None:
+            if change == 'requirements':
+                (tmp_path / 'requirements.txt').write_text('flask\npystray\n')
+            else:
+                (tmp_path / 'today').write_text('2026-01-02\n')
+        assert self._launches(tmp_path, 'exit 0', between)[1] > 0
+
+    @pytest.mark.parametrize('pip', [
+        # Offline, pip warns and still succeeds.
+        'echo "WARNING: Retrying (Retry(total=0))" >&2',
+        'case "$*" in *--upgrade*) exit 1;; esac',
+    ], ids=['offline', 'failed'])
+    def test_a_check_that_did_not_work_is_tried_again(self, tmp_path, pip):
+        assert self._launches(tmp_path, pip)[1] > 0
+
     def test_a_failed_first_install_leaves_nothing_half_built(self, tmp_path):
         done = self._run(tmp_path, old=None, pip='exit 1')
         assert done.returncode == 1

@@ -180,9 +180,9 @@ AppKit), so:
   `run.sh` today pip-installs `requirements.txt` **only when the venv is first
   created** (the venv-creation block in `run.sh`); an existing from-source user who pulls this update
   would launch a venv with no `pystray` and silently get headless (§7). So the
-  run.sh change also moves the `pip install -r requirements.txt` to run on **every**
-  launch (idempotent — a small fixed startup cost of ~1–3 s while pip re-resolves,
-  no rebuild), so the from-source tray promise (§2.3) actually holds after an
+  run.sh change also moves the `pip install -r requirements.txt` to run on the
+  first launch of each day and after any change to `requirements.txt` (CL-0222;
+  idempotent — ~1–3 s while pip re-resolves, no rebuild), so the from-source tray promise (§2.3) actually holds after an
   upgrade — not only on a fresh venv. (This is the `run.sh` launch path, not the
   DESIGN.md §7.1 `python app.py` cold-start target, so that budget is untouched.)
 - The **already-running second-launch** check (`_port_is_serving` → open browser
@@ -404,7 +404,7 @@ regardless.
   the restructure makes stale: the project-layout entry describing `launcher.py` as
   the packaged entry point (it is now also the from-source entry and runs the
   tray), and the `run.sh` description ("creates a venv, installs dependencies,
-  launches the app, opens the browser" — it now installs on every launch and routes
+  launches the app, opens the browser" — it now installs on the first launch of each day and routes
   through `launcher.py`). Also check the adjacent `app.py` project-layout line —
   after the repoint both `app.py` and `launcher.py` are from-source entry points,
   so disambiguate the two if the wording now reads as one.

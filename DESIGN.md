@@ -86,8 +86,9 @@ features **and** security. Scope: runtime pip packages (`requirements.txt`), dev
 The `requirements.txt` constraints cap the **major** version, so an unreviewed
 breaking major cannot land silently; within that cap the newest release is
 always installed, and the cap is raised promptly once a new major is vetted.
-`run.sh` upgrades every requirement, and the libraries they pull in, on each
-launch, so an existing venv picks up security fixes too (CL-0136).
+`run.sh` upgrades every requirement, and the libraries they pull in, on the
+first launch of each day and whenever `requirements.txt` changes, so an existing
+venv picks up security fixes too (CL-0136, CL-0222).
 
 **On a `0.x` dependency the MINOR acts as the major.** `0.x` makes no stability
 promise across minors, so `pystray>=0.19,<0.20` is a correct major cap and not a
