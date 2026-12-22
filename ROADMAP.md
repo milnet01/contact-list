@@ -1282,7 +1282,7 @@ efficiency / coding standards every item must comply with.
   Kind: audit-fix.
   Source: review-2026-12-12 CC ruff E501 (A, B, C, E); 04.
 
-- 📋 [CL-0220] **Import is slow on big files: one commit per row.**
+- ✅ [CL-0220] **Import is slow on big files: one commit per row.**
   Review type: Codebase.
   models.py:1134 and routes/import_export.py:144 commit each row: 2000 rows
   took 4.54 s, so a 1 MiB CSV of ~15k rows would take ~35 s. Split between
@@ -1290,6 +1290,9 @@ efficiency / coding standards every item must comply with.
   one transaction with a savepoint per row. Proof test: perf, time 2000 rows
   before and after; import tests cover behaviour.
   Severity: other. Batch: PERF-1.
+  2026-12-22: shipped in 687d0a3. Commits took nearly all the time. Rows are
+  saved 500 per transaction, not one per file, so another save never waits
+  long. 2000 rows: about 6 s before, about 0.5 s after.
   **Layman:** Importing a large file takes much longer than it needs to.
   Kind: perf.
   Source: review-2026-12-12 RC-32 (models.py:1134); lane P1.
