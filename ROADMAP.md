@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: CL=294 -->
+<!-- ants-roadmap-id-high-water: CL=295 -->
 
 # Contact List — Roadmap
 
@@ -594,7 +594,7 @@ efficiency / coding standards every item must comply with.
   Kind: fix.
   Source: review-2026-12-12 RC-23 (config.py:243).
 
-- 📋 [CL-0171] **Two syncs at once create the same contacts twice on Google.**
+- ✅ [CL-0171] **Two syncs at once create the same contacts twice on Google.**
   Review type: Codebase.
   google_sync.py:241 has no lock and the create loop (:652-664) trusts a
   stale snapshot: a contact linked meanwhile was created again, its
@@ -602,11 +602,13 @@ efficiency / coding standards every item must comply with.
   sync is already running"); skip rows already linked. Proof test: a stale
   list sends no create; a second /sync/start is refused.
   Severity: bug. Batch: BUG-5.
+  Resolved (2026-12-22): a module lock refuses a second sync; linked
+  rows are skipped. Tests: tests/test_sync_robustness.py.
   **Layman:** Pressing Sync twice, or from two tabs, can put duplicate copies of your contacts into Google.
   Kind: fix.
   Source: review-2026-12-12 RC-13.
 
-- 📋 [CL-0172] **A company created in the app turns into a person after it syncs back from Google.**
+- ✅ [CL-0172] **A company created in the app turns into a person after it syncs back from Google.**
   Review type: Codebase.
   google_sync.py:543-548 pushes no organizations, and the classifier at :876
   sets individual when Google's echo has a name but no organization. Fix: in
@@ -614,11 +616,14 @@ efficiency / coding standards every item must comply with.
   organizations; record the rule in sync spec §6. Proof test: _upsert_person
   with a names-only person keeps a linked company as company.
   Severity: bug. Batch: BUG-5.
+  Resolved (2026-12-22): a linked company keeps its type unless Google
+  names an organization the app does not hold. Tests:
+  tests/test_sync_robustness.py.
   **Layman:** A company you add in the app becomes a person after the next Google sync.
   Kind: fix.
   Source: review-2026-12-12 RC-14; spec §6.
 
-- 📋 [CL-0173] **Deleting a contact while a sync runs brings it back, or crashes the sync.**
+- ✅ [CL-0173] **Deleting a contact while a sync runs brings it back, or crashes the sync.**
   Review type: Codebase.
   google_sync.py:639-645 sends a dirty row whose contact is gone to the
   update path: Google-wins re-inserted it; the no-time and get-error paths
@@ -626,11 +631,14 @@ efficiency / coding standards every item must comply with.
   and the baseline never saved. Fix: skip a dirty row with no current
   contact. Proof test: all three paths, no re-create and no exception.
   Severity: bug. Batch: BUG-5.
+  Resolved (2026-12-22): a contact gone since the start is skipped in
+  the pull and the push; one in-flight case is CL-0295. Tests:
+  tests/test_sync_robustness.py.
   **Layman:** Deleting a contact during a sync can bring it back or make the sync fail.
   Kind: fix.
   Source: review-2026-12-12 RC-25 (google_sync.py:707); verifier new case.
 
-- 📋 [CL-0174] **A slow server can overrun the 30-second photo download limit.**
+- ✅ [CL-0174] **A slow server can overrun the 30-second photo download limit.**
   Review type: Codebase.
   google_sync.py:784-787 checks the deadline only between resp.read() calls;
   a server sending a byte every 0.5 s blocked one read 6 s past a 1 s
@@ -638,11 +646,13 @@ efficiency / coding standards every item must comply with.
   socket reads, or shrink the socket timeout. Proof test: a local trickle
   server with a 1 s budget raises TimeoutError within about 1.5 s.
   Severity: bug. Batch: BUG-5.
+  Resolved (2026-12-22): the download uses read1, so the deadline is
+  checked per socket read. Tests: tests/test_sync_robustness.py.
   **Layman:** A slow photo download can stall a sync far longer than intended.
   Kind: fix.
   Source: review-2026-12-12 RC-25 (google_sync.py:787).
 
-- 📋 [CL-0175] **A long list of names in the sync report can make the report vanish.**
+- ✅ [CL-0175] **A long list of names in the sync report can make the report vanish.**
   Review type: Codebase.
   routes/sync.py:125-130 flashes every no_time_google name; 300 names made a
   5458-byte session cookie, past the 4093 browsers keep, so the report is
@@ -650,11 +660,13 @@ efficiency / coding standards every item must comply with.
   more" (full list to the log). Proof test: 300 names keep Set-Cookie under
   4093 bytes and the flash says "and 290 more".
   Severity: bug. Batch: BUG-5.
+  Resolved (2026-12-22): ten names at most, 40 characters each; the log
+  has them all. Tests: tests/test_sync_robustness.py.
   **Layman:** After a very large sync, the summary of what happened may not appear.
   Kind: fix.
   Source: review-2026-12-12 RC-25 (routes/sync.py:129).
 
-- 📋 [CL-0176] **A test sends a real request to Google's sign-out server on every run.**
+- ✅ [CL-0176] **A test sends a real request to Google's sign-out server on every run.**
   Review type: Test.
   tests/test_hardening.py:648 (disconnect during an outage) patches only
   Credentials.refresh, so the revoke reaches oauth2.googleapis.com. Fix:
@@ -662,6 +674,8 @@ efficiency / coding standards every item must comply with.
   test: a recording urlopen sees one revoke call; before the fix a socket
   guard sees a real lookup.
   Severity: bug. Batch: BUG-5.
+  Resolved (2026-12-22): the revoke call is patched and asserted. Tests:
+  tests/test_hardening.py.
   **Layman:** One test quietly contacts Google every time the tests run; it should stay on this computer.
   Kind: audit-fix.
   Source: review-2026-12-12 RT-01.
@@ -2000,6 +2014,19 @@ efficiency / coding standards every item must comply with.
   **Layman:** If you change a photo at the very moment a sync is updating the same person, your new photo can be lost.
   Kind: review-fix.
   Source: code-quality-review-2026-12-22 sibling review of BUG-4.
+
+- 📋 [CL-0295] **A contact deleted while it is being sent to Google comes back at the next sync.**
+  Review type: Codebase.
+  In google_sync._push_local_changes a contact deleted while createContact or
+  updateContact is in flight still exists on Google, whose next delta returns
+  it, and _upsert_person adds it again. The checks of CL-0173 run before the
+  write only. Fix: when the row is gone after the write, store the
+  resourceName, and have the next pull skip it once. Proof test: delete the
+  row inside createContact and updateContact; the next sync adds nothing.
+  Severity: bug.
+  **Layman:** If you delete someone at the very moment a sync is sending them to Google, they reappear after the next sync.
+  Kind: review-fix.
+  Source: code-quality-review-2026-12-22 sibling review of BUG-5.
 
 ## 1.1.1 — Correctness and hardening
 
