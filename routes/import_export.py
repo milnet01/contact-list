@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 import io
+import itertools
 import re
 import sqlite3
 from collections.abc import Iterable, Iterator
@@ -38,6 +39,7 @@ from models import (
     get_custom_fields,
     get_import_profile,
     import_contact,
+    import_transaction,
     sanitize_field_name,
     save_import_profile,
     unix_lines,
@@ -167,6 +169,11 @@ def _moved_warnings(
     return warnings
 
 
+# Rows imported per save. A save costs far more than a row, so one per row made a
+# large import slow; one for a whole file would keep other saves waiting (CL-0220).
+_ROWS_PER_SAVE = 500
+
+
 def _import_rows(
     db: sqlite3.Connection, rows: Iterable[tuple[dict, list[tuple[str, str]]]],
 ) -> dict:
@@ -183,25 +190,27 @@ def _import_rows(
     created = updated = refused = 0
     updated_names: list[str] = []
     warnings: list[str] = []
-    for fields, cfs in rows:
-        name = fields['name'] or '(unnamed)'
-        fields, cfs, moved = _check_email_phone(fields, cfs)
-        try:
-            cid, action, dropped = import_contact(db, fields, cfs)
-        except ValueError as exc:
-            refused += 1
-            warnings.append(f'{name[:40]}: {exc}')
-            continue
-        warnings.extend(f'{name[:40]}: {text}' for text in _moved_warnings(db, cid, moved))
-        if dropped:
-            warnings.append(
-                f'{name[:40]}: {dropped} custom field(s) past '
-                f'the limit of {MAX_CUSTOM_FIELDS} were dropped.')
-        if action == 'created':
-            created += 1
-        else:
-            updated += 1
-            updated_names.append(fields['name'])
+    for batch in itertools.batched(rows, _ROWS_PER_SAVE):
+        with import_transaction(db):
+            for fields, cfs in batch:
+                name = fields['name'] or '(unnamed)'
+                fields, cfs, moved = _check_email_phone(fields, cfs)
+                try:
+                    cid, action, dropped = import_contact(db, fields, cfs)
+                except ValueError as exc:
+                    refused += 1
+                    warnings.append(f'{name[:40]}: {exc}')
+                    continue
+                warnings.extend(f'{name[:40]}: {text}' for text in _moved_warnings(db, cid, moved))
+                if dropped:
+                    warnings.append(
+                        f'{name[:40]}: {dropped} custom field(s) past '
+                        f'the limit of {MAX_CUSTOM_FIELDS} were dropped.')
+                if action == 'created':
+                    created += 1
+                else:
+                    updated += 1
+                    updated_names.append(fields['name'])
     return {
         'created': created, 'updated': updated, 'updated_names': updated_names,
         'refused': refused, 'warnings': warnings,

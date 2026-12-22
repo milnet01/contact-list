@@ -191,12 +191,17 @@ unknown type value, counting the rows read as the default type. This satisfies
 `import_contact(db, fields: dict, custom_fields: list[tuple[str, str]]) ->
 tuple[int, str, int]` in `models.py`: takes a parsed dict (deliberately — the
 importer builds fields dynamically from the mapping, unlike `create_contact`'s
-flat kwargs), resolves the match (§2.5) and performs create-or-additive-update
-in one transaction opened with `BEGIN IMMEDIATE`, so two imports at once cannot
-both miss the match (CL-0149), and returns
+flat kwargs), resolves the match (§2.5), performs create-or-additive-update,
+and returns
 `(contact_id, 'created' | 'updated', dropped)`, `dropped` being the custom
 fields past `MAX_CUSTOM_FIELDS`.
 Reuses `_validate_contact_type` / `_validate_custom_field_names`.
+
+It runs inside the caller's `import_transaction(db)`, which opens with
+`BEGIN IMMEDIATE` so two imports at once cannot both miss the match (CL-0149).
+The route puts up to `_ROWS_PER_SAVE` rows in one transaction: a save per row is
+slow, and one for the whole file would keep other saves waiting (CL-0220). A
+refused row undoes only its own writes (a savepoint).
 
 ## 3. vCard import & export (CL-0023)
 
@@ -516,3 +521,4 @@ questions the current gate asks.
 | impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0144 to CL-0149 and CL-0151 amendment: §2.5 (name match only without an email, email and phone checks, field cap, type case and warnings), §2.7 (`BEGIN IMMEDIATE`, third return value), vCard values (`tel:`), §6 (form-field cap, 413 page), INV-2 (its exception). No invariant added or withdrawn. |
 | impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0152, CL-0153, CL-0156 and CL-0292 amendment: §2.5 (name match on `name_key`), vCard values (`ORG` parts, charset fallback, skipped cards). No invariant added or withdrawn. |
 | impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0159 and CL-0161 amendment to §4.3: values over a cap that a merged contact holds, and refused ids. No invariant added or withdrawn. |
+| impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0220 amendment to §2.7: rows are saved in batches, each batch one transaction. No invariant added or withdrawn. |

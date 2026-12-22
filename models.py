@@ -8,6 +8,7 @@ import re
 import sqlite3
 import unicodedata
 from collections.abc import Iterator, Sequence, Set
+from contextlib import contextmanager
 
 import phoneutil
 from config import VALID_CONTACT_TYPES, Config
@@ -1229,6 +1230,16 @@ def sanitize_field_name(raw: str) -> str:
     return ' '.join(cleaned.split())[:MAX_CF_NAME_LEN]
 
 
+@contextmanager
+def import_transaction(db: sqlite3.Connection) -> Iterator[None]:
+    """The transaction import_contact needs. It takes the write lock before any
+    lookup, or two imports running at once both find no match and both insert
+    (CL-0149). The caller keeps it short: any other save waits for it."""
+    with db:
+        db.execute('BEGIN IMMEDIATE')
+        yield
+
+
 def import_contact(
     db: sqlite3.Connection,
     fields: dict,
@@ -1240,7 +1251,11 @@ def import_contact(
     notes and adds only not-yet-present custom-field names — never overwrites
     (INV-1). Returns (contact_id, 'created' | 'updated', dropped), where dropped
     counts the new custom fields past MAX_CUSTOM_FIELDS. Takes a parsed dict
-    because the importer builds fields dynamically from the column mapping."""
+    because the importer builds fields dynamically from the column mapping.
+
+    Runs inside the caller's import_transaction. Without one it still saves the
+    row, but takes no lock before the lookup (CL-0149). A refused row
+    (ValueError) undoes its own writes only, so the caller may carry on."""
     contact_type = (fields.get('type') or '').strip() or 'individual'
     _validate_contact_type(contact_type)
     name = (fields.get('name') or '').strip()
@@ -1253,20 +1268,24 @@ def import_contact(
 
     # The custom fields are checked inside the transaction, once it is known
     # which will be written: a field dropped anyway must not refuse the row
-    # (CL-0291). A refusal there rolls everything back.
-    with db:
-        # Take the write lock before the lookup, or two imports running at once
-        # both find no match and both insert (CL-0149).
-        db.execute('BEGIN IMMEDIATE')
+    # (CL-0291).
+    db.execute('SAVEPOINT import_row')
+    try:
         match_id = _find_import_match(db, email, name)
         if match_id is None:
             kept = custom_fields[:MAX_CUSTOM_FIELDS]
             _validate_custom_field_names(kept)
-            return _insert_imported(
-                db, contact_type, name, email, phone, notes, kept
-            ), 'created', len(custom_fields) - len(kept)
-        dropped = _fill_existing(db, match_id, phone, notes, custom_fields)
-        return match_id, 'updated', dropped
+            contact_id = _insert_imported(db, contact_type, name, email, phone, notes, kept)
+            action, dropped = 'created', len(custom_fields) - len(kept)
+        else:
+            contact_id, action = match_id, 'updated'
+            dropped = _fill_existing(db, match_id, phone, notes, custom_fields)
+    except ValueError:
+        db.execute('ROLLBACK TO import_row')
+        db.execute('RELEASE import_row')
+        raise
+    db.execute('RELEASE import_row')
+    return contact_id, action, dropped
 
 
 def _find_import_match(
@@ -1305,8 +1324,8 @@ def _insert_imported(
     notes: str | None,
     custom_fields: list[tuple[str, str]],
 ) -> int:
-    """INSERT a new contact from an import row. Runs inside import_contact's
-    transaction. Writes no tags (an import carries none)."""
+    """INSERT a new contact from an import row. Runs inside the caller's
+    import_transaction. Writes no tags (an import carries none)."""
     cursor = db.execute(
         'INSERT INTO contacts (type, name, email, phone, notes) VALUES (?, ?, ?, ?, ?)',
         [contact_type, name, email, phone, notes],
@@ -1332,7 +1351,7 @@ def _fill_existing(
     existing value is blank (never overwrite), add only custom-field names it
     lacks, up to MAX_CUSTOM_FIELDS. Returns how many fields had no room. The
     email is never filled: a row with one matched on it. Runs inside
-    import_contact's transaction."""
+    the caller's import_transaction."""
     existing = db.execute(
         'SELECT name, phone, notes FROM contacts WHERE id = ?', [match_id]
     ).fetchone()

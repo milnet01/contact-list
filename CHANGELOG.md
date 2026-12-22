@@ -60,6 +60,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   They were built with 3.12. Python is built into the download, so there is
   nothing for you to install.
 
+- **Importing a large file is much faster.** (CL-0220)
+  The app saved after every contact. It now saves 500 at a time.
+
 ### Fixed
 
 - **A malformed form token now gives "Forbidden", not an error page.** (CL-0142)

@@ -11,6 +11,7 @@ import pytest
 
 import models
 from db import get_db
+from routes import import_export
 
 
 def _csrf(client) -> str:
@@ -21,6 +22,25 @@ def _csrf(client) -> str:
 
 def _upload(csv_bytes: bytes, filename: str = 'contacts.csv'):
     return {'file': (io.BytesIO(csv_bytes), filename)}
+
+
+def _trace_statements(monkeypatch) -> list[str]:
+    # Every connection db.get_db opens records its SQL here. PRAGMAs are
+    # connection setup, not export work, so they are left out.
+    import db as db_module
+    real_connect = db_module.sqlite3.connect
+    statements: list[str] = []
+
+    def connect(*args, **kwargs):
+        conn = real_connect(*args, **kwargs)
+        conn.set_trace_callback(
+            lambda sql: None if sql.lstrip().upper().startswith('PRAGMA')
+            else statements.append(sql)
+        )
+        return conn
+
+    monkeypatch.setattr(db_module.sqlite3, 'connect', connect)
+    return statements
 
 
 class TestImportUpload:
@@ -258,6 +278,33 @@ class TestImportFixes:
         self._apply(client, 'Name,Phone\nAlice,0821234567\n', 'name', 'phone')
         with app.app_context():
             assert models.list_contacts(get_db())[0][0]['phone'] == '+27 82 123 4567'
+
+    def test_rows_are_saved_in_batches(self, client, app, monkeypatch):
+        # CL-0220: a save costs far more than a row, so one per row was slow.
+        monkeypatch.setattr(import_export, '_ROWS_PER_SAVE', 2)
+        statements = _trace_statements(monkeypatch)
+        csv_text = 'Name\n' + ''.join(f'P{i}\n' for i in range(5))
+        assert self._apply(client, csv_text, 'name').status_code == 200
+        inserts = [i for i, sql in enumerate(statements)
+                   if sql.startswith('INSERT INTO contacts ')]
+        saves = statements[inserts[0]:inserts[-1]].count('COMMIT')
+        assert (len(inserts), saves) == (5, 2)
+        with app.app_context():
+            assert models.list_contacts(get_db())[1] == 5
+
+    def test_a_refused_row_leaves_the_rest_of_its_batch_saved(self, client, app):
+        # Bob's note is written before his field is found too long.
+        with app.app_context():
+            bob = models.create_contact(get_db(), 'individual', 'Bob')
+        too_long = 'x' * (models.MAX_CF_VALUE_LEN + 1)
+        resp = self._apply(
+            client, f'Name,Notes,Extra\nAlice,a,1\nBob,b,{too_long}\nCarol,c,3\n',
+            'name', 'notes', 'custom')
+        assert b'Bob: Custom field' in resp.data
+        with app.app_context():
+            db = get_db()
+            assert {c['name'] for c in models.list_contacts(db)[0]} == {'Alice', 'Bob', 'Carol'}
+            assert models.get_contact(db, bob)['notes'] is None
 
     def test_unknown_type_is_reported(self, client):
         # CL-0148
@@ -634,25 +681,6 @@ class TestExportStreaming:
     export used to run one custom-field query per contact (an N+1)."""
 
     @staticmethod
-    def _trace_statements(monkeypatch) -> list[str]:
-        # Every connection db.get_db opens records its SQL here. PRAGMAs are
-        # connection setup, not export work, so they are left out.
-        import db as db_module
-        real_connect = db_module.sqlite3.connect
-        statements: list[str] = []
-
-        def connect(*args, **kwargs):
-            conn = real_connect(*args, **kwargs)
-            conn.set_trace_callback(
-                lambda sql: None if sql.lstrip().upper().startswith('PRAGMA')
-                else statements.append(sql)
-            )
-            return conn
-
-        monkeypatch.setattr(db_module.sqlite3, 'connect', connect)
-        return statements
-
-    @staticmethod
     def _dispatch(app, url: str) -> list[bytes]:
         # The test client joins every body into one WSGI iterator, which hides
         # how the view produced it. Dispatch directly and keep the chunks the
@@ -681,7 +709,7 @@ class TestExportStreaming:
         with app.app_context():
             models.create_contact(get_db(), 'individual', 'Solo',
                                   custom_fields=[('Nickname', 'S')])
-        statements = self._trace_statements(monkeypatch)
+        statements = _trace_statements(monkeypatch)
         client.get('/contacts/export/vcard').get_data()
         one = len(statements)
 

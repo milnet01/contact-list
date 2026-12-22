@@ -85,8 +85,9 @@ class TestImportContact:
             with app.app_context():
                 conn = get_db()
                 start.wait(timeout=5)
-                actions.append(models.import_contact(
-                    conn, {'type': 'individual', 'name': 'Alice'}, [])[1])
+                with models.import_transaction(conn):
+                    actions.append(models.import_contact(
+                        conn, {'type': 'individual', 'name': 'Alice'}, [])[1])
 
         threads = [threading.Thread(target=run) for _ in range(2)]
         for t in threads:
