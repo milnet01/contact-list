@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
+PYTHONS = ('3.12', '3.13', '3.14', '3.15')     # ci.yml's matrix
 
 pytestmark = pytest.mark.skipif(sys.platform == 'win32', reason='bash scripts')
 
@@ -41,7 +42,7 @@ def repo(tmp_path):
     fake_python = ('if [ "$2" = venv ]; then mkdir -p "$3/bin"; '
                    'for t in python pip; do printf "#!/bin/sh\\n" > "$3/bin/$t"; '
                    'chmod +x "$3/bin/$t"; done; else echo fake; fi')
-    for version in ('3.12', '3.13', '3.14', '3.15'):
+    for version in PYTHONS:
         _script(tools / f'python{version}', fake_python)
     _script(tools / 'npm', 'exit 0')
     _script(tools / 'gh', 'echo success')
@@ -80,10 +81,10 @@ def test_an_inherited_pytest_addopts_does_not_reach_the_tests(repo):
     repo.commit()
     done = repo.run('./local-ci.sh', env={'PYTEST_ADDOPTS': '-k nothing'})
     assert done.returncode == 0, done.stdout + done.stderr
-    assert done.stdout.count('ADDOPTS=[') == 4     # three Pythons and the JS step
+    assert done.stdout.count('ADDOPTS=[') == len(PYTHONS) + 1     # and the JS step
     assert 'cache_dir=' in done.stdout
     python_legs = [line for line in done.stdout.splitlines() if 'cache_dir=' in line]
-    assert len(python_legs) == 3
+    assert len(python_legs) == len(PYTHONS)
     assert not any('nothing' in line for line in python_legs)
     assert 'Recorded a full pass' in done.stdout
 
