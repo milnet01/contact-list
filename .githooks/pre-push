@@ -27,7 +27,9 @@ input=$(cat)
 # pushed range. With neither, refuse: an unscanned push is the one thing this
 # hook may not wave through.
 if [ -x "$HOME/.claude/githooks/pre-push" ]; then
-    printf '%s\n' "$input" | "$HOME/.claude/githooks/pre-push" --secrets-only || exit 1
+    # Not a pipe: a scan that ends without reading it would break the pipe, and
+    # pipefail would refuse the push without a word (CL-0316).
+    "$HOME/.claude/githooks/pre-push" --secrets-only <<<"$input" || exit 1
 elif command -v gitleaks >/dev/null 2>&1; then
     while read -r _l local_sha _r remote_sha; do
         { [ -z "${local_sha:-}" ] || [ "$local_sha" = "$Z40" ]; } && continue

@@ -102,6 +102,21 @@ def test_code_renamed_to_a_document_still_runs_the_checks(repo, new_name):
     assert 'CHECKS RAN' in done.stdout, done.stdout + done.stderr
 
 
+def test_a_secret_scan_that_ignores_its_input_does_not_refuse_the_push(repo):
+    """CL-0316: a pipe to the scan broke when the scan ended first, and the hook
+    then refused the push without a word. More input than a pipe holds makes
+    that certain, not a matter of timing."""
+    _script(repo.path / 'local-ci.sh', 'echo "CHECKS RAN"')
+    before = repo.commit()
+    (repo.path / 'code.py').write_text('changed\n')
+    after = repo.commit()
+    deleted_branch = f'(delete) {"0" * 40} refs/heads/old {before}\n'
+    done = repo.run('.githooks/pre-push', 'origin', 'url',
+                    input=deleted_branch * 1000
+                    + f'refs/heads/main {after} refs/heads/main {before}\n')
+    assert 'CHECKS RAN' in done.stdout, (done.returncode, done.stderr)
+
+
 @pytest.mark.parametrize('signal_name', ['TERM', 'HUP'])
 def test_stopping_the_checks_leaves_their_caller_running(repo, signal_name):
     """CL-0184: and it stops the tools it started."""

@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: CL=315 -->
+<!-- ants-roadmap-id-high-water: CL=316 -->
 
 # Contact List — Roadmap
 
@@ -4564,6 +4564,15 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   **Layman:** After certain tests run, pressing Ctrl-C no longer stops the test run.
   Kind: fix.
   Source: found-while-working CL-0127, 2026-11-15.
+
+- ✅ [CL-0316] **A push can be refused without a word when the secret scan ends before reading its input.**
+  The pre-push hook piped the pushed refs to the secret scan. A scan that ended
+  without reading them broke the pipe, and pipefail made the hook exit 1 with no
+  message. Seen once in the 3.14 leg of a gate on a loaded machine. Resolved
+  (2026-12-22): the refs go in as a here-string.
+  **Layman:** On a busy computer, sending code to GitHub could fail for no visible reason.
+  Kind: fix.
+  Source: in-session-2026-12-22 (gate failure).
 
 ## Efficiency & Refactoring
 
