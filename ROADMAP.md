@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: CL=316 -->
+<!-- ants-roadmap-id-high-water: CL=317 -->
 
 # Contact List — Roadmap
 
@@ -4581,6 +4581,16 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   **Layman:** On a busy computer, sending code to GitHub could fail for no visible reason.
   Kind: fix.
   Source: in-session-2026-12-22 (gate failure).
+
+- 📋 [CL-0317] **The Google Sync setup page leaves out steps that the README now has.**
+  templates/sync.html, the Setup Required card, does not mention: choosing the
+  Personal user type (or External plus a test user, whose sign-in Google ends
+  after seven days), renaming the download to credentials.json, or the
+  Windows and macOS folder. Fix: match the README's Google Contacts sync
+  steps, or link to them.
+  **Layman:** The app's own Google setup steps miss a few things, so connecting can fail or stop working after a week.
+  Kind: fix.
+  Source: in-session-2026-12-22 (README check).
 
 ## Efficiency & Refactoring
 
