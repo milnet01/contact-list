@@ -1332,7 +1332,7 @@ efficiency / coding standards every item must comply with.
   Kind: perf.
   Source: review-2026-12-12 RC-31; perf P1 (run.sh:54).
 
-- 📋 [CL-0223] **Card view forces a page reflow for every card.**
+- ✅ [CL-0223] **Card view forces a page reflow for every card.**
   Review type: Codebase.
   static/app.js:395-404 reads each card's height then writes its position in
   one loop: 200 cards took 162-208 ms; reading all first then writing took
@@ -1340,6 +1340,8 @@ efficiency / coding standards every item must comply with.
   Duplicates tbodies. Proof test: refactor; harness asserts card positions
   unchanged.
   Severity: other. Batch: PERF-1.
+  Resolved (2026-12-22): sizes are read for every card and group before
+  any is placed.
   **Layman:** Card view lays out more slowly than it needs to.
   Kind: perf.
   Source: review-2026-12-12 RC-30; RC-F/P2 (app.js:399).
@@ -4582,12 +4584,14 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Kind: fix.
   Source: in-session-2026-12-22 (gate failure).
 
-- 📋 [CL-0317] **The Google Sync setup page leaves out steps that the README now has.**
+- ✅ [CL-0317] **The Google Sync setup page leaves out steps that the README now has.**
   templates/sync.html, the Setup Required card, does not mention: choosing the
   Personal user type (or External plus a test user, whose sign-in Google ends
   after seven days), renaming the download to credentials.json, or the
   Windows and macOS folder. Fix: match the README's Google Contacts sync
   steps, or link to them.
+  Resolved (2026-12-22): the page has the README's steps and shows the
+  real folder.
   **Layman:** The app's own Google setup steps miss a few things, so connecting can fail or stop working after a week.
   Kind: fix.
   Source: in-session-2026-12-22 (README check).
