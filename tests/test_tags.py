@@ -18,32 +18,6 @@ from app import create_app
 from db import get_db
 
 
-@pytest.fixture()
-def app(tmp_path):
-    db_path = str(tmp_path / 'test.db')
-    gcreds = tmp_path / 'gcreds'
-    app = create_app({
-        'TESTING': True,
-        'DATABASE': db_path,
-        'SECRET_KEY': 'test-secret',
-        'GOOGLE_CREDENTIALS_DIR': str(gcreds),
-        'GOOGLE_CREDENTIALS_FILE': str(gcreds / 'creds.json'),
-        'GOOGLE_TOKEN_FILE': str(gcreds / 'token.json'),
-    })
-    yield app
-
-
-@pytest.fixture()
-def db(app):
-    with app.app_context():
-        yield get_db()
-
-
-@pytest.fixture()
-def client(app):
-    return app.test_client()
-
-
 def _get_csrf(client) -> str:
     client.get('/contacts/new')
     with client.session_transaction() as sess:
@@ -299,21 +273,25 @@ class TestDeleteGC:
 # --- Routes: round-trip + filter preservation (INV-7) ------------------------
 
 class TestTagRoutes:
-    def test_create_and_update_round_trip(self, client, db):
-        token = _get_csrf(client)
+    def _create_tagged(self, client, db) -> int:
         client.post('/contacts', data={
-            '_csrf_token': token, 'type': 'individual', 'name': 'Tagged',
+            '_csrf_token': _get_csrf(client), 'type': 'individual', 'name': 'Tagged',
             'tags': 'alpha, beta',
         }, follow_redirects=True)
-        cid = db.execute("SELECT id FROM contacts WHERE name = 'Tagged'").fetchone()['id']
+        return db.execute("SELECT id FROM contacts WHERE name = 'Tagged'").fetchone()['id']
+
+    def test_create_stores_the_tags(self, client, db):
+        cid = self._create_tagged(client, db)
         assert models.get_contact_tags(db, cid) == ['alpha', 'beta']
 
+    def test_update_replaces_the_tags_and_drops_unused_ones(self, client, db):
+        cid = self._create_tagged(client, db)
         client.post(f'/contacts/{cid}', data={
-            '_csrf_token': token, 'type': 'individual', 'name': 'Tagged',
+            '_csrf_token': _get_csrf(client), 'type': 'individual', 'name': 'Tagged',
             'tags': 'beta, gamma',
         }, follow_redirects=True)
         assert models.get_contact_tags(db, cid) == ['beta', 'gamma']
-        assert all(t['name'] != 'alpha' for t in models.get_all_tags(db))  # GC'd
+        assert [t['name'] for t in models.get_all_tags(db)] == ['beta', 'gamma']
 
     def test_error_rerender_echoes_tags(self, client):
         token = _get_csrf(client)

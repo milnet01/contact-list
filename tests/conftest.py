@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import signal
 from collections.abc import Iterator
+from types import SimpleNamespace
 
 import pytest
 
@@ -57,3 +58,67 @@ def _restore_signal_handlers() -> Iterator[None]:
     yield
     for sig, handler in saved.items():
         signal.signal(sig, handler)
+
+
+@pytest.fixture()
+def app(tmp_path):
+    """The real app on an empty database, with every path under tmp_path."""
+    from app import create_app  # config reads the variables set above
+    gcreds = tmp_path / 'gcreds'
+    return create_app({
+        'TESTING': True,
+        'DATABASE': str(tmp_path / 'test.db'),
+        'SECRET_KEY': 'test-secret',
+        'GOOGLE_CREDENTIALS_DIR': str(gcreds),
+        'GOOGLE_CREDENTIALS_FILE': str(gcreds / 'creds.json'),
+        'GOOGLE_TOKEN_FILE': str(gcreds / 'token.json'),
+    })
+
+
+@pytest.fixture()
+def db(app):
+    from db import get_db
+    with app.app_context():
+        yield get_db()
+
+
+@pytest.fixture()
+def client(app):
+    return app.test_client()
+
+
+class FakeServer:
+    """Stands in for the Werkzeug server: binds nothing and stops at once, as
+    the real one does after a signal's shutdown()."""
+
+    def serve_forever(self) -> None:
+        pass
+
+    def shutdown(self) -> None:
+        pass
+
+
+@pytest.fixture()
+def fake_start(monkeypatch) -> SimpleNamespace:
+    """Lets launcher.main() run its whole start with no socket, real app, tray
+    or browser. ``bound`` is what make_server was given and ``opened`` the pages
+    main() opened. Set ``server`` to use another stand-in; patch tray.run_tray
+    for any tray but one the user quits at once."""
+    import werkzeug.serving
+
+    import app as app_module
+    import launcher
+    import tray
+
+    start = SimpleNamespace(server=FakeServer(), bound={}, opened=[])
+
+    def make_server(host, port, app, **kwargs):
+        start.bound.update(host=host, port=port, **kwargs)
+        return start.server
+
+    monkeypatch.setattr(launcher, '_port_is_serving', lambda host, port, **kw: False)
+    monkeypatch.setattr(launcher, 'open_url', start.opened.append)
+    monkeypatch.setattr(app_module, 'create_app', lambda: object())
+    monkeypatch.setattr(werkzeug.serving, 'make_server', make_server)
+    monkeypatch.setattr(tray, 'run_tray', lambda server, port, stopper: None)
+    return start

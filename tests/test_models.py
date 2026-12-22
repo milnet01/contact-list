@@ -9,28 +9,6 @@ from app import create_app
 from db import get_db
 
 
-@pytest.fixture()
-def app(tmp_path):
-    db_path = str(tmp_path / 'test.db')
-    gcreds = tmp_path / 'gcreds'
-    app = create_app({
-        'TESTING': True,
-        'DATABASE': db_path,
-        'SECRET_KEY': 'test',
-        'GOOGLE_CREDENTIALS_DIR': str(gcreds),
-        'GOOGLE_CREDENTIALS_FILE': str(gcreds / 'creds.json'),
-        'GOOGLE_TOKEN_FILE': str(gcreds / 'token.json'),
-    })
-    yield app
-
-
-@pytest.fixture()
-def db(app):
-    with app.app_context():
-        conn = get_db()
-        yield conn
-
-
 class TestCreateContact:
     def test_basic(self, db):
         cid = models.create_contact(db, 'individual', 'Alice', 'a@b.com', '555-1234')
@@ -109,6 +87,18 @@ class TestListContacts:
         assert total == 1
         assert results[0]['id'] == cid
 
+    def test_what_a_contact_holds_does_not_inflate_the_total(self, db):
+        # Favourites spec INV-3, and the same for photos, edits, tags and fields:
+        # a JOIN would list a contact once per row it has there.
+        cid = models.create_contact(
+            db, 'individual', 'Alice', custom_fields=[('A', '1'), ('B', '2')], tags=['x', 'y'])
+        models.set_contact_photo(db, cid, 'png')
+        models.set_favourite(db, cid, True)
+        models.create_contact(db, 'individual', 'Bob')
+        rows, total = models.list_contacts(db)
+        assert total == 2
+        assert sorted(r['name'] for r in rows) == ['Alice', 'Bob']
+
     def test_filter_type(self, db):
         models.create_contact(db, 'individual', 'Alice')
         models.create_contact(db, 'company', 'Acme')
@@ -131,16 +121,23 @@ class TestListContacts:
 class TestPerPageCeiling:
     """The ceiling is Config.MAX_CONTACTS_PER_PAGE everywhere it is applied."""
 
-    def test_list_contacts_and_the_route_follow_the_constant(self, app, db, monkeypatch):
+    @pytest.fixture(autouse=True)
+    def _five_contacts_and_a_ceiling_of_three(self, db, monkeypatch):
         import config
         monkeypatch.setattr(config.Config, 'MAX_CONTACTS_PER_PAGE', 3)
         for i in range(5):
             models.create_contact(db, 'individual', f'Person {i}')
+
+    def test_list_contacts_follows_it(self, db):
         rows, _total = models.list_contacts(db, per_page=50)
         assert len(rows) == 3
-        html = app.test_client().get('/contacts?per_page=50').data
+
+    def test_the_contact_list_page_follows_it(self, client):
+        html = client.get('/contacts?per_page=50').data
         assert b'Person 2' in html and b'Person 3' not in html
-        assert b'max="3"' in app.test_client().get('/settings').data
+
+    def test_the_settings_page_offers_no_more(self, client):
+        assert b'max="3"' in client.get('/settings').data
 
 
 class TestUpdateContact:
@@ -192,12 +189,14 @@ class TestValidFieldName:
         assert not models.valid_field_name('field<script>')
         assert not models.valid_field_name('field;DROP')
 
-    def test_trailing_newline_rejected(self, db):
+    def test_trailing_newline_rejected(self):
         # `$` also matches before a final newline, so a `.match` with `^...$`
         # accepted 'abc\n'. The vCard export writes the name raw into an
         # X-LABEL parameter, where that newline ends the property early and
         # can start a forged one (found while gating DESIGN §6.4).
         assert not models.valid_field_name('abc\n')
+
+    def test_a_contact_with_a_trailing_newline_name_is_refused(self, db):
         with pytest.raises(ValueError):
             models.create_contact(db, 'individual', 'Nl', custom_fields=[('abc\n', 'v')])
 
@@ -315,17 +314,6 @@ class TestExportContacts:
         assert rows[1]['notes'] == 'Test note'
 
 
-class TestCountContacts:
-    def test_count(self, db):
-        models.create_contact(db, 'individual', 'Alice')
-        models.create_contact(db, 'company', 'Acme')
-        # list_contacts returns (rows, total); the total honours the same
-        # filters the old count_contacts() helper reported (removed as dead
-        # code once every caller moved to list_contacts's total — CL-0017).
-        assert models.list_contacts(db)[1] == 2
-        assert models.list_contacts(db, contact_type='company')[1] == 1
-
-
 class TestContactTypeGuard:
     def test_create_rejects_bad_type(self, db):
         import pytest
@@ -337,10 +325,6 @@ class TestContactTypeGuard:
         cid = models.create_contact(db, 'individual', 'Alice')
         with pytest.raises(ValueError, match='Invalid contact type'):
             models.update_contact(db, cid, 'alien', 'Alice')
-
-    def test_valid_types_accepted(self, db):
-        assert models.create_contact(db, 'individual', 'Alice') is not None
-        assert models.create_contact(db, 'company', 'Acme') is not None
 
 
 class TestPhoneNormalizedDuplicates:
@@ -541,9 +525,7 @@ class TestContactPhotos:
         with_photo = models.create_contact(db, 'individual', 'Alice')
         models.create_contact(db, 'individual', 'Bob')
         models.set_contact_photo(db, with_photo, 'png')
-        results, total = models.list_contacts(db)
-        # has_photo is 1 only for the contact with a photo row; total not inflated.
-        assert total == 2
+        results, _total = models.list_contacts(db)
         by_id = {r['id']: r['has_photo'] for r in results}
         assert by_id[with_photo] == 1
         assert all(v == 0 for k, v in by_id.items() if k != with_photo)
@@ -697,12 +679,6 @@ class TestEditedAt:
         row = next(r for r in rows if r['id'] == cid)
         assert row['edited_at'] is not None
 
-    def test_edited_at_does_not_inflate_total(self, db):
-        models.create_contact(db, 'individual', 'Alice')
-        models.create_contact(db, 'individual', 'Bob')
-        _, total = models.list_contacts(db)
-        assert total == 2
-
 
 class TestFavourites:
     """CL-0039 favourite / pinned contacts."""
@@ -774,13 +750,6 @@ class TestFavourites:
         assert 'Acme' not in names
         assert names == ['Bob']
         assert total == 1
-
-    def test_favourite_does_not_inflate_total(self, db):  # INV-3
-        cid = models.create_contact(db, 'individual', 'Alice')
-        models.create_contact(db, 'individual', 'Bob')
-        models.set_favourite(db, cid, True)
-        _, total = models.list_contacts(db)
-        assert total == 2
 
     def test_cascade_on_contact_delete(self, db):  # INV-4
         cid = models.create_contact(db, 'individual', 'Alice')
@@ -958,8 +927,13 @@ class TestLookupKeys:
 
         assert settings_mod.update_settings(db, {'phone_region': 'US'}) == []
 
-        # Re-derived under US, so the differently-typed same number now matches.
         assert self._keys(db, cid)['phone_key'] == '+12025550123'
+
+    def test_duplicates_are_found_under_a_changed_phone_region(self, db):
+        import settings as settings_mod
+        models.create_contact(db, 'individual', 'Alice', phone='2025550123')
+        assert settings_mod.update_settings(db, {'phone_region': 'US'}) == []
+        # The same number typed another way.
         warnings = models.find_duplicates(db, 'Bob', '+1 202-555-0123')
         assert any('already used by "Alice"' in w for w in warnings)
 

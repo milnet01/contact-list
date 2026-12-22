@@ -536,7 +536,7 @@ fatal, and only at build time.
   `launcher.py::main`'s fallback logs with `exc_info=True`, so from source the
   traceback reaches stderr and when frozen it reaches
   `~/.config/contact-list/contact-list.log`. That is diagnostic output, not a crash.
-  *Test:* `python -m pytest tests/test_packaging.py::test_launcher_falls_back_to_headless_when_tray_fails -q`
+  *Test:* `python -m pytest tests/test_launcher_no_autoopen.py::test_tray_failure_opens_browser -q`
   → `1 passed`.
   *Breaks when:* the tray import is hoisted out of the `try` in `launcher.py::main`,
   or the pre-flight of §4.3 is copied into the runtime path — it belongs to the
@@ -713,7 +713,7 @@ The per-launch `pip install` stays a no-op, measured at 0.68 s.
 | INV-4 | `tests/test_launcher_no_autoopen.py::test_start_with_working_tray_opens_no_browser` |
 | INV-5 | `tests/test_packaging.py::test_launcher_single_instance_opens_browser` + `tests/test_port.py::test_busy_port_with_explicit_port_fails_without_a_browser` |
 | INV-6 | **nothing automated** — the AppImage build is not run in the test suite; the §4.3 pre-flight is itself the mechanical catcher at build time |
-| INV-7 | `tests/test_packaging.py::test_launcher_falls_back_to_headless_when_tray_fails` |
+| INV-7 | `tests/test_launcher_no_autoopen.py::test_tray_failure_opens_browser` |
 | INV-8 | `tests/test_launcher_no_autoopen.py::test_tray_failure_opens_browser` |
 | INV-9 | `tests/test_launcher_no_autoopen.py::test_managed_start_opens_no_browser`, `tests/test_launch_failures.py::test_a_managed_start_on_a_busy_port_opens_no_browser` |
 
@@ -772,3 +772,4 @@ return — fails the suite instead of shipping.
 | 2 | 2026-08-06 | 2 | 2 | 3 | 5 | 8 | All 18 verified, 0 unverified. 17 fixed; 1 surfaced to the user as a design decision and answered, becoming decision 6 + INV-8 + INV-9. Dimensions: dim 2×5, dim 4×4, dim 5×3, dim 10×3, dim 15×2, dim 7×1. Origin split: ~10 fix collateral from loop 1, ~8 draft defects. The decisive finding was **not a doc defect**: with the auto-open gone, a frozen windowed build whose tray fails has no icon, no tab and no visible URL (`_emit` writes nothing when `console=False`), i.e. an unreachable running app — the user chose to keep the open as a tray-failure fallback. That answer also removed the daemon thread entirely, dissolving loop 1's swallowed-assertion and race problems. Also corrected: §4.3's probe omitted `DBus`/`Gio` (the very typelibs CL-0052 shipped commit `3c817fc` for, and the one named in the error string INV-6 forbids), §1 applied the distro prerequisite to downloaded releases against `DESIGN.md` §3, INV-1 tested Ayatana-only while §4.3 accepted either indicator, and `test_launcher_falls_back_to_headless_when_tray_fails` would have launched a real browser on every suite run. Orchestrator error recorded: the loop-2 packet carried a stale 377-line count (the doc was 503), which both lanes flagged. |
 | 1 | 2026-08-06 | 2 | 1 | 6 | 8 | 10 | All 25 verified, 0 unverified, all fixed. Dimensions: dim 2×6, dim 6×6, dim 4×4, dim 7×4, dim 5×2, dim 9×1, dim 10×1, dim 15×1. Two of the draft's own prescriptions were executed and found wrong: the §4.3 pre-flight checked `AyatanaAppIndicator3` only, but `pystray._appindicator` probes `AppIndicator3` first (would have failed a working host); and §4.1's rebuild guard missed a venv orphaned by a system-Python upgrade, which §6 wrongly called handled. Also corrected: an `INV-3`/`INV-6` label collision with borrowed invariants, INV-4's test contract omitting the `tray.run_tray` stub (would hang on exactly the machines this change creates), INV-4's pre-fix red run being vacuous, INV-7 claiming "no traceback" against `exc_info=True`, and a resource figure wrong by 6× (400 KB → measured 2.5 MB). |
 | impl | 2026-12-22 | 0 | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0179 amendment to INV-5 (a managed hand-off opens nothing, as INV-9 says) and CL-0180 amendment to INV-3 (the old venv is kept until the new one is ready); §11 names their tests. |
+| impl | 2026-12-22 | 0 | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0209 removed two repeated tests that §7 still lists as they stood on 2026-08-06: `test_launcher_falls_back_to_headless_when_tray_fails` (INV-7 now names INV-8's test, which makes the same checks) and `test_lwsm_managed_skips_the_tray` (INV-9's test covers it). |

@@ -8,7 +8,6 @@ import html
 import pytest
 
 import models
-from app import create_app
 from db import get_db
 from routes.contacts import selected_ids, validate_core_fields
 
@@ -17,22 +16,9 @@ LONG_NOTES = 'line\n' * (models.MAX_NOTES_LEN // 4)
 
 
 @pytest.fixture()
-def app(tmp_path):
-    gcreds = tmp_path / 'gcreds'
-    return create_app({
-        'TESTING': True,
-        'PROPAGATE_EXCEPTIONS': False,   # a crash is a 500 response, as for a user
-        'DATABASE': str(tmp_path / 'test.db'),
-        'SECRET_KEY': 'test-secret',
-        'GOOGLE_CREDENTIALS_DIR': str(gcreds),
-        'GOOGLE_CREDENTIALS_FILE': str(gcreds / 'creds.json'),
-        'GOOGLE_TOKEN_FILE': str(gcreds / 'token.json'),
-    })
-
-
-@pytest.fixture()
-def client(app):
-    return app.test_client()
+def app(app):
+    app.config['PROPAGATE_EXCEPTIONS'] = False   # a crash is a 500 response, as for a user
+    return app
 
 
 def _post(client, url: str, follow: bool = False, **fields):

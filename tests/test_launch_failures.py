@@ -16,7 +16,6 @@ from types import SimpleNamespace
 import pytest
 import werkzeug.serving
 
-import app as app_module
 import launcher
 import tray
 
@@ -108,13 +107,11 @@ def test_a_linux_icon_that_cannot_be_drawn_is_reported(monkeypatch, drawn):
         tray.run_tray(SimpleNamespace(shutdown=lambda: None), 5002, tray.TrayStopper())
 
 
-def test_a_port_taken_at_the_last_moment_is_logged(monkeypatch, caplog):
+def test_a_port_taken_at_the_last_moment_is_logged(monkeypatch, caplog, fake_start):
     """CL-0178: werkzeug answers a taken port with SystemExit, not an Exception."""
     def taken(*args, **kwargs):
         raise SystemExit(1)
 
-    monkeypatch.setattr(launcher, '_port_is_serving', lambda host, port, **kw: False)
-    monkeypatch.setattr(app_module, 'create_app', lambda: object())
     monkeypatch.setattr(werkzeug.serving, 'make_server', taken)
     assert launcher.main() == 1
     assert 'Server startup failed' in caplog.text

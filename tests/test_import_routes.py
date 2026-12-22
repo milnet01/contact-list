@@ -10,28 +10,7 @@ import re
 import pytest
 
 import models
-from app import create_app
 from db import get_db
-
-
-@pytest.fixture()
-def app(tmp_path):
-    db_path = str(tmp_path / 'test.db')
-    gcreds = tmp_path / 'gcreds'
-    app = create_app({
-        'TESTING': True,
-        'DATABASE': db_path,
-        'SECRET_KEY': 'test-secret',
-        'GOOGLE_CREDENTIALS_DIR': str(gcreds),
-        'GOOGLE_CREDENTIALS_FILE': str(gcreds / 'creds.json'),
-        'GOOGLE_TOKEN_FILE': str(gcreds / 'token.json'),
-    })
-    yield app
-
-
-@pytest.fixture()
-def client(app):
-    return app.test_client()
 
 
 def _csrf(client) -> str:
@@ -105,26 +84,14 @@ class TestImportUpload:
                            content_type='multipart/form-data')
         assert resp.status_code == 413
 
-    def test_oversize_decoded_body_flashed(self, client):
-        token = _csrf(client)
-        big = b'Name\n' + (b'x' * (1024 * 1024 + 10))
-        data = _upload(big)
-        data['_csrf_token'] = token
-        resp = client.post('/contacts/import', data=data,
-                           content_type='multipart/form-data',
-                           follow_redirects=True)
-        assert b'too large' in resp.data.lower()
-
-
-    def test_oversize_message_names_the_configured_limit(self, client, app):
-        app.config['MAX_IMPORT_BYTES'] = 2 * 1024 * 1024
-        token = _csrf(client)
-        data = _upload(b'Name\n' + b'x' * (2 * 1024 * 1024 + 10))
-        data['_csrf_token'] = token
-        resp = client.post('/contacts/import', data=data,
-                           content_type='multipart/form-data',
-                           follow_redirects=True)
-        assert b'limit 2 MB' in resp.data
+    @pytest.mark.parametrize('configured_mb', [None, 2])
+    def test_oversize_file_is_refused_naming_the_limit(self, client, app, configured_mb):
+        if configured_mb is not None:
+            app.config['MAX_IMPORT_BYTES'] = configured_mb * 1024 * 1024
+        limit = configured_mb or 1      # Config's own limit
+        page = self._refused(client, app, b'Name\n' + b'x' * (limit * 1024 * 1024),
+                             'contacts.csv')
+        assert f'too large to import (limit {limit} MB)'.encode() in page
 
 
 class TestImportApply:

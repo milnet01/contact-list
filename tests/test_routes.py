@@ -5,28 +5,8 @@ import re
 
 import pytest
 
-from app import create_app
+import google_sync
 from config import APP_VERSION
-
-
-@pytest.fixture()
-def app(tmp_path):
-    db_path = str(tmp_path / 'test.db')
-    gcreds = tmp_path / 'gcreds'
-    app = create_app({
-        'TESTING': True,
-        'DATABASE': db_path,
-        'SECRET_KEY': 'test-secret',
-        'GOOGLE_CREDENTIALS_DIR': str(gcreds),
-        'GOOGLE_CREDENTIALS_FILE': str(gcreds / 'creds.json'),
-        'GOOGLE_TOKEN_FILE': str(gcreds / 'token.json'),
-    })
-    yield app
-
-
-@pytest.fixture()
-def client(app):
-    return app.test_client()
 
 
 def _get_csrf(client) -> str:
@@ -404,19 +384,25 @@ class TestBulkDelete:
         from routes.contacts import selected_ids
         assert selected_ids(['7', '9' * 5000, '99999999999999999999', '8']) == [7, 8]
 
-    def test_bulk_delete_and_merge_ignore_a_huge_selected_value(self, client):
+    def test_bulk_delete_ignores_a_huge_selected_value(self, client):
         token = _get_csrf(client)
         client.post('/contacts', data={
             '_csrf_token': token, 'type': 'individual', 'name': 'Alice',
         })
-        huge = '9' * 5000
         resp = client.post('/contacts/bulk-delete', data={
-            '_csrf_token': token, 'selected': ['1', huge]}, follow_redirects=True)
+            '_csrf_token': token, 'selected': ['1', '9' * 5000]}, follow_redirects=True)
         assert resp.status_code == 200
         assert b'Deleted 1 contact' in resp.data
+
+    def test_merge_ignores_a_huge_selected_value(self, client):
+        token = _get_csrf(client)
+        client.post('/contacts', data={
+            '_csrf_token': token, 'type': 'individual', 'name': 'Alice',
+        })
         resp = client.post('/contacts/merge', data={
-            '_csrf_token': token, 'selected': [huge]}, follow_redirects=True)
+            '_csrf_token': token, 'selected': ['1', '9' * 5000]}, follow_redirects=True)
         assert resp.status_code == 200
+        assert b'Select at least two contacts to merge' in resp.data
 
     def test_bulk_delete_empty(self, client):
         token = _get_csrf(client)
@@ -1038,3 +1024,40 @@ def test_a_very_long_search_does_not_crash(client):
     # compare it with.
     _create_contact(client, _get_csrf(client))
     assert client.get('/contacts?q=' + 'x' * 60_000).status_code == 200
+
+
+class TestSyncFailedMessageShowsWhatWasDone:
+    """CL-0116: a sync that stops part-way still reports what it committed."""
+
+    def _start(self, app, monkeypatch, result):
+        monkeypatch.setattr(google_sync, 'sync_contacts', lambda *a: result)
+        client = app.test_client()
+        client.get('/contacts/new')  # a page with a form issues the token
+        with client.session_transaction() as sess:
+            token = sess['_csrf_token']
+        client.post('/sync/start', data={'_csrf_token': token})
+        with client.session_transaction() as sess:
+            return sess['_flashes']
+
+    def test_counts_before_the_error_are_shown(self, app, monkeypatch):
+        result = google_sync.SyncResult(
+            pulled=12, created=3, error=google_sync._SCOPE_DENIED_MESSAGE)
+        flashes = self._start(app, monkeypatch, result)
+        assert flashes == [('error',
+                            'Sync failed: Google needs the write permission — '
+                            'reconnect. Before it stopped: 12 imported from '
+                            'Google, 3 created on Google.')]
+
+    def test_contacts_given_googles_copy_are_named(self, app, monkeypatch):
+        # CL-0126: a lost edit is named, so the user can redo it (spec §7).
+        result = google_sync.SyncResult(
+            pulled=1, push_no_time=2, no_time_google=['Lee', 'Ann'])
+        flashes = self._start(app, monkeypatch, result)
+        assert len(flashes) == 1 and flashes[0][0] == 'success'
+        assert ("Google's copy was kept for Lee, Ann, since Google gave no "
+                "edit time; redo those edits") in flashes[0][1]
+
+    def test_an_error_with_nothing_done_says_only_the_error(self, app, monkeypatch):
+        result = google_sync.SyncResult(error='Not authenticated with Google.')
+        flashes = self._start(app, monkeypatch, result)
+        assert flashes == [('error', 'Sync failed: Not authenticated with Google.')]

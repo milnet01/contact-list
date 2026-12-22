@@ -6,63 +6,27 @@ Precedence is PORT → CONTACT_LIST_PORT → 5002. PORT is the machine-facing kn
 """
 
 import pytest
-import werkzeug.serving
 
-import app as app_module
 import config
 import launcher
 import tray
 from config import DEFAULT_PORT, PortError, resolve_port
 
-
-class _FakeServer:
-    """Stands in for the Werkzeug server handle: binds nothing, stops at once."""
-
-    def serve_forever(self) -> None:
-        pass
-
-    def shutdown(self) -> None:
-        pass
-
-
-def _stub_startup(monkeypatch, bound: dict) -> None:
-    """Let launcher.main() run its full startup path without binding a socket,
-    creating the real app, or opening a browser. Records what make_server got.
-
-    The open_url stub matters since CL-0060: main()'s tray-failure branch now opens
-    a real browser, so a caller that lets the tray raise would spawn a window on
-    every test run. run_tray is deliberately NOT stubbed here — every caller that
-    reaches the tray block sets its own, and two of them do so *before* calling this
-    helper, where a stub here would silently overwrite theirs.
-    """
-    def fake_make_server(host, port, app, **kwargs):
-        bound['host'] = host
-        bound['port'] = port
-        return _FakeServer()
-
-    monkeypatch.setattr(werkzeug.serving, 'make_server', fake_make_server)
-    monkeypatch.setattr(app_module, 'create_app', lambda: object())
-    monkeypatch.setattr(launcher, '_port_is_serving', lambda host, port, **kw: False)
-    monkeypatch.setattr(launcher, 'open_url', lambda url: None)
-
-
 # --------------------------------------------------------------------------
 # resolve_port
 # --------------------------------------------------------------------------
 
-def test_port_absent_uses_default(monkeypatch):
-    monkeypatch.delenv('PORT', raising=False)
-    assert resolve_port(5002) == (5002, False)
-
-
-def test_port_empty_is_absent(monkeypatch):
-    monkeypatch.setenv('PORT', '')
-    assert resolve_port(5002) == (5002, False)
-
-
-def test_port_valid_is_explicit(monkeypatch):
-    monkeypatch.setenv('PORT', '5999')
-    assert resolve_port(5002) == (5999, True)
+@pytest.mark.parametrize(('port', 'expected'), [
+    (None, (5002, False)),
+    ('', (5002, False)),          # empty is the same as absent
+    ('5999', (5999, True)),
+    ('1024', (1024, True)),       # the two ends of the range
+    ('65535', (65535, True)),
+])
+def test_port_is_resolved(monkeypatch, port, expected):
+    if port is not None:
+        monkeypatch.setenv('PORT', port)
+    assert resolve_port(5002) == expected
 
 
 def test_port_wins_over_contact_list_port(monkeypatch):
@@ -94,12 +58,6 @@ def test_invalid_port_raises_and_names_the_value(monkeypatch, bad):
     with pytest.raises(PortError) as excinfo:
         resolve_port(5002)
     assert bad in str(excinfo.value)
-
-
-def test_boundary_ports_are_valid(monkeypatch):
-    for value in ('1024', '65535'):
-        monkeypatch.setenv('PORT', value)
-        assert resolve_port(5002) == (int(value), True)
 
 
 # --------------------------------------------------------------------------
@@ -157,30 +115,19 @@ def test_busy_port_without_port_env_keeps_inv4_handoff(monkeypatch):
     assert opened['url'] == f'http://127.0.0.1:{DEFAULT_PORT}'
 
 
-def test_port_reaches_make_server_and_url_is_printed(monkeypatch, capsys):
+def test_port_reaches_make_server_and_url_is_printed(monkeypatch, capsys, fake_start):
     """The value make_server binds is the one derived from PORT, and the URL line
     lands on stdout — make_server prints no banner of its own."""
     monkeypatch.setenv('PORT', '5999')
     monkeypatch.setenv('LWSM_MANAGED', '1')  # skip the tray; port must be unaffected
-    bound: dict = {}
-    _stub_startup(monkeypatch, bound)
 
     assert launcher.main() == 0
-    assert bound == {'host': '127.0.0.1', 'port': 5999}
+    assert fake_start.bound['port'] == 5999
     assert 'Listening on http://127.0.0.1:5999' in capsys.readouterr().out
 
 
-def test_lwsm_managed_skips_the_tray(monkeypatch):
-    monkeypatch.delenv('PORT', raising=False)
-    monkeypatch.setenv('LWSM_MANAGED', '1')
-    monkeypatch.setattr(tray, 'run_tray',
-                        lambda *a: pytest.fail('tray must not run when managed'))
-    _stub_startup(monkeypatch, {})
-    assert launcher.main() == 0
-
-
 @pytest.mark.parametrize('value', [None, '0', 'true', ''])
-def test_tray_runs_unless_lwsm_managed_is_1(monkeypatch, value):
+def test_tray_runs_unless_lwsm_managed_is_1(monkeypatch, fake_start, value):
     """Absent or anything other than 1 behaves exactly as today: tray included."""
     monkeypatch.delenv('PORT', raising=False)
     if value is None:
@@ -190,8 +137,6 @@ def test_tray_runs_unless_lwsm_managed_is_1(monkeypatch, value):
     ran = {}
     monkeypatch.setattr(tray, 'run_tray',
                         lambda server, port, stopper: ran.setdefault('port', port))
-    bound: dict = {}
-    _stub_startup(monkeypatch, bound)
 
     assert launcher.main() == 0
-    assert ran['port'] == bound['port']
+    assert ran['port'] == fake_start.bound['port']

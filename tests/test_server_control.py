@@ -8,31 +8,14 @@ missed patch cannot replace/kill the pytest interpreter. Only
 ``TestRunAfterDelay`` switches (2) off, after replacing sleep, Popen and _exit.
 """
 
+import os
+import sys
 from types import SimpleNamespace
 from typing import ClassVar
 
 import pytest
 
 import server_control
-from app import create_app
-
-
-@pytest.fixture()
-def app(tmp_path):
-    gcreds = tmp_path / 'gcreds'
-    return create_app({
-        'TESTING': True,
-        'DATABASE': str(tmp_path / 'test.db'),
-        'SECRET_KEY': 'test-secret',
-        'GOOGLE_CREDENTIALS_DIR': str(gcreds),
-        'GOOGLE_CREDENTIALS_FILE': str(gcreds / 'creds.json'),
-        'GOOGLE_TOKEN_FILE': str(gcreds / 'token.json'),
-    })
-
-
-@pytest.fixture()
-def client(app):
-    return app.test_client()
 
 
 def _get_csrf(client) -> str:
@@ -187,34 +170,9 @@ class TestServerControlRoute:
         assert b'value="restart"' in resp.data
         assert b'value="shutdown"' in resp.data
 
-    def test_settings_tab_scaffold(self, client):
-        # CL-0047: the four tab panels are server-rendered (present in the no-JS
-        # DOM), and every tab button is type="button" so a click can't submit the
-        # settings form. All section controls remain present regardless of tabs.
-        resp = client.get('/settings')
-        body = resp.data
-        for pid in (b'id="tab-appearance"', b'id="tab-dates"',
-                    b'id="tab-contacts"', b'id="tab-server"'):
-            assert pid in body
-        # No tab button may default to submit.
-        assert body.count(b'class="tab"') == body.count(b'role="tab"')
-        assert b'<button type="button" class="tab"' in body
-        # Controls from every section still present (panels are not JS-gated server-side).
-        assert b'name="theme"' in body        # Appearance
-        assert b'name="timezone"' in body      # Dates & Time
-        assert b'name="per_page"' in body      # Contacts & Phone
-
-
-# --- Respawn command and restart marker (CL-0063, CL-0054; spec §2.1.1-2) ---
-
-import os  # noqa: E402
-import sys  # noqa: E402
-
-import launcher  # noqa: E402
-
 
 class TestRespawnCommand:
-    """INV-9: the child's argv and env for each row of spec §2.1.1."""
+    """CL-0063, INV-9: the child's argv and env for each row of spec §2.1.1."""
 
     def _frozen(self, monkeypatch, exe, appimage=None, appdir=None):
         monkeypatch.setattr(sys, 'frozen', True, raising=False)
@@ -290,48 +248,3 @@ class TestIsWithin:
             raise ValueError("Paths don't have the same drive")
         monkeypatch.setattr(server_control.os.path, 'commonpath', commonpath)
         assert server_control._is_within('D:\\app.exe', 'C:\\mount') is False
-
-
-class TestRestartWait:
-    """INV-10: a restart child waits for the parent to release the port."""
-
-    def test_waits_until_the_port_is_free_and_drops_the_marker(self, monkeypatch):
-        monkeypatch.setenv(server_control.RESTART_MARKER, '1')
-        answers = iter([True, True, False])
-        calls = []
-
-        def probe(host, port, timeout=0.25):
-            calls.append(port)
-            return next(answers)
-        monkeypatch.setattr(launcher, '_port_is_serving', probe)
-        launcher._wait_for_restart_release(5002, timeout=5, interval=0)
-        assert calls == [5002, 5002, 5002]
-        assert server_control.RESTART_MARKER not in os.environ
-
-    def test_gives_up_at_the_timeout(self, monkeypatch):
-        monkeypatch.setenv(server_control.RESTART_MARKER, '1')
-        monkeypatch.setattr(launcher, '_port_is_serving', lambda *a, **k: True)
-        launcher._wait_for_restart_release(5002, timeout=0.05, interval=0.01)
-        assert server_control.RESTART_MARKER not in os.environ
-
-    def test_without_the_marker_it_does_not_probe(self, monkeypatch):
-        monkeypatch.delenv(server_control.RESTART_MARKER, raising=False)
-
-        def probe(*a, **k):
-            raise AssertionError('probed without a restart marker')
-        monkeypatch.setattr(launcher, '_port_is_serving', probe)
-        launcher._wait_for_restart_release(5002)
-
-    def test_main_waits_before_the_already_serving_check(self, monkeypatch):
-        order = []
-        monkeypatch.setattr(launcher, '_wait_for_restart_release',
-                            lambda port: order.append('wait'))
-
-        def probe(*a, **k):
-            order.append('probe')
-            return True
-        monkeypatch.setattr(launcher, '_port_is_serving', probe)
-        monkeypatch.setattr(launcher, 'open_url', lambda url: None)
-        monkeypatch.delenv('PORT', raising=False)
-        assert launcher.main() == 0
-        assert order == ['wait', 'probe']

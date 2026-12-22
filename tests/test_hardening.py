@@ -19,27 +19,6 @@ posix_modes_only = pytest.mark.skipif(
 )
 
 
-@pytest.fixture()
-def app(tmp_path):
-    db_path = str(tmp_path / 'test.db')
-    gcreds = tmp_path / 'gcreds'
-    app = create_app({
-        'TESTING': True,
-        'DATABASE': db_path,
-        'SECRET_KEY': 'test-secret',
-        'GOOGLE_CREDENTIALS_DIR': str(gcreds),
-        'GOOGLE_CREDENTIALS_FILE': str(gcreds / 'creds.json'),
-        'GOOGLE_TOKEN_FILE': str(gcreds / 'token.json'),
-    })
-    yield app
-
-
-@pytest.fixture()
-def db(app):
-    with app.app_context():
-        yield get_db()
-
-
 class _FakeResp:
     """Minimal stand-in for an httplib2 Response (status + reason)."""
 
@@ -448,16 +427,12 @@ class TestSyncPhotos:
         }, content_type='multipart/form-data')
         assert models.get_photo_source(db, cid) is None
 
-    def test_sync_stores_the_photo_with_no_transaction_open(
-            self, app, db, monkeypatch):
-        """Through the real sync loop. CL-0045: a photo'd contact must not blow up
-        the per-contact SAVEPOINT (a commit inside it once made ``RELEASE`` raise
-        and /sync/start 500). CL-0070: the download must run with no transaction
-        open, or SQLite's write lock is held across the network call."""
+    def _sync_one_photo(self, app, db, monkeypatch) -> list[bool]:
+        """Pull one contact with a photo through the real sync loop. Returns, per
+        download, whether a transaction was open."""
         import googleapiclient.discovery
 
         import google_sync
-        import models
 
         person = self._person('https://lh3.googleusercontent.com/abc')
         in_txn_during_fetch = []
@@ -489,8 +464,19 @@ class TestSyncPhotos:
                             lambda *a, **k: _FakeService())
         result = google_sync.sync_contacts(app.config, db, 'US')
         assert result.error is None and result.pulled == 1
-        assert in_txn_during_fetch == [False]
+        return in_txn_during_fetch
+
+    def test_sync_stores_the_photo(self, app, db, monkeypatch):
+        # CL-0045: a commit inside the per-contact SAVEPOINT once made RELEASE
+        # raise and /sync/start answer 500.
+        import models
+        self._sync_one_photo(app, db, monkeypatch)
         assert models.get_contact_photo_ext(db, self._cid(db)) == 'png'
+
+    def test_sync_downloads_the_photo_with_no_transaction_open(
+            self, app, db, monkeypatch):
+        # CL-0070: otherwise SQLite's write lock is held across the network call.
+        assert self._sync_one_photo(app, db, monkeypatch) == [False]
 
 
 class TestPhotoFetchGuards:

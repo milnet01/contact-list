@@ -13,7 +13,6 @@ import pytest
 
 import google_sync
 import models
-from app import create_app
 from db import get_db
 from google_sync import SyncResult
 from tests.test_two_way_sync import (
@@ -24,25 +23,6 @@ from tests.test_two_way_sync import (
     _run_sync,
     _set_prev_sync,
 )
-
-
-@pytest.fixture()
-def app(tmp_path):
-    creds = tmp_path / 'g'
-    yield create_app({
-        'TESTING': True,
-        'DATABASE': str(tmp_path / 'test.db'),
-        'SECRET_KEY': 'test',
-        'GOOGLE_CREDENTIALS_DIR': str(creds),
-        'GOOGLE_CREDENTIALS_FILE': str(creds / 'creds.json'),
-        'GOOGLE_TOKEN_FILE': str(creds / 'token.json'),
-    })
-
-
-@pytest.fixture()
-def db(app):
-    with app.app_context():
-        yield get_db()
 
 
 def _flashes(client) -> str:

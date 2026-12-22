@@ -12,28 +12,6 @@ import pytest
 
 import google_sync
 import models
-from app import create_app
-from db import get_db
-
-
-@pytest.fixture()
-def app(tmp_path):
-    gcreds = tmp_path / 'g'
-    app = create_app({
-        'TESTING': True,
-        'DATABASE': str(tmp_path / 'test.db'),
-        'SECRET_KEY': 'test',
-        'GOOGLE_CREDENTIALS_DIR': str(gcreds),
-        'GOOGLE_CREDENTIALS_FILE': str(gcreds / 'creds.json'),
-        'GOOGLE_TOKEN_FILE': str(gcreds / 'token.json'),
-    })
-    yield app
-
-
-@pytest.fixture()
-def db(app):
-    with app.app_context():
-        yield get_db()
 
 
 class _Exec:
@@ -193,31 +171,17 @@ class TestRateLimitRetries:
         assert set(service.retries_seen) == {google_sync._API_RETRIES}
         assert google_sync._API_RETRIES > 0
 
-    def test_a_rate_limit_403_is_not_reported_as_lost_scope(self):
-        class _Resp:
-            status = 403
-
-        class _Err(Exception):
-            resp = _Resp()
-            content = (b'{"error": {"errors": '
-                       b'[{"reason": "rateLimitExceeded"}]}}')
-
-        class _ScopeErr(Exception):
-            resp = _Resp()
-            content = _SCOPE_DENIED_BODY
-
-        assert google_sync._is_write_scope_denied(_Err()) is False
-        assert google_sync._is_write_scope_denied(_ScopeErr()) is True
-
-    @pytest.mark.parametrize('body', [
+    @pytest.mark.parametrize(('body', 'lost'), [
+        (b'{"error": {"errors": [{"reason": "rateLimitExceeded"}]}}', False),
         # CL-0117: a daily quota refusal is not a lost write scope.
-        b'{"error": {"code": 403, "status": "PERMISSION_DENIED", "errors": '
-        b'[{"reason": "dailyLimitExceeded"}]}}',
+        (b'{"error": {"code": 403, "status": "PERMISSION_DENIED", "errors": '
+         b'[{"reason": "dailyLimitExceeded"}]}}', False),
         # CL-0117: a read refused for another reason (no scope reason given).
-        b'{"error": {"code": 403, "message": "The caller does not have '
-        b'permission", "status": "PERMISSION_DENIED"}}',
+        (b'{"error": {"code": 403, "message": "The caller does not have '
+         b'permission", "status": "PERMISSION_DENIED"}}', False),
+        (_SCOPE_DENIED_BODY, True),
     ])
-    def test_a_403_without_a_scope_reason_is_not_lost_scope(self, body):
+    def test_only_a_403_that_names_the_scope_is_lost_scope(self, body, lost):
         class _Resp:
             status = 403
 
@@ -225,7 +189,7 @@ class TestRateLimitRetries:
             resp = _Resp()
             content = body
 
-        assert google_sync._is_write_scope_denied(_Err()) is False
+        assert google_sync._is_write_scope_denied(_Err()) is lost
 
 
 class TestTombstoneForAnEditedContact:
@@ -235,8 +199,8 @@ class TestTombstoneForAnEditedContact:
                                    'metadata': {'deleted': True}}],
                   'nextSyncToken': 'TOK'}
 
-    def test_edited_contact_is_kept_unlinked_and_recreated(
-            self, app, db, monkeypatch):
+    def _sync_an_edited_contact(self, app, db, monkeypatch):
+        """Returns (the contact's row after the sync, the service, the result)."""
         cid = models.create_contact(db, 'individual', 'Linked Lee', 'lee@x.com')
         _link(db, cid, 'people/lee')
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
@@ -247,11 +211,19 @@ class TestTombstoneForAnEditedContact:
         row = db.execute('SELECT name, email, google_id, etag FROM contacts '
                          'WHERE id=?', [cid]).fetchone()
         assert row is not None, 'the locally-edited contact was deleted'
+        return row, service, result
+
+    def test_edited_contact_is_kept(self, app, db, monkeypatch):
+        row, _service, _result = self._sync_an_edited_contact(app, db, monkeypatch)
         assert (row['name'], row['email']) == ('Linked Lee', 'lee@x.com')
-        # Re-created on Google in the same run, never updated at its old address.
+
+    def test_edited_contact_is_recreated_on_google_in_the_same_run(
+            self, app, db, monkeypatch):
+        row, service, result = self._sync_an_edited_contact(app, db, monkeypatch)
         assert result.created == 1 and len(service.created) == 1
-        assert service.updated == [] and 'people/lee' not in service.got
         assert (row['google_id'], row['etag']) == ('people/new1', 'etag-new1')
+        # Never updated at its old address.
+        assert service.updated == [] and 'people/lee' not in service.got
 
     def test_unedited_contact_is_still_deleted(self, app, db, monkeypatch):
         cid = models.create_contact(db, 'individual', 'Linked Lee', 'lee@x.com')
@@ -854,17 +826,25 @@ class TestPendingPushMarker:
         assert models.get_contact(db, b)['name'] == 'Bob'
         assert [u[0] for u in service.updated] == ['people/bob']
 
-    def test_a_clean_push_clears_the_marker(self, app, db, monkeypatch):
+    def _fail_then_push_cleanly(self, app, db, monkeypatch) -> dict:
+        """Returns the answers Google gives, for a further sync."""
         _a, b = self._two_dirty(db)
         old = {'people/ann': _person('people/ann', '2019-06-01T00:00:00Z'),
                'people/bob': _person('people/bob', '2019-06-01T00:00:00Z')}
         _run_sync(app, db, self._failing_for('people/bob', old), monkeypatch)
         assert b in _pending(db)
         _run_sync(app, db, _FakeService(get_responses=old), monkeypatch)
+        return old
+
+    def test_a_clean_push_clears_the_marker(self, app, db, monkeypatch):
+        self._fail_then_push_cleanly(app, db, monkeypatch)
         assert _pending(db) == {}
-        service = _FakeService(get_responses=old)
-        third = _run_sync(app, db, service, monkeypatch)
-        assert service.got == [] and third.updated == 0
+
+    def test_a_sync_after_a_clean_push_sends_nothing(self, app, db, monkeypatch):
+        service = _FakeService(
+            get_responses=self._fail_then_push_cleanly(app, db, monkeypatch))
+        result = _run_sync(app, db, service, monkeypatch)
+        assert service.got == [] and result.updated == 0
 
 
 class TestEditDuringASync:
@@ -991,40 +971,3 @@ class TestContactGoneFromGoogle:
         assert result.skipped == 1
         assert cid in _pending(db)
         assert models.get_contact(db, cid)['google_id'] == 'people/ann'
-
-
-class TestSyncFailedMessageShowsWhatWasDone:
-    """CL-0116: a sync that stops part-way still reports what it committed."""
-
-    def _start(self, app, monkeypatch, result):
-        monkeypatch.setattr(google_sync, 'sync_contacts', lambda *a: result)
-        client = app.test_client()
-        client.get('/contacts/new')  # a page with a form issues the token
-        with client.session_transaction() as sess:
-            token = sess['_csrf_token']
-        client.post('/sync/start', data={'_csrf_token': token})
-        with client.session_transaction() as sess:
-            return sess['_flashes']
-
-    def test_counts_before_the_error_are_shown(self, app, monkeypatch):
-        result = google_sync.SyncResult(
-            pulled=12, created=3, error=google_sync._SCOPE_DENIED_MESSAGE)
-        flashes = self._start(app, monkeypatch, result)
-        assert flashes == [('error',
-                            'Sync failed: Google needs the write permission — '
-                            'reconnect. Before it stopped: 12 imported from '
-                            'Google, 3 created on Google.')]
-
-    def test_contacts_given_googles_copy_are_named(self, app, monkeypatch):
-        # CL-0126: a lost edit is named, so the user can redo it (spec §7).
-        result = google_sync.SyncResult(
-            pulled=1, push_no_time=2, no_time_google=['Lee', 'Ann'])
-        flashes = self._start(app, monkeypatch, result)
-        assert len(flashes) == 1 and flashes[0][0] == 'success'
-        assert ("Google's copy was kept for Lee, Ann, since Google gave no "
-                "edit time; redo those edits") in flashes[0][1]
-
-    def test_an_error_with_nothing_done_says_only_the_error(self, app, monkeypatch):
-        result = google_sync.SyncResult(error='Not authenticated with Google.')
-        flashes = self._start(app, monkeypatch, result)
-        assert flashes == [('error', 'Sync failed: Not authenticated with Google.')]

@@ -6,24 +6,9 @@ from pathlib import Path
 import pytest
 
 import models
-from app import create_app
 from db import get_db
 
 STATIC = Path(__file__).parent.parent / 'static'
-
-
-@pytest.fixture()
-def client(tmp_path):
-    gcreds = tmp_path / 'gcreds'
-    app = create_app({
-        'TESTING': True,
-        'DATABASE': str(tmp_path / 'test.db'),
-        'SECRET_KEY': 'test-secret',
-        'GOOGLE_CREDENTIALS_DIR': str(gcreds),
-        'GOOGLE_CREDENTIALS_FILE': str(gcreds / 'creds.json'),
-        'GOOGLE_TOKEN_FILE': str(gcreds / 'token.json'),
-    })
-    return app.test_client()
 
 
 def _add(client, names, tags=''):

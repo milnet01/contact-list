@@ -13,7 +13,6 @@ from PIL import Image
 import google_sync
 import models
 import photos
-from app import create_app
 from db import get_db
 from tests.test_two_way_sync import (
     _FakeService,
@@ -35,26 +34,6 @@ def _image(kind: str, colour: tuple[int, int, int]) -> bytes:
 
 _GOOGLES = _image('JPEG', (200, 30, 30))
 _MINE = _image('PNG', (30, 200, 30))
-
-
-@pytest.fixture()
-def app(tmp_path):
-    creds = tmp_path / 'g'
-    yield create_app({
-        'TESTING': True,
-        'DATABASE': str(tmp_path / 'test.db'),
-        'SECRET_KEY': 'test',
-        'PHOTOS_DIR': str(tmp_path / 'photos'),
-        'GOOGLE_CREDENTIALS_DIR': str(creds),
-        'GOOGLE_CREDENTIALS_FILE': str(creds / 'creds.json'),
-        'GOOGLE_TOKEN_FILE': str(creds / 'token.json'),
-    })
-
-
-@pytest.fixture()
-def db(app):
-    with app.app_context():
-        yield get_db()
 
 
 def _post(app, path: str, **data) -> None:

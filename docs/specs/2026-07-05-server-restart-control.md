@@ -349,6 +349,10 @@ test, below.
   `PYTEST_CURRENT_TEST` set (pytest sets it) and assert it returns without calling
   `subprocess.Popen` / `os._exit` (patch both to a sentinel that fails the test if
   hit). This locks the defense-in-depth guard (INV independent of the Thread patch).
+- **`_run_after_delay`'s real body** — with `time.sleep`, `subprocess.Popen` and
+  `os._exit` replaced by recorders, and only then `PYTEST_CURRENT_TEST` cleared:
+  restart waits, spawns and exits; shutdown waits and exits; a `Popen` that raises
+  `OSError` is logged and nothing exits (INV-7).
 - **Route: restart** — `POST /settings/server` `action=restart` with a valid CSRF
   token, `server_control.schedule` patched to a recorder → `200`, body mentions
   restarting, recorder called once with `'restart'`.
@@ -471,11 +475,11 @@ threads). Listed in §8.
   degrades to "no restart", never to a dead server. Note this degradation is
   **silent to the user**: the browser already showed "Restarting…" and its
   meta-refresh reloads onto the still-running *old* code — the failure is visible
-  only in the server log. *(Not unit-tested — the guard skips execution under
-  pytest, INV per code inspection.)*
+  only in the server log. *(Testable: §5 real body.)*
 - **INV-8** No test process is ever spawned-from or killed: `_run_after_delay`
-  returns early when `PYTEST_CURRENT_TEST` is set. *(Testable: call it under
-  pytest, assert `subprocess.Popen`/`os._exit` are not invoked.)*
+  returns early when `PYTEST_CURRENT_TEST` is set, and the one test class that
+  clears that variable replaces `subprocess.Popen` and `os._exit` first.
+  *(Testable: call it under pytest, assert neither is invoked.)*
 - **INV-9** A frozen restart re-executes the AppImage file, not a path inside its
   own bundle, whenever it is running from that AppImage; never passes the binary
   its own path as an argument; and starts the child with PyInstaller's inherited
@@ -494,3 +498,4 @@ Numbering continues from them.
 | Loop | Date | Lanes | Q1 | Q2 | Q3 | Q4 | Outcome |
 |------|------|-------|----|----|----|----|---------|
 | 6 | 2026-09-25 | 3 | 2 | 2 | 0 | 1 | Gate armed by the CL-0063/CL-0054 amendment (commit `ff89d7c`: §2.1.1 respawn command, §2.1.2 restart marker, INV-1/3/9/10). **One loop only, at the user's standing instruction** — not run to convergence. Partition: every lane held all four questions; no lane lost. 5 verified, 5 fixed, 0 dismissed. All three lanes found the §2.1.1 env table silent on the restart marker §2.1.2 said the child gets, while the INV-9 test asserts the table; every env row now carries it. Two lanes found the spec still calling the child `python app.py` while the wait lives only in `launcher.py`, with the caveat claiming a bare `python app.py` start was covered; the wait is now scoped to launcher starts and the gap stated. One lane found `APPIMAGE` inherited by anything an AppImage starts, so the AppImage row also requires `sys.executable` under `APPDIR`. Two lanes found the frozen env missing PyInstaller's reset; the orchestrator confirmed the installed 6.20 bootloader reads `PYINSTALLER_RESET_ENVIRONMENT` and passes `_PYI_APPLICATION_HOME_DIR` / `_PYI_PARENT_PROCESS_LEVEL`, so both frozen rows set it. One lane found "with no marker it does not probe" unobservable without a seam; the wait is now `launcher._wait_for_restart_release`. All five anchor in the armed span. Open questions resolved clean, not tallied: the stale `os.execv` rationale and the threaded-server claim change nothing built; the AppImage row sidesteps `sys.argv[0]` inside the mount. Unrunnable region declared: a real AppImage restart (build deferred for RAM). All three lanes disclosed arriving with the git snapshot naming this amendment's commit subject. |
+| impl | 2026-12-22 | 0 | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0207 amendment: §5 gains the real-body tests, INV-7 names them, and INV-8 states the one place the pytest guard is cleared. |

@@ -9,29 +9,8 @@ import html
 import re
 from urllib.parse import parse_qs, urlparse
 
-import pytest
-
 import models
-from app import create_app
 from db import get_db
-
-
-@pytest.fixture()
-def app(tmp_path):
-    gcreds = tmp_path / 'gcreds'
-    return create_app({
-        'TESTING': True,
-        'DATABASE': str(tmp_path / 'test.db'),
-        'SECRET_KEY': 'test-secret',
-        'GOOGLE_CREDENTIALS_DIR': str(gcreds),
-        'GOOGLE_CREDENTIALS_FILE': str(gcreds / 'creds.json'),
-        'GOOGLE_TOKEN_FILE': str(gcreds / 'token.json'),
-    })
-
-
-@pytest.fixture()
-def client(app):
-    return app.test_client()
 
 
 def _csrf(client) -> str:

@@ -17,27 +17,9 @@ import db as db_mod
 import models
 import photos
 import settings as settings_mod
-from app import create_app
 from db import get_db
 
 ROOT = Path(__file__).resolve().parent.parent
-
-
-@pytest.fixture()
-def app(tmp_path):
-    return create_app({
-        'TESTING': True,
-        'DATABASE': str(tmp_path / 'test.db'),
-        'SECRET_KEY': 'test-secret',
-        'GOOGLE_CREDENTIALS_DIR': str(tmp_path / 'gcreds'),
-        'GOOGLE_CREDENTIALS_FILE': str(tmp_path / 'gcreds' / 'creds.json'),
-        'GOOGLE_TOKEN_FILE': str(tmp_path / 'gcreds' / 'token.json'),
-    })
-
-
-@pytest.fixture()
-def client(app):
-    return app.test_client()
 
 
 def _csrf(client) -> str:

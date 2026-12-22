@@ -14,36 +14,26 @@ from __future__ import annotations
 
 import signal
 import threading
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
-import werkzeug.serving
 
-import app as app_module
 import launcher
 import tray
+from tests.conftest import FakeServer
 
 _TRAY_TIMEOUT = 5.0
 
 
-class _ReturningServer:
-    """serve_forever returns at once, as it does after a signal's shutdown()."""
-
-    def serve_forever(self) -> None:
-        pass
-
-    def shutdown(self) -> None:
-        pass
-
-
-class _CrashingServer(_ReturningServer):
+class _CrashingServer(FakeServer):
     """serve_forever raises, as a crashed server thread does."""
 
     def serve_forever(self) -> None:
         raise OSError('server thread died')
 
 
-class _RunningServer(_ReturningServer):
+class _RunningServer(FakeServer):
     """serve_forever runs until shutdown(), as the real one does."""
 
     def __init__(self) -> None:
@@ -80,35 +70,31 @@ class _FakeIcon:
         self.stop_called.set()
 
 
-def _start(monkeypatch: pytest.MonkeyPatch, server: _ReturningServer) -> _BlockingTray:
-    monkeypatch.delenv('PORT', raising=False)
-    monkeypatch.delenv('LWSM_MANAGED', raising=False)
-    monkeypatch.setattr(launcher, '_port_is_serving', lambda host, port, **kw: False)
-    monkeypatch.setattr(app_module, 'create_app', lambda: object())
-    monkeypatch.setattr(werkzeug.serving, 'make_server', lambda *a, **kw: server)
-    monkeypatch.setattr(launcher, 'open_url', lambda url: None)
+@pytest.fixture()
+def fake_tray(monkeypatch: pytest.MonkeyPatch, fake_start: SimpleNamespace) -> _BlockingTray:
     fake_tray = _BlockingTray()
     monkeypatch.setattr(tray, 'run_tray', fake_tray)
     return fake_tray
 
 
-def test_server_stopped_by_signal_stops_the_tray(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake_tray = _start(monkeypatch, _ReturningServer())
+def test_server_stopped_by_signal_stops_the_tray(fake_tray: _BlockingTray) -> None:
     assert launcher.main() == 0
     assert fake_tray.stopped
 
 
-def test_crashed_server_stops_the_tray_and_fails(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake_tray = _start(monkeypatch, _CrashingServer())
+def test_crashed_server_stops_the_tray_and_fails(
+        fake_start: SimpleNamespace, fake_tray: _BlockingTray) -> None:
+    fake_start.server = _CrashingServer()
     assert launcher.main() == 1
     assert fake_tray.stopped
 
 
 @pytest.mark.parametrize('sig', [signal.SIGINT, signal.SIGTERM])
-def test_a_signal_shuts_the_server_down(monkeypatch: pytest.MonkeyPatch, sig: int) -> None:
+def test_a_signal_shuts_the_server_down(
+        monkeypatch: pytest.MonkeyPatch, fake_start: SimpleNamespace,
+        fake_tray: _BlockingTray, sig: int) -> None:
     """CL-0207: main()'s own handlers, reached by a real signal."""
-    server = _RunningServer()
-    fake_tray = _start(monkeypatch, server)
+    server = fake_start.server = _RunningServer()
     # Without this, a launcher that installs no handler would stop pytest itself.
     # conftest puts the original handlers back.
     missed: list[int] = []
@@ -125,10 +111,9 @@ def test_a_signal_shuts_the_server_down(monkeypatch: pytest.MonkeyPatch, sig: in
     assert fake_tray.stopped
 
 
-def test_main_runs_off_the_main_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_main_runs_off_the_main_thread(fake_start: SimpleNamespace) -> None:
     """Python allows signal handlers on the main thread only; main() goes on
     without them."""
-    _start(monkeypatch, _ReturningServer())
     codes: list[int] = []
     thread = threading.Thread(target=lambda: codes.append(launcher.main()))
     thread.start()
@@ -138,10 +123,11 @@ def test_main_runs_off_the_main_thread(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize('managed', [True, False])
 def test_a_crash_without_a_tray_fails(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, managed: bool,
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+    fake_start: SimpleNamespace, managed: bool,
 ) -> None:
     """CL-0207: the exit code is how a process manager learns of the crash."""
-    _start(monkeypatch, _CrashingServer())
+    fake_start.server = _CrashingServer()
     if managed:
         monkeypatch.setenv('LWSM_MANAGED', '1')
     tray_starts: list[int] = []
@@ -154,23 +140,3 @@ def test_a_crash_without_a_tray_fails(
     assert launcher.main() == 1
     assert 'server thread died' in caplog.text
     assert len(tray_starts) == (0 if managed else 1)
-
-
-class TestTrayStopper:
-    """The stop can arrive before or after the icon is up; both must stop it."""
-
-    def test_stop_after_ready_stops_the_icon(self) -> None:
-        stopper = tray.TrayStopper()
-        icon = _FakeIcon()
-        tray._on_ready(icon, stopper)
-        assert icon.visible
-        assert not icon.stop_called.is_set()
-        stopper.stop()
-        assert icon.stop_called.is_set()
-
-    def test_stop_before_ready_stops_the_icon_when_it_comes_up(self) -> None:
-        stopper = tray.TrayStopper()
-        stopper.stop()  # the server died before the icon's loop started
-        icon = _FakeIcon()
-        tray._on_ready(icon, stopper)
-        assert icon.stop_called.is_set()

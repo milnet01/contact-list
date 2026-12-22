@@ -4,29 +4,7 @@ import pytest
 
 import models
 import settings as settings_mod
-from app import create_app
 from db import get_db
-
-
-@pytest.fixture()
-def app(tmp_path):
-    db_path = str(tmp_path / 'test.db')
-    gcreds = tmp_path / 'gcreds'
-    app = create_app({
-        'TESTING': True,
-        'DATABASE': db_path,
-        'SECRET_KEY': 'test-secret',
-        'GOOGLE_CREDENTIALS_DIR': str(gcreds),
-        'GOOGLE_CREDENTIALS_FILE': str(gcreds / 'creds.json'),
-        'GOOGLE_TOKEN_FILE': str(gcreds / 'token.json'),
-    })
-    yield app
-
-
-@pytest.fixture()
-def db(app):
-    with app.app_context():
-        yield get_db()
 
 
 class TestGetSettings:
@@ -151,10 +129,6 @@ class TestChoicesHaveOneHome:
 
 
 class TestSettingsRoute:
-    @pytest.fixture()
-    def client(self, app):
-        return app.test_client()
-
     def _csrf(self, client):
         client.get('/settings')
         with client.session_transaction() as sess:
@@ -164,6 +138,21 @@ class TestSettingsRoute:
         resp = client.get('/settings')
         assert resp.status_code == 200
         assert b'Settings' in resp.data
+
+    # CL-0047: the page works without JavaScript, so the server renders every tab.
+    @pytest.mark.parametrize('panel', ['appearance', 'dates', 'contacts', 'server'])
+    def test_every_tab_panel_is_rendered(self, client, panel):
+        assert f'id="tab-{panel}"' in client.get('/settings').get_data(as_text=True)
+
+    @pytest.mark.parametrize('control', ['theme', 'timezone', 'per_page'])
+    def test_a_control_from_each_form_tab_is_rendered(self, client, control):
+        assert f'name="{control}"' in client.get('/settings').get_data(as_text=True)
+
+    def test_no_tab_button_submits_the_form(self, client):
+        page = client.get('/settings').get_data(as_text=True)
+        tabs = re.findall(r'<button[^>]*role="tab"[^>]*>', page)
+        assert len(tabs) == 4
+        assert all('type="button"' in tab for tab in tabs)
 
     def test_post_persists_and_redirects(self, client, db):
         token = self._csrf(client)
@@ -198,10 +187,6 @@ class TestSettingsRoute:
 
 
 class TestThemeRendering:
-    @pytest.fixture()
-    def client(self, app):
-        return app.test_client()
-
     def test_auto_theme_omits_attribute(self, client):
         resp = client.get('/contacts')
         assert b'data-theme=""' not in resp.data
@@ -220,10 +205,6 @@ class TestThemeRendering:
 
 
 class TestDefaultsConsumed:
-    @pytest.fixture()
-    def client(self, app):
-        return app.test_client()
-
     def _seed(self, client, db, n):
         # Create n contacts directly via the model for speed.
         import models

@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 import stat
 import sys
 
@@ -108,37 +109,13 @@ def test_launcher_single_instance_opens_browser(monkeypatch):
     assert opened['url'].endswith(':5002')
 
 
-def test_launcher_uses_make_server_threaded_loopback(monkeypatch):
-    monkeypatch.setattr(launcher, '_port_is_serving', lambda h, p: False)
-    monkeypatch.setattr('app.create_app', lambda: object())
-
-    rec = {}
-
-    class FakeServer:
-        def serve_forever(self):
-            return None
-
-        def shutdown(self):
-            pass
-
-    def fake_make_server(host, port, app, **kwargs):
-        rec['host'] = host
-        rec['threaded'] = kwargs.get('threaded')
-        return FakeServer()
-
-    monkeypatch.setattr('werkzeug.serving.make_server', fake_make_server)
-    # Tray returns immediately (as if Quit was pressed) → main() reaps the thread.
-    monkeypatch.setattr('tray.run_tray', lambda server, port, stopper: None)
-
+def test_launcher_uses_make_server_threaded_loopback(fake_start):
     assert launcher.main() == 0
-    assert rec['host'] == '127.0.0.1'
-    assert rec['threaded'] is True  # locks in the anti-serialize guard (spec §5)
+    assert fake_start.bound['host'] == '127.0.0.1'
+    assert fake_start.bound['threaded'] is True  # locks in the anti-serialize guard (spec §5)
 
 
-def test_launcher_returns_1_when_server_bind_fails(monkeypatch):
-    monkeypatch.setattr(launcher, '_port_is_serving', lambda h, p: False)
-    monkeypatch.setattr('app.create_app', lambda: object())
-
+def test_launcher_returns_1_when_server_bind_fails(monkeypatch, fake_start):
     def fake_make_server(host, port, app, **kwargs):
         raise OSError('address in use')
 
@@ -147,32 +124,9 @@ def test_launcher_returns_1_when_server_bind_fails(monkeypatch):
     assert launcher.main() == 1
 
 
-def test_launcher_falls_back_to_headless_when_tray_fails(monkeypatch):
-    monkeypatch.setattr(launcher, '_port_is_serving', lambda h, p: False)
-    monkeypatch.setattr('app.create_app', lambda: object())
-    # Since CL-0060 this branch opens the browser as a last-resort fallback, so the
-    # stub is required — without it every run of the suite spawns a real window.
-    monkeypatch.setattr(launcher, 'open_url', lambda url: None)
-
-    class FakeServer:
-        def serve_forever(self):
-            return None
-
-        def shutdown(self):
-            pass
-
-    monkeypatch.setattr('werkzeug.serving.make_server', lambda *a, **k: FakeServer())
-
-    def boom(server, port, stopper):
-        raise RuntimeError('no tray here')
-
-    monkeypatch.setattr('tray.run_tray', boom)
-    # Fallback must not raise and must still return 0 (headless server ran).
-    assert launcher.main() == 0
-
-
 def test_pystray_in_requirements():
+    # The launcher runs on without pystray, so nothing else would notice it gone.
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     with open(os.path.join(root, 'requirements.txt')) as f:
-        reqs = f.read()
-    assert 'pystray' in reqs
+        packages = [re.match(r'[\w.-]*', line).group() for line in f]
+    assert 'pystray' in packages

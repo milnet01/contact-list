@@ -75,3 +75,32 @@ def test_run_tray_shows_the_icon_and_wires_each_menu_item(monkeypatch):
     assert calls == ['Open Contact List', 'http://127.0.0.1:5005',
                      'Restart', 'restart',
                      'Quit', 'server stopped', 'icon stopped']
+
+
+class _StoppableIcon:
+    def __init__(self) -> None:
+        self.visible = False
+        self.stopped = False
+
+    def stop(self) -> None:
+        self.stopped = True
+
+
+class TestTrayStopper:
+    """The stop can arrive before or after the icon is up; both must stop it."""
+
+    def test_stop_after_ready_stops_the_icon(self) -> None:
+        stopper = tray.TrayStopper()
+        icon = _StoppableIcon()
+        tray._on_ready(icon, stopper)
+        assert icon.visible
+        assert not icon.stopped
+        stopper.stop()
+        assert icon.stopped
+
+    def test_stop_before_ready_stops_the_icon_when_it_comes_up(self) -> None:
+        stopper = tray.TrayStopper()
+        stopper.stop()  # the server died before the icon's loop started
+        icon = _StoppableIcon()
+        tray._on_ready(icon, stopper)
+        assert icon.stopped

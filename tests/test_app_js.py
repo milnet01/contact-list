@@ -30,7 +30,6 @@ import pytest
 from werkzeug.serving import make_server
 
 import models
-from app import create_app
 from db import get_db
 
 _CHROME = next(filter(None, map(shutil.which, (
@@ -71,19 +70,6 @@ _AFTER = '''
     document.body.appendChild(out);
 })();
 '''
-
-
-@pytest.fixture()
-def app(tmp_path):
-    gcreds = tmp_path / 'gcreds'
-    return create_app({
-        'TESTING': True,
-        'DATABASE': str(tmp_path / 'test.db'),
-        'SECRET_KEY': 'test-secret',
-        'GOOGLE_CREDENTIALS_DIR': str(gcreds),
-        'GOOGLE_CREDENTIALS_FILE': str(gcreds / 'creds.json'),
-        'GOOGLE_TOKEN_FILE': str(gcreds / 'token.json'),
-    })
 
 
 @pytest.fixture()
