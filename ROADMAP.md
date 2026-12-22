@@ -2045,7 +2045,7 @@ efficiency / coding standards every item must comply with.
   Kind: review-fix.
   Source: code-quality-review-2026-12-22 sibling review of BUG-2.
 
-- 📋 [CL-0294] **Uploading a photo while a sync fetches the same contact's photo can lose the upload.**
+- ✅ [CL-0294] **Uploading a photo while a sync fetches the same contact's photo can lose the upload.**
   Review type: Codebase.
   _apply_photo (routes/contacts.py) and _store_person_photo (google_sync.py)
   each read the stored type, write a file, commit, then remove the old type.
@@ -2055,11 +2055,14 @@ efficiency / coding standards every item must comply with.
   read to the removal, never across the download. Proof test: run the two in
   that order; the row names a file that exists and the upload wins.
   Severity: bug.
+  Resolved (2026-12-22): photos.change_lock covers every photo change, and
+  a sync drops its download when the photo or the contact changed here
+  meanwhile. Tests: tests/test_sync_races.py.
   **Layman:** If you change a photo at the very moment a sync is updating the same person, your new photo can be lost.
   Kind: review-fix.
   Source: code-quality-review-2026-12-22 sibling review of BUG-4.
 
-- 📋 [CL-0295] **A contact deleted while it is being sent to Google comes back at the next sync.**
+- ✅ [CL-0295] **A contact deleted while it is being sent to Google comes back at the next sync.**
   Review type: Codebase.
   In google_sync._push_local_changes a contact deleted while createContact or
   updateContact is in flight still exists on Google, whose next delta returns
@@ -2068,6 +2071,10 @@ efficiency / coding standards every item must comply with.
   resourceName, and have the next pull skip it once. Proof test: delete the
   row inside createContact and updateContact; the next sync adds nothing.
   Severity: bug.
+  Resolved (2026-12-22): each write to Google is recorded in push_echoes,
+  and the next completed pull does not add that contact again. A contact
+  deleted between two syncs came back the same way; fixed too. Tests:
+  tests/test_sync_races.py.
   **Layman:** If you delete someone at the very moment a sync is sending them to Google, they reappear after the next sync.
   Kind: review-fix.
   Source: code-quality-review-2026-12-22 sibling review of BUG-5.
