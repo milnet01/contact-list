@@ -1090,7 +1090,7 @@ efficiency / coding standards every item must comply with.
   Kind: audit-fix.
   Source: review-2026-12-12 RT-13, RT-14, RT-15.
 
-- 📋 [CL-0207] **The real restart and shutdown code, and most launcher, tray and browser failure paths, are never run by a test.**
+- ✅ [CL-0207] **The real restart and shutdown code, and most launcher, tray and browser failure paths, are never run by a test.**
   Review type: Test.
   server_control.py:79-112 returns early under PYTEST_CURRENT_TEST, so
   sleep, spawn and os._exit never run. Also untested: browser.open_url
@@ -1098,11 +1098,17 @@ efficiency / coding standards every item must comply with.
   frozen --google-auth, tray.run_tray. Fix: inject sleep/Popen/os._exit
   fakes, delenv the guard. Proof test: each red against a mutated body.
   Severity: other. Batch: TST-2.
+  Resolved (2026-12-22): sleep, Popen and _exit are recorders and the
+  real body runs; real signals, a crash without a tray, frozen
+  --google-auth, the xdg-open fallback and run_tray are covered.
+  Tests: tests/test_server_control.py, tests/test_browser.py,
+  tests/test_tray.py, tests/test_tray_stops_with_server.py,
+  tests/test_packaging.py.
   **Layman:** The code that restarts or stops the app, and its failure handling, is never actually tested.
   Kind: audit-fix.
   Source: review-2026-12-12 RT-07; 01 §1.3 (launcher, tray, browser paths).
 
-- 📋 [CL-0208] **Several smaller code paths have no test.**
+- ✅ [CL-0208] **Several smaller code paths have no test.**
   Review type: Test.
   Untested: models.py:1266 merge 'not found'; LIKE escape beyond '%'
   (test_models.py:416); server_control._is_within; tray._load_icon_image;
@@ -1110,11 +1116,16 @@ efficiency / coding standards every item must comply with.
   multi-card vCard, bad upload extension, non-UTF-8 CSV. Fix: one small test
   each. Proof test: each red on a mutated path.
   Severity: other. Batch: TST-2.
+  Resolved (2026-12-22): one test per listed path, including the three to
+  confirm. Tests: tests/test_import.py, tests/test_models.py,
+  tests/test_server_control.py, tests/test_tray.py,
+  tests/test_packaging.py, tests/test_config.py, tests/test_vcard.py,
+  tests/test_import_routes.py.
   **Layman:** Some smaller parts of the app have no automatic tests.
   Kind: audit-fix.
   Source: review-2026-12-12 01 §1.3 (remaining paths).
 
-- 📋 [CL-0209] **Remove or rewrite tests that are no longer needed.**
+- ✅ [CL-0209] **Remove or rewrite tests that are no longer needed.**
   Review type: Test.
   tests/test_models.py:317 test_count (its helper is gone) and :340;
   tests/test_packaging.py:102 and tests/test_port.py:173 (superseded by
@@ -1122,11 +1133,13 @@ efficiency / coding standards every item must comply with.
   comment would satisfy. Fix: delete, or parse real requirement lines. Proof
   test: refactor; the covering tests still pass.
   Severity: other. Batch: TST-2.
+  Resolved (2026-12-22): four repeats removed; the pystray test reads real
+  requirement lines.
   **Layman:** A few tests are leftovers that check nothing new.
   Kind: refactor.
   Source: review-2026-12-12 RT 1.1.
 
-- 📋 [CL-0210] **Merge repeated tests and shared fixtures.**
+- ✅ [CL-0210] **Merge repeated tests and shared fixtures.**
   Review type: Test.
   Repeats: test_models.py:526-535, 681-685, 759-764; test_photos.py:91, 173,
   280; test_import_routes.py:79, 90; test_two_way_sync.py:188, 204;
@@ -1134,11 +1147,14 @@ efficiency / coding standards every item must comply with.
   fake-server stubs copied across files. Fix: parametrize; move shared
   fixtures to conftest. Proof test: refactor; suite green.
   Severity: other. Batch: TST-2.
+  Resolved (2026-12-22): app, db, client and the fake launcher start are
+  fixtures in tests/conftest.py. The test_photos.py repeats were already
+  gone.
   **Layman:** Several tests repeat each other and could be combined.
   Kind: refactor.
   Source: review-2026-12-12 RT 1.5.
 
-- 📋 [CL-0211] **Split tests that check several behaviours, and move misplaced ones.**
+- ✅ [CL-0211] **Split tests that check several behaviours, and move misplaced ones.**
   Review type: Test.
   test_models.py:133, 194, 904; test_tags.py:234; test_routes.py:395 (merge
   half asserts only 200); test_hardening.py:451; test_two_way_sync.py:188,
@@ -1146,6 +1162,9 @@ efficiency / coding standards every item must comply with.
   test; move launcher classes and route tests to their own modules. Proof
   test: refactor; suite green.
   Severity: other. Batch: TST-2.
+  Resolved (2026-12-22): each listed test split. The restart-wait tests
+  moved to tests/test_launcher.py; TestRespawnCommand stayed, since the
+  code it tests is in server_control.py.
   **Layman:** Some tests check several things at once, so a failure is hard to read.
   Kind: refactor.
   Source: review-2026-12-12 RT 1.6.
