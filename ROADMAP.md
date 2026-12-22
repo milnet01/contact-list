@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: CL=290 -->
+<!-- ants-roadmap-id-high-water: CL=292 -->
 
 # Contact List — Roadmap
 
@@ -145,18 +145,20 @@ efficiency / coding standards every item must comply with.
   Kind: security.
   Source: review-2026-12-12 02 lane G (.gitignore:12).
 
-- 📋 [CL-0139] **CSV export does not quote fields, so a semicolon-splitting spreadsheet can see a formula.**
+- ✅ [CL-0139] **CSV export does not quote fields, so a semicolon-splitting spreadsheet can see a formula.**
   Review type: Codebase.
   routes/import_export.py:52: a contact named x;=1+1 exports unquoted, and a
   spreadsheet splitting on ; starts a cell =1+1 that _csv_safe never saw.
   Fix: csv.writer(buf, quoting=csv.QUOTE_ALL). Proof test: exporting that
   contact gives a line containing "x;=1+1".
   Severity: security. Batch: SEC-3.
+  Resolved (2026-12-22): shipped in e2faaef: the CSV export quotes every
+  field.
   **Layman:** A booby-trapped contact name could run a spreadsheet formula when an export is opened.
   Kind: security.
   Source: review-2026-12-12 RC-06.
 
-- 📋 [CL-0140] **The CSV formula-injection guard is only half tested: tab and CR leaders can be removed unnoticed.**
+- ✅ [CL-0140] **The CSV formula-injection guard is only half tested: tab and CR leaders can be removed unnoticed.**
   Review type: Test.
   tests/test_import_export.py:13-36 (guard at routes/import_export.py:83):
   cutting _CSV_FORMULA_LEADERS to ('=','@') still passes the class.
@@ -164,11 +166,13 @@ efficiency / coding standards every item must comply with.
   with those cases. Proof test: it fails when tab or CR is removed from the
   tuple (mutation run).
   Severity: security. Batch: SEC-3.
+  Resolved (2026-12-22): shipped in e2faaef: the formula guard tests
+  cover the tab and CR leaders.
   **Layman:** The check that stops a hostile name running as a spreadsheet formula could be broken without any test noticing.
   Kind: audit-fix.
   Source: review-2026-12-12 RT-05.
 
-- 📋 [CL-0141] **The Google sign-in listener uses the name "localhost" instead of 127.0.0.1.**
+- ✅ [CL-0141] **The Google sign-in listener uses the name "localhost" instead of 127.0.0.1.**
   Review type: Codebase.
   google_auth.py:33 calls run_local_server with default host='localhost';
   RFC 8252 §8.3 advises against it and the app binds 127.0.0.1 for that
@@ -176,6 +180,8 @@ efficiency / coding standards every item must comply with.
   Proof test: with InstalledAppFlow patched, google_auth.main() passes
   host='127.0.0.1'.
   Severity: security. Batch: SEC-3.
+  Resolved (2026-12-22): shipped in e2faaef: the sign-in listener uses
+  127.0.0.1.
   **Layman:** The Google sign-in step listens on a name another program could claim, rather than the fixed local address.
   Kind: security.
   Source: review-2026-12-12 RC-03 (localhost part); 02 lane E.
@@ -192,7 +198,7 @@ efficiency / coding standards every item must comply with.
   Kind: fix.
   Source: review-2026-12-12 RC-21 (app.py:110).
 
-- 📋 [CL-0143] **Google sign-in in the Linux download may fail to open the browser and hides the link.**
+- ✅ [CL-0143] **Google sign-in in the Linux download may fail to open the browser and hides the link.**
   Review type: Codebase.
   routes/sync.py:65 runs the auth child with the bundle's LD_LIBRARY_PATH;
   google_auth.py:33 opens the browser through stdlib webbrowser, the path
@@ -200,11 +206,13 @@ efficiency / coding standards every item must comply with.
   URL is hidden. Fix: open_browser=False plus browser.open_url. Proof test:
   frozen-Linux unit test asserts browser.open_url is used.
   Severity: bug. Batch: SEC-3.
+  Resolved (2026-12-22): shipped in e2faaef: the frozen app opens the
+  sign-in page through browser.open_url.
   **Layman:** On the Linux download, signing in to Google may fail with nothing on screen to explain it.
   Kind: fix.
   Source: review-2026-12-12 RC-03; 02 lane E (google_auth.py:33).
 
-- 📋 [CL-0144] **A CSV between about 500 KB and the 1 MiB limit previews fine, then fails with a bare 413 on Import.**
+- ✅ [CL-0144] **A CSV between about 500 KB and the 1 MiB limit previews fine, then fails with a bare 413 on Import.**
   Review type: Codebase.
   config.py:254-259 leaves Flask's MAX_FORM_MEMORY_SIZE at 500000, which
   caps the csv_text field even as multipart; app.py has no 413 handler. Fix:
@@ -212,11 +220,14 @@ efficiency / coding standards every item must comply with.
   handler. Proof test: upload a ~900 KB CSV then POST
   /contacts/import/apply; expect 200 and rows imported.
   Severity: bug. Batch: BUG-1.
+  Resolved (2026-12-22): MAX_FORM_MEMORY_SIZE in config.WEB_SECURITY
+  fits the re-posted CSV; a 413 renders error.html. Test:
+  tests/test_import_routes.py TestImportFixes.
   **Layman:** Importing a medium-sized spreadsheet looks fine at first, then fails with an error at the last step.
   Kind: fix.
   Source: review-2026-12-12 RC-11; RC-F (import.html:38); CL-0097 missed case.
 
-- 📋 [CL-0145] **Import merges a different person who shares a name into an existing contact.**
+- ✅ [CL-0145] **Import merges a different person who shares a name into an existing contact.**
   Review type: Codebase.
   models.py:1157 _find_import_match falls back to a name match even when the
   row has an email; importing John Smith <john2@y.com> updated the John
@@ -224,11 +235,13 @@ efficiency / coding standards every item must comply with.
   allows the name match only without an email. Fix: name match only when
   email is empty. Proof test: the second import returns created.
   Severity: bug. Batch: BUG-1.
+  Resolved (2026-12-22): _find_import_match uses the name only when the
+  row has no usable email. Tests: tests/test_import.py.
   **Layman:** Importing a list can merge two different people who share a name and lose one person's details.
   Kind: fix.
   Source: review-2026-12-12 RC-12.
 
-- 📋 [CL-0146] **Import can push a contact past the 50 custom-field limit, after which its edits are refused.**
+- ✅ [CL-0146] **Import can push a contact past the 50 custom-field limit, after which its edits are refused.**
   Review type: Codebase.
   models.py:1232 _fill_existing adds every new field; a contact with 50
   fields reached 51 and the edit form then answered 400. Fix: trim to the
@@ -236,11 +249,14 @@ efficiency / coding standards every item must comply with.
   row. Proof test: after that import the contact has 50 fields and the
   summary carries a warning.
   Severity: bug. Batch: BUG-1.
+  Resolved (2026-12-22): _fill_existing stops at MAX_CUSTOM_FIELDS and
+  import_contact returns the dropped count. Test:
+  tests/test_import_routes.py TestImportFixes.
   **Layman:** Importing can overfill a contact so you can no longer save changes to it.
   Kind: fix.
   Source: review-2026-12-12 RC-16; extends CL-0118.
 
-- 📋 [CL-0147] **Import stores emails and phones without the form's checks or formatting.**
+- ✅ [CL-0147] **Import stores emails and phones without the form's checks or formatting.**
   Review type: Codebase.
   models.py:1123-1131 and importer.py:138-139 store values as typed: email
   'a@b.com; c@d.com' was kept, and saving that contact then fails 400;
@@ -248,11 +264,14 @@ efficiency / coding standards every item must comply with.
   format_phone; a bad value becomes Email 2/Phone 2 with a warning. Proof
   test: that row imports, warns, and its edit form saves unchanged.
   Severity: bug. Batch: BUG-1.
+  Resolved (2026-12-22): imports call validate_core_fields; a refused
+  value moves to a numbered field, or is reported as not saved. Test:
+  tests/test_import_routes.py TestImportFixes.
   **Layman:** Imported contacts can hold an email the app itself rejects, so you can't save them without fixing it first.
   Kind: fix.
   Source: review-2026-12-12 RC-18 (models.py:1131); VD-03.
 
-- 📋 [CL-0148] **A CSV contact type of "Company" is silently imported as a person.**
+- ✅ [CL-0148] **A CSV contact type of "Company" is silently imported as a person.**
   Review type: Codebase.
   importer.py:154 compares the type case-sensitively: 'Company' became
   individual, 'company' became company. Spec §2.5 promises a warning for a
@@ -260,11 +279,14 @@ efficiency / coding standards every item must comply with.
   on coerced types. Proof test: apply_mapping with 'Company' gives company;
   an unknown type gives a warning.
   Severity: bug. Batch: BUG-1.
+  Resolved (2026-12-22): Type is compared in lower case and
+  apply_mapping returns the unknown types. Tests:
+  tests/test_importer.py, tests/test_import_routes.py TestImportFixes.
   **Layman:** Companies in an imported spreadsheet can be filed as people without notice.
   Kind: fix.
   Source: review-2026-12-12 RC-18 (importer.py:154); 04/RR-47.
 
-- 📋 [CL-0149] **Submitting the same import twice at once creates duplicate contacts.**
+- ✅ [CL-0149] **Submitting the same import twice at once creates duplicate contacts.**
   Review type: Codebase.
   models.py:1133 runs _find_import_match before its write transaction; two
   threads importing the same 400 rows left 472 contacts. Spec §2.7 says
@@ -272,22 +294,27 @@ efficiency / coding standards every item must comply with.
   Proof test: two concurrent import_contact loops over the same 400 rows
   leave 400 contacts.
   Severity: bug. Batch: BUG-1.
+  Resolved (2026-12-22): import_contact matches and writes inside one
+  BEGIN IMMEDIATE transaction. Tests: tests/test_import.py.
   **Layman:** Double-clicking Import can create the same people twice.
   Kind: fix.
   Source: review-2026-12-12 RC-24 (models.py:1134).
 
-- 📋 [CL-0150] **Folded vCard text can produce a false "card had no usable name" warning.**
+- ✅ [CL-0150] **Folded vCard text can produce a false "card had no usable name" warning.**
   Review type: Codebase.
   routes/import_export.py:115 _count_vcard_blocks counts raw BEGIN:VCARD
   lines; a folded NOTE continuation ' BEGIN:VCARD tail' counted 2 blocks
   against 1 parsed. Fix: have vcard.parse return the dropped count. Proof
   test: importing that file shows no skipped-card warning.
   Severity: bug. Batch: BUG-1.
+  Resolved (2026-12-22): vcard.count_cards counts unfolded lines,
+  simpler than having parse return the count. Test:
+  tests/test_import_routes.py TestImportFixes.
   **Layman:** The import summary can claim a card was skipped when nothing was.
   Kind: fix.
   Source: review-2026-12-12 RC-24 (routes/import_export.py:115).
 
-- 📋 [CL-0151] **vCard 4.0 phone numbers keep a "tel:" prefix that the form then rejects.**
+- ✅ [CL-0151] **vCard 4.0 phone numbers keep a "tel:" prefix that the form then rejects.**
   Review type: Codebase.
   vcard.py:352: TEL;VALUE=uri:tel:+1-555-555-5555;ext=12 is stored as
   tel:+1-555-555-5555;ext=12, which _PHONE_RE rejects, so editing that
@@ -295,6 +322,8 @@ efficiency / coding standards every item must comply with.
   form (or a custom field). Proof test: vcard.parse of that card yields a
   phone the form accepts.
   Severity: bug. Batch: BUG-2.
+  Resolved (2026-12-22): vcard._split_tel_uri strips tel: and keeps ext=
+  as a Phone extension field. Test: tests/test_vcard.py TestParse.
   **Layman:** Phone numbers from some newer address-book files arrive in a form the app then refuses to save.
   Kind: fix.
   Source: review-2026-12-12 RC-18 (vcard.py:352).
@@ -1871,6 +1900,31 @@ efficiency / coding standards every item must comply with.
   **Layman:** If you connect a different Google account, your contacts may not copy to it.
   Kind: audit-fix.
   Source: review-2026-12-12 lane D open question (google_sync.py:176-209).
+
+- 📋 [CL-0291] **Import drops new fields past 50 even when the matched contact already has some of them.**
+  Review type: Codebase.
+  routes/import_export.py _import_rows cuts a row to MAX_CUSTOM_FIELDS
+  before models._fill_existing removes names the contact already has, so a
+  new field late in a long row is dropped although there is room. Fix: let
+  _fill_existing apply the limit for a matched contact. Proof test: a row of
+  51 fields, 50 already on the contact and one new with room, keeps the new
+  one.
+  Severity: bug. Batch: BUG-2.
+  **Layman:** Importing a very wide row onto an existing contact can leave out a field that would have fitted.
+  Kind: fix.
+  Source: code-quality-review-2026-12-22 sibling review of BUG-1.
+
+- 📋 [CL-0292] **A vCard cut off before END:VCARD is reported as having no usable name.**
+  Review type: Codebase.
+  vcard.parse keeps a card only at END:VCARD, and _import_vcard_text calls
+  every missing card "had no usable name". A truncated file loses its last
+  contact with the wrong reason. Fix: finalise an open card at the end of the
+  file and at the next BEGIN:VCARD, or word the warning for both cases. Proof
+  test: a file with no END:VCARD imports the card or names the real reason.
+  Severity: bug. Batch: BUG-2.
+  **Layman:** If a contacts file is cut short, the last person is skipped with a misleading message.
+  Kind: fix.
+  Source: code-quality-review-2026-12-22 sibling review of BUG-1.
 
 ## 1.1.1 — Correctness and hardening
 
