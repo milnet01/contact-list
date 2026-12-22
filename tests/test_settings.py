@@ -62,6 +62,23 @@ class TestUpdateSettings:
         assert s['theme'] == settings_mod.SETTINGS_DEFAULTS['theme']  # default, NOT 'dark'
 
 
+class TestSettingListsAgree:
+    """CL-0212: a setting is written in several lists; half an entry fails here."""
+
+    def test_every_setting_has_a_default_and_a_validator(self):
+        assert settings_mod.SETTINGS_VALIDATORS.keys() == settings_mod.SETTINGS_DEFAULTS.keys()
+
+    def test_choice_sets_belong_to_real_settings(self):
+        # Only the settings picked from a fixed list have a set here.
+        assert settings_mod._ALLOWED.keys() <= settings_mod.SETTINGS_DEFAULTS.keys()
+
+    @pytest.mark.parametrize('key', settings_mod.SETTINGS_DEFAULTS)
+    def test_the_default_can_be_saved(self, db, key):
+        # Also runs each validator, so one with no _ALLOWED row raises here.
+        default = settings_mod.SETTINGS_DEFAULTS[key]
+        assert settings_mod.update_settings(db, {key: default}) == []
+
+
 class TestFriendlyDate:
     def _render(self, app, db, value):
         # Exercise the filter through the app's Jinja env, inside a request so
@@ -114,9 +131,7 @@ class TestChoicesHaveOneHome:
     def test_sort_columns_cover_exactly_the_sort_choices(self):
         assert set(models.SORT_COLUMNS) == set(settings_mod.SORTS)
 
-    @pytest.mark.parametrize('key', [
-        'theme', 'density', 'view', 'sort', 'sort_dir', 'default_type',
-    ])
+    @pytest.mark.parametrize('key', settings_mod._ALLOWED)
     def test_page_offers_exactly_the_allowed_values(self, app, key):
         html = app.test_client().get('/settings').get_data(as_text=True)
         select = re.search(
