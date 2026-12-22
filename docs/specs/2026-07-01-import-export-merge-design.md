@@ -144,8 +144,9 @@ For each parsed row, resolve a **match** against existing contacts:
 2. Only when the row has no email (none mapped, blank, or moved by the check
    below), on the mapped name — a row whose email matches nobody is a new
    contact, even when its name is taken (CL-0145):
-   `SELECT id FROM contacts WHERE name = ? COLLATE NOCASE ORDER BY id LIMIT 1`
-   — the `COLLATE NOCASE` idiom from `models.find_duplicates`.
+   the first contact by id with the same `contact_lookup.name_key`, the key
+   `models.find_duplicates` compares too, so accented names match in any case
+   (CL-0156).
 
 - **No match** → create a new contact.
 - **Match** → **additive update only**: set phone or notes on the existing
@@ -194,7 +195,7 @@ flat kwargs), resolves the match (§2.5) and performs create-or-additive-update
 in one transaction opened with `BEGIN IMMEDIATE`, so two imports at once cannot
 both miss the match (CL-0149), and returns
 `(contact_id, 'created' | 'updated', dropped)`, `dropped` being the custom
-fields a matched contact had no room for.
+fields past `MAX_CUSTOM_FIELDS`.
 Reuses `_validate_contact_type` / `_validate_custom_field_names`.
 
 ## 3. vCard import & export (CL-0023)
@@ -293,8 +294,8 @@ POST like any other (§6).
 - `BDAY` → custom field `birthday`, stored as `YYYY-MM-DD` or `MM-DD` when the
   value is `YYYY-MM-DD`, `YYYYMMDD`, `--MM-DD` or `--MMDD` (a trailing time is
   dropped); any other value is kept as written. `ADR` → `address`: its
-  non-empty components joined with `, `. `ORG` on a card that is not a company
-  (see Type) → `organization`. The first of each counts. An `X-LABEL` param
+  non-empty components joined with `, `. `ORG`, joined the same way (CL-0153),
+  on a card that is not a company (see Type) → `organization`. The first of each counts. An `X-LABEL` param
   gives the field name instead, but only when it passes `valid_field_name`;
   otherwise the default name stands (INV-4).
 - `X-CL` properties → custom fields, name from the `X-LABEL` param — still
@@ -305,10 +306,12 @@ POST like any other (§6).
   `organization` is kept.
 - **Quoted-printable.** A value whose params include `ENCODING=QUOTED-PRINTABLE`
   or a bare `QUOTED-PRINTABLE` (vCard 2.1, still common in Android exports) is
-  decoded, in its `CHARSET` (UTF-8 when absent), before anything else reads it.
+  decoded, in its `CHARSET` (UTF-8 when absent or unable to decode it), before anything else reads it.
   Its soft line breaks are joined during unfolding: a quoted-printable line
   ending in `=` continues on the next line, which has no leading space.
 - Unescapes `\\ \, \; \n` in values.
+- **Skipped cards.** A card with no usable name, or with no `END:VCARD` (a file
+  cut short), is skipped, and the summary counts them (CL-0292).
 - **Empty / zero-card file** → flash "No contacts found in the file."
 
 ## 4. Merge duplicates (CL-0024)
@@ -507,3 +510,4 @@ questions the current gate asks.
 | 3 | 2026-10-02 | 2 | 0 | 1 | 1 | 0 | 2 | 0 | Gate armed by the CL-0093 amendment (§3.1: an individual's `N` split at the last word). **One loop only, at the user's standing instruction** — not run to convergence. Both lanes held all four questions and confirmed import reads `FN` before `N`, so INV-2 holds. Both raised that the emitter and `test_vcard` still write the whole-name `N`; dismissed — the amendment precedes its code, which lands next with the test. Out of radius, filed as CL-0097 at lane detail: a saved CSV mapping keyed by header loses a duplicate header's target (also a code defect); §2.6 calls the header signature "raw" against §2.4; and, unverified, the 1 MiB limit's unit is unstated. Dismissed as false on checking the code: label collisions on `idx_cf_unique` (the importer bumps `n` until unique) and a missing vCard skip count (the route counts unusable cards). Second share: 0 of 2 verified inside the armed span. Neither lane arrived with a git snapshot. |
 | impl | 2026-11-05 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0120 amendment to §4.2: merge returns to the page it started from (its `ref`), not always to Duplicates. The old sentence was already untrue of the preview's guard, which used the `ref`. |
 | impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0144 to CL-0149 and CL-0151 amendment: §2.5 (name match only without an email, email and phone checks, field cap, type case and warnings), §2.7 (`BEGIN IMMEDIATE`, third return value), vCard values (`tel:`), §6 (form-field cap, 413 page), INV-2 (its exception). No invariant added or withdrawn. |
+| impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0152, CL-0153, CL-0156 and CL-0292 amendment: §2.5 (name match on `name_key`), vCard values (`ORG` parts, charset fallback, skipped cards). No invariant added or withdrawn. |

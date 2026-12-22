@@ -1023,3 +1023,10 @@ class TestFormErrorRerender:
         }, content_type='multipart/form-data')
         assert resp.status_code == 400
         assert re.search(rb'name="remove_photo" value="1"\s+checked', resp.data)
+
+
+def test_a_very_long_search_does_not_crash(client):
+    # CL-0155: SQLite refuses a LIKE pattern this long, once there is a row to
+    # compare it with.
+    _create_contact(client, _get_csrf(client))
+    assert client.get('/contacts?q=' + 'x' * 60_000).status_code == 200

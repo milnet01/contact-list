@@ -64,7 +64,7 @@ def _unescape(value: str) -> str:
 
 
 def _split_structured(value: str) -> list[str]:
-    """Split a structured value on unescaped ';' (for the N property)."""
+    """Split a structured value (N, ADR, ORG) on unescaped ';'."""
     parts: list[str] = []
     buf: list[str] = []
     i = 0
@@ -185,8 +185,7 @@ def _finalize(card: dict) -> dict | None:
     if card['bday'] is not None:
         standard.append((card['bday'][0], _normalise_bday(card['bday'][1])))
     if card['adr'] is not None:
-        parts = [_unescape(p).strip() for p in _split_structured(card['adr'][1])]
-        address = ', '.join(p for p in parts if p)
+        address = _join_structured(card['adr'][1])
         if address:
             standard.append((card['adr'][0], address))
     if card['org'] and card['org_label'] and not is_company:
@@ -238,8 +237,12 @@ def _decode_quoted_printable(value: str, params: list[str]) -> str:
     raw = quopri.decodestring(value.encode('utf-8'))
     charset = _param_value(params, 'CHARSET') or 'utf-8'
     try:
-        return raw.decode(charset, errors='replace')
-    except LookupError:  # a charset name Python does not know
+        text = raw.decode(charset, errors='replace')
+        text.encode('utf-8')  # half a character decodes, but cannot be stored
+        return text
+    except (LookupError, ValueError):
+        # A charset Python does not know, or one such as idna that cannot decode
+        # this value (UnicodeError is a ValueError) (CL-0152).
         return raw.decode('utf-8', errors='replace')
 
 
@@ -267,6 +270,13 @@ def _unfold(text: str) -> list[str]:
     return lines
 
 
+def _join_structured(value: str) -> str:
+    """A raw structured value's non-empty parts as one line: 'Acme;Sales' reads
+    'Acme, Sales'."""
+    parts = [_unescape(p).strip() for p in _split_structured(value)]
+    return ', '.join(p for p in parts if p)
+
+
 def _split_tel_uri(value: str) -> tuple[str, str | None]:
     """(number, extension) from a TEL value. vCard 4.0 writes a phone as a URI,
     'tel:+1-555-555-5555;ext=12', which the contact form refuses (CL-0151). Any
@@ -285,14 +295,14 @@ def count_cards(text: str) -> int:
 
 def parse(text: str) -> list[dict]:
     """Parse a vCard 3.0/4.0 document into contact dicts. Cards with no usable
-    name are skipped.
+    name, and a card with no END:VCARD, are skipped.
 
     While a card is read it is a dict of raw properties, which _finalize turns
     into the contact. Its keys:
       fn, n_raw     FN text, unescaped; the raw N value (re-split by _finalize).
       n_given,
       n_family      the N parts, unescaped; decide company vs. person.
-      org           ORG text, unescaped; org_label is its custom-field name.
+      org           ORG parts joined with ', '; org_label is its custom-field name.
       kind          KIND, lower-cased.
       notes         NOTE text, unescaped.
       bday          (label, unescaped value); _finalize normalises the value.
@@ -352,7 +362,7 @@ def parse(text: str) -> list[dict]:
             card['n_given'] = parts[1] if len(parts) > 1 else ''
         elif prop == 'ORG':
             if card['org'] is None:
-                card['org'] = _unescape(value)
+                card['org'] = _join_structured(value)
                 card['org_label'] = _label(params, 'organization')
         elif prop == 'BDAY':
             if card['bday'] is None:

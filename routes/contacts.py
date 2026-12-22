@@ -59,6 +59,9 @@ bp = Blueprint('contacts', __name__)
 
 _EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
 _PHONE_RE = re.compile(r'^[\d\s\+\-\(\)\.]{3,30}$')
+# Search text past this is cut: SQLite refuses a LIKE pattern over 50,000 bytes,
+# which made a very long search an error page (CL-0155).
+_MAX_SEARCH_LEN = 200
 
 
 def _validate_custom_fields(form: MultiDict[str, str]) -> tuple[list[tuple[str, str]], list[str]]:
@@ -192,7 +195,7 @@ def contact_list() -> ResponseReturnValue:
     per_page = per_page_arg if per_page_arg is not None else int(s['per_page'])
     per_page = max(1, min(per_page, Config.MAX_CONTACTS_PER_PAGE))
 
-    search = request.args.get('q', '').strip()
+    search = request.args.get('q', '').strip()[:_MAX_SEARCH_LEN]
     contact_type = request.args.get('type', '').strip()
     letter = request.args.get('letter', '').strip()
     # CL-0037: repeated ?tag= params, normalized (dedup/clean) via the same

@@ -92,6 +92,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   They arrived with "tel:" in front, which the app then refused to save. An
   extension number is kept in its own field.
 
+- **Contacts files with unusual text settings no longer crash the import.**
+  (CL-0152)
+
+- **Company names from contacts files read properly.** (CL-0153)
+  A company with a department showed as "Acme;Sales". It now reads
+  "Acme, Sales".
+
+- **Searching for a phone number finds the person.** (CL-0154)
+  A whole number is found with or without spaces. Your own country's numbers
+  are also found with or without the country code.
+
+- **A very long search no longer shows an error page.** (CL-0155)
+
+- **Accented names match in capitals or small letters.** (CL-0156)
+  Search, duplicate warnings and importing now treat "élodie" and "Élodie" as
+  the same name. This updates the contacts file, so an older version of the app
+  can no longer save contacts in it.
+
+- **Importing a wide row keeps every field that fits.** (CL-0291)
+  Fields the contact already had were counted against the limit of 50.
+
+- **A contacts file that was cut short says so.** (CL-0292)
+  The last person was skipped with a message blaming their name.
+
 ## [1.3.0] - 2026-12-12
 
 **Theme:** An About page, and steadier Google sync

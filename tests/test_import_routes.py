@@ -284,6 +284,23 @@ class TestImportFixes:
         assert b'no usable name' not in resp.data
 
 
+    def test_a_card_cut_short_is_not_blamed_on_its_name(self, client):
+        # CL-0292
+        vcf = b'BEGIN:VCARD\nFN:Zara\nEND:VCARD\nBEGIN:VCARD\nFN:Yusuf\nTEL:+278'
+        data = _upload(vcf, 'contacts.vcf')
+        data['_csrf_token'] = _csrf(client)
+        resp = client.post('/contacts/import', data=data,
+                           content_type='multipart/form-data')
+        assert b'1 card(s) had no usable name or were cut short' in resp.data
+
+    def test_a_file_whose_only_card_is_cut_short_says_so(self, client):
+        data = _upload(b'BEGIN:VCARD\nFN:Yusuf\nTEL:+278', 'contacts.vcf')
+        data['_csrf_token'] = _csrf(client)
+        resp = client.post('/contacts/import', data=data,
+                           content_type='multipart/form-data')
+        assert b'1 card(s) had no usable name or were cut short' in resp.data
+
+
 class TestVcardImportExport:
     def test_import_vcf_immediately(self, client, app):
         token = _csrf(client)

@@ -59,13 +59,14 @@ def _escape_like(term: str) -> str:
     return term.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
 
 
-# CL-0066: the two derived keys stored in contact_lookup. Both used to be
-# computed per row at query time -- the letter by a SQLite application-defined
-# function, which no index can serve, and the phone by a Python parse per
-# candidate row. Computing them on write instead makes both an indexed lookup.
+# CL-0066: the derived keys stored in contact_lookup. The letter and the phone
+# used to be computed per row at query time -- the letter by a SQLite
+# application-defined function, which no index can serve, and the phone by a
+# Python parse per candidate row. Computing them on write instead makes each an
+# indexed lookup. The name key (CL-0156) is there because SQLite folds A-Z only.
 # Every path that writes contacts.name or contacts.phone calls sync_lookup
-# inside its own transaction; backfill_lookup catches rows written before this
-# migration, and rebuild_phone_keys handles a phone_region change.
+# inside its own transaction; backfill_lookup fills in the rows a
+# migration emptied, and rebuild_phone_keys handles a phone_region change.
 
 
 def _first_letter(name: str | None) -> str:
@@ -84,6 +85,13 @@ def _first_letter(name: str | None) -> str:
         return '#'
     base = unicodedata.normalize('NFD', ch)[0].upper()
     return base if base.isascii() and base.isalpha() else '#'
+
+
+def _name_key(name: str) -> str:
+    """The name as compared for search, duplicates and import matching: case
+    folded for every script, with an accent typed as a separate character
+    joined to its letter. 'Élodie' and 'élodie' match; 'Elodie' does not."""
+    return unicodedata.normalize('NFC', name.casefold())
 
 
 def _phone_key(phone: str | None, region: str) -> str | None:
@@ -123,11 +131,12 @@ def sync_lookup(
     back insert would put a phantom letter in the alpha nav's counts.
     """
     db.execute(
-        'INSERT INTO contact_lookup (contact_id, letter, phone_key) '
-        'VALUES (?, ?, ?) '
-        'ON CONFLICT(contact_id) DO UPDATE SET '
-        'letter = excluded.letter, phone_key = excluded.phone_key',
-        [contact_id, _first_letter(name), _phone_key(phone, _stored_region(db))],
+        'INSERT INTO contact_lookup (contact_id, letter, phone_key, name_key) '
+        'VALUES (?, ?, ?, ?) '
+        'ON CONFLICT(contact_id) DO UPDATE SET letter = excluded.letter, '
+        'phone_key = excluded.phone_key, name_key = excluded.name_key',
+        [contact_id, _first_letter(name), _phone_key(phone, _stored_region(db)),
+         _name_key(name)],
     )
 
 
@@ -135,10 +144,10 @@ def backfill_lookup(db: sqlite3.Connection) -> int:
     """Give a contact_lookup row to every contact that lacks one. Returns how
     many were written.
 
-    Run at startup. Covers the rows that existed before migration 009, and
-    self-heals a row inserted by something outside the app (a restored dump, a
-    hand-written INSERT) -- without it those contacts would be missing from the
-    alpha nav and from duplicate detection entirely.
+    Run at startup. Covers the rows that existed before migration 013, which
+    empties the table, and self-heals a row inserted by something outside the
+    app (a restored dump, a hand-written INSERT) -- without it those contacts
+    would be missing from the alpha nav, name search and duplicate detection.
     """
     region = _stored_region(db)
     rows = db.execute(
@@ -150,10 +159,11 @@ def backfill_lookup(db: sqlite3.Connection) -> int:
         return 0
     with db:
         db.executemany(
-            'INSERT INTO contact_lookup (contact_id, letter, phone_key) '
-            'VALUES (?, ?, ?)',
+            'INSERT INTO contact_lookup (contact_id, letter, phone_key, name_key) '
+            'VALUES (?, ?, ?, ?)',
             [
-                (r['id'], _first_letter(r['name']), _phone_key(r['phone'], region))
+                (r['id'], _first_letter(r['name']), _phone_key(r['phone'], region),
+                 _name_key(r['name']))
                 for r in rows
             ],
         )
@@ -181,9 +191,11 @@ def _build_contact_query(
     contact_type: str | None = None,
     letter: str | None = None,
     tags: list[str] | None = None,
-) -> tuple[str, list[str | int]]:
+    phone_key: str | None = None,
+) -> tuple[str, list[str | int | None]]:
     """Build the complete listing SELECT, with its WHERE clause for the given
-    filters. Returns (query, params); append only ORDER BY / LIMIT."""
+    filters. ``phone_key`` is the search text's E.164 form when it reads as a
+    phone number. Returns (query, params); append only ORDER BY / LIMIT."""
     # has_photo is a scalar EXISTS column spliced into the static SELECT prefix,
     # not a JOIN — a JOIN would fan out rows and inflate the COUNT(*)-over-subquery
     # total (the same constraint as CL-0025). No bound param, no effect on ordering.
@@ -196,7 +208,7 @@ def _build_contact_query(
         'EXISTS (SELECT 1 FROM contact_favourites f WHERE f.contact_id = contacts.id) '
         'AS is_favourite FROM contacts'
     )
-    params: list[str | int] = []
+    params: list[str | int | None] = []
     conditions: list[str] = []
 
     if search:
@@ -206,13 +218,19 @@ def _build_contact_query(
         # values via a subquery (CL-0025). We match field *values*, not field
         # *names* — merges create fields literally named "Phone 2"/"Email 2",
         # so matching names would make "phone" hit every merged contact.
+        # The name is compared through its key, so an accented letter matches in
+        # either case (CL-0156). A whole phone number is also compared through
+        # its key, so spacing does not matter (CL-0154); a NULL one matches
+        # nothing.
         conditions.append(
-            "(name LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\' "
-            "OR phone LIKE ? ESCAPE '\\' OR notes LIKE ? ESCAPE '\\' "
+            "(id IN (SELECT contact_id FROM contact_lookup "
+            "WHERE name_key LIKE ? ESCAPE '\\' OR phone_key = ?) "
+            "OR email LIKE ? ESCAPE '\\' OR phone LIKE ? ESCAPE '\\' OR notes LIKE ? ESCAPE '\\' "
             "OR id IN (SELECT contact_id FROM custom_fields "
             "WHERE field_value LIKE ? ESCAPE '\\'))"
         )
-        params.extend([term, term, term, term, term])
+        name_term = f'%{_escape_like(_name_key(search))}%'
+        params.extend([name_term, phone_key, term, term, term, term])
 
     if contact_type in VALID_CONTACT_TYPES:
         conditions.append('type = ?')
@@ -273,7 +291,12 @@ def list_contacts(
     per_page = max(1, min(per_page, Config.MAX_CONTACTS_PER_PAGE))
     page = max(1, page)
 
-    query, params = _build_contact_query(search, contact_type, letter, tags)
+    # phonenumbers skips leading words, so 'Bob 0821234567' would find whoever has
+    # that number. Only text without letters is read as a phone.
+    phone_key = None
+    if search and not any(c.isalpha() for c in search):
+        phone_key = phoneutil.normalize_e164(search, _stored_region(db))
+    query, params = _build_contact_query(search, contact_type, letter, tags, phone_key)
 
     count_query = f'SELECT COUNT(*) FROM ({query})'
     total: int = db.execute(count_query, params).fetchone()[0]
@@ -369,14 +392,12 @@ def find_duplicates(
     sources of truth for one comparison.
     """
     warnings: list[str] = []
-    id_filter = 'AND id != ?' if exclude_id is not None else ''
-    # The phone lookup joins contacts, where a bare `id` would be ambiguous.
-    join_id_filter = 'AND c.id != ?' if exclude_id is not None else ''
+    id_filter = 'AND l.contact_id != ?' if exclude_id is not None else ''
     base_params: list = [exclude_id] if exclude_id is not None else []
 
     rows = db.execute(
-        f'SELECT id, name FROM contacts WHERE name = ? COLLATE NOCASE {id_filter}',
-        [name, *base_params],
+        f'SELECT 1 FROM contact_lookup l WHERE l.name_key = ? {id_filter} LIMIT 1',
+        [_name_key(name), *base_params],
     ).fetchall()
     if rows:
         warnings.append(f'A contact named "{name}" already exists.')
@@ -391,7 +412,7 @@ def find_duplicates(
         rows = db.execute(
             f'SELECT c.name FROM contact_lookup l '
             f'JOIN contacts c ON c.id = l.contact_id '
-            f'WHERE l.phone_key = ? {join_id_filter} LIMIT 1',
+            f'WHERE l.phone_key = ? {id_filter} LIMIT 1',
             [target, *base_params],
         ).fetchall()
         if rows:
@@ -401,8 +422,8 @@ def find_duplicates(
 
 
 # The columns each duplicate group row carries; templates/duplicates.html reads
-# these. Unqualified so the phone query's JOIN (contact_lookup has none of them)
-# and the single-table queries share one list.
+# these. Unqualified so the name and phone queries' JOIN (contact_lookup has none
+# of them) and the single-table query share one list.
 _DUPLICATE_COLUMNS = 'id, type, name, email, phone'
 
 
@@ -424,17 +445,18 @@ def find_all_duplicates(
     result: dict[str, list[list[sqlite3.Row]]] = {'name': [], 'email': [], 'phone': []}
     cols = _DUPLICATE_COLUMNS
 
-    # Duplicate names (case-insensitive)
+    # Duplicate names, by the same key as find_duplicates (CL-0156)
     name_groups = db.execute(
-        "SELECT name COLLATE NOCASE AS norm_name "
-        "FROM contacts GROUP BY norm_name HAVING COUNT(*) > 1 LIMIT ?",
+        'SELECT name_key FROM contact_lookup '
+        'GROUP BY name_key HAVING COUNT(*) > 1 LIMIT ?',
         [limit],
     ).fetchall()
     for row in name_groups:
         contacts = db.execute(
-            f"SELECT {cols} FROM contacts "
-            "WHERE name = ? COLLATE NOCASE ORDER BY name COLLATE NOCASE",
-            [row['norm_name']],
+            f'SELECT {cols} FROM contacts '
+            'JOIN contact_lookup l ON l.contact_id = contacts.id '
+            'WHERE l.name_key = ? ORDER BY name COLLATE NOCASE',
+            [row['name_key']],
         ).fetchall()
         result['name'].append(contacts)
 
@@ -1119,8 +1141,8 @@ def import_contact(
     name when the row has no email; on a match, fills only a blank phone or
     notes and adds only not-yet-present custom-field names — never overwrites
     (INV-1). Returns (contact_id, 'created' | 'updated', dropped), where dropped
-    counts new custom fields a matched contact had no room for. Takes a parsed
-    dict because the importer builds fields dynamically from the column mapping."""
+    counts the new custom fields past MAX_CUSTOM_FIELDS. Takes a parsed dict
+    because the importer builds fields dynamically from the column mapping."""
     contact_type = (fields.get('type') or '').strip() or 'individual'
     _validate_contact_type(contact_type)
     name = (fields.get('name') or '').strip()
@@ -1129,17 +1151,21 @@ def import_contact(
     notes = (fields.get('notes') or '').strip() or None
     custom_fields = custom_fields or []
     _validate_field_lengths(name, email, phone, notes)
-    _validate_custom_field_names(custom_fields)
 
+    # The custom fields are checked inside the transaction, once it is known
+    # which will be written: a field dropped anyway must not refuse the row
+    # (CL-0291). A refusal there rolls everything back.
     with db:
         # Take the write lock before the lookup, or two imports running at once
         # both find no match and both insert (CL-0149).
         db.execute('BEGIN IMMEDIATE')
         match_id = _find_import_match(db, email, name)
         if match_id is None:
+            kept = custom_fields[:MAX_CUSTOM_FIELDS]
+            _validate_custom_field_names(kept)
             return _insert_imported(
-                db, contact_type, name, email, phone, notes, custom_fields
-            ), 'created', 0
+                db, contact_type, name, email, phone, notes, kept
+            ), 'created', len(custom_fields) - len(kept)
         dropped = _fill_existing(db, match_id, phone, notes, custom_fields)
         return match_id, 'updated', dropped
 
@@ -1162,11 +1188,12 @@ def _find_import_match(
             return row['id']
     elif name:
         row = db.execute(
-            'SELECT id FROM contacts WHERE name = ? COLLATE NOCASE ORDER BY id LIMIT 1',
-            [name],
+            'SELECT contact_id FROM contact_lookup WHERE name_key = ? '
+            'ORDER BY contact_id LIMIT 1',
+            [_name_key(name)],
         ).fetchone()
         if row:
-            return row['id']
+            return row['contact_id']
     return None
 
 
@@ -1237,6 +1264,7 @@ def _fill_existing(
     missing = [(fn, fv) for fn, fv in custom_fields if fn.lower() not in existing_names]
     # A Google-synced contact can already be past the cap: no room, not negative.
     to_add = missing[:max(0, MAX_CUSTOM_FIELDS - len(existing_names))]
+    _validate_custom_field_names(to_add)
     if to_add:
         insert_custom_fields(db, match_id, to_add)
     # Mark edited only when the import actually changed data -- a pure no-op

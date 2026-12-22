@@ -388,18 +388,18 @@ export/import of tags, Google-group sync, and per-tag colours (future items).
 CREATE TABLE contact_lookup (
     contact_id  INTEGER PRIMARY KEY REFERENCES contacts(id) ON DELETE CASCADE,
     letter      TEXT NOT NULL,   -- folded uppercase initial, or '#'
-    phone_key   TEXT             -- E.164 form, or the raw string, or NULL
+    phone_key   TEXT,            -- E.164 form, or the raw string, or NULL
+    name_key    TEXT NOT NULL    -- the name case-folded for every script
 );
 
 CREATE INDEX idx_lookup_letter ON contact_lookup(letter);
 CREATE INDEX idx_lookup_phone  ON contact_lookup(phone_key);
+CREATE INDEX idx_lookup_name   ON contact_lookup(name_key);
 ```
 
-Two derived keys, precomputed on write so 7.2's indexing rule can hold for
-them. Both were previously computed per row at query time: the initial by an
-application-defined SQLite function, which no index can serve, and the phone
-by a Python parse per candidate row. The alpha nav's counts, the `?letter=`
-filter and both duplicate finders read this table instead.
+Derived keys, precomputed on write so 7.2's indexing rule can hold for them:
+SQLite can compute none of them itself. The alpha nav's counts, the `?letter=`
+filter, search, import's name match and both duplicate finders read this table.
 
 - **`letter`** comes from `models._first_letter`, which folds accents
   ("Elodie" from "Élodie") and buckets any non-A-Z initial under `#`. One
@@ -407,7 +407,10 @@ filter and both duplicate finders read this table instead.
 - **`phone_key`** is the E.164 form, falling back to the raw string when
   `phonenumbers` cannot parse it, and `NULL` when there is no phone. That form
   depends on the `phone_region` setting, so `models.rebuild_phone_keys`
-  recomputes the column whenever that setting changes.
+  recomputes the column whenever that setting changes. Search text that reads as
+  a whole phone number is matched on it too (CL-0154).
+- **`name_key`** comes from `models._name_key`, because SQLite's `NOCASE` and
+  `LIKE` fold A-Z only: "élodie" matches "Élodie", "Elodie" does not (CL-0156).
 - **Maintenance.** `models.sync_lookup` runs inside the same transaction as
   every write to `contacts.name` or `contacts.phone` -- including the Google
   sync pull. `models.backfill_lookup` runs at startup and gives a row to any
@@ -441,8 +444,7 @@ Contact_List/
 │   ├── select-arrow.svg   # Dropdown arrow; a file because the CSP blocks data: images
 │   └── app.js             # Minimal JS for search/filter/custom fields
 ├── migrations/
-│   ├── 001_initial.sql
-│   └── 002_add_indexes.sql
+│   └── NNN_<name>.sql     # Numbered; each runs once, in order
 └── tests/
     ├── test_models.py
     └── test_routes.py
@@ -637,7 +639,7 @@ All routes are server-rendered HTML. No REST/JSON API in v1 (add in v2 if needed
 
 | Param | Description |
 |-------|-------------|
-| `q` | Search term (matches name, email, phone, notes, and custom-field values) |
+| `q` | Search term (matches name, email, phone, notes, and custom-field values); cut to `routes/contacts.py`'s `_MAX_SEARCH_LEN` |
 | `type` | Filter by `individual` or `company` |
 | `letter` | Filter by first letter (A-Z or `#` for non-alpha) |
 | `tag` | Filter by tag (repeatable; matches contacts carrying **all** given tags) |

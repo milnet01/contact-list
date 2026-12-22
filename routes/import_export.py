@@ -185,17 +185,13 @@ def _import_rows(
     for fields, cfs in rows:
         name = fields['name'] or '(unnamed)'
         fields, cfs, moved = _check_email_phone(fields, cfs)
-        # A card or row with more fields than a contact may hold still
-        # imports; only the fields past the cap are dropped.
-        dropped = max(0, len(cfs) - MAX_CUSTOM_FIELDS)
         try:
-            cid, action, no_room = import_contact(db, fields, cfs[:MAX_CUSTOM_FIELDS])
+            cid, action, dropped = import_contact(db, fields, cfs)
         except ValueError as exc:
             refused += 1
             warnings.append(f'{name[:40]}: {exc}')
             continue
         warnings.extend(f'{name[:40]}: {text}' for text in _moved_warnings(db, cid, moved))
-        dropped += no_room
         if dropped:
             warnings.append(
                 f'{name[:40]}: {dropped} custom field(s) past '
@@ -226,24 +222,27 @@ def _import_vcard_text(text: str) -> ResponseReturnValue:
     summary. Additive import (import_contact) is non-destructive, so there is
     nothing to preview-gate."""
     cards = vcard.parse(text)
-    if not cards:
+    found = vcard.count_cards(text)
+    if not found:
         flash('No contacts found in the file.', 'error')
         return redirect(url_for('contacts.import_view'))
 
-    # vcard.parse drops any card with no usable name, and those are skips the
-    # user is entitled to hear about; the cards import_contact refuses are
-    # counted by _import_rows.
-    unusable = vcard.count_cards(text) - len(cards)
+    # vcard.parse drops a card with no usable name or no END:VCARD (a file cut
+    # short, whose last value may be half there), and those are skips the user is
+    # entitled to hear about; the cards import_contact refuses are counted by
+    # _import_rows.
+    unusable = found - len(cards)
     warnings: list[str] = []
     if unusable > 0:
-        warnings.append(f'{unusable} card(s) had no usable name and were skipped.')
+        warnings.append(
+            f'{unusable} card(s) had no usable name or were cut short, and were skipped.')
 
     rows = []
     for card in cards:
         # Sanitise externally-supplied custom-field names and number a repeated
         # one ('Nickname 2'), as the CSV path does, so one odd label can't fail
         # the whole contact's import and numbering drops no value. Only fields
-        # past MAX_CUSTOM_FIELDS are dropped, by _import_rows, with a warning.
+        # past MAX_CUSTOM_FIELDS are dropped, by import_contact, with a warning.
         used: set[str] = set()
         cfs: list[tuple[str, str]] = []
         for name, value in card['custom_fields']:

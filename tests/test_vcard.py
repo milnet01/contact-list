@@ -255,7 +255,7 @@ class TestStandardPropertyImport:
             'ADR;TYPE=HOME:;;1 Main;Town;;1234;ZA\nORG:Acme;Sales\nEND:VCARD\n')
         assert dict(card['custom_fields']) == {
             'birthday': '1990-05-01', 'address': '1 Main, Town, 1234, ZA',
-            'organization': 'Acme;Sales',
+            'organization': 'Acme, Sales',  # CL-0153
         }
 
     def test_birthday_forms(self):
@@ -295,6 +295,16 @@ class TestQuotedPrintable:
                     'NOTE;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Caf=C3=A9 =\r\nnoir\r\n'
                     'END:VCARD\r\n')
         assert card['notes'] == 'Café noir'
+
+    def test_a_charset_that_cannot_decode_falls_back_to_utf8(self):
+        # CL-0152: idna is a codec Python knows and raises UnicodeError for.
+        # unicode_escape can yield half a character, which nothing can store.
+        assert _one('BEGIN:VCARD\nFN;CHARSET=unicode_escape;QUOTED-PRINTABLE:'
+                    'A=5Cud800\nEND:VCARD\n')['name'].encode('utf-8')
+        for charset in ('idna', 'no-such-charset', 'a\0b'):
+            card = _one(f'BEGIN:VCARD\nVERSION:2.1\nFN;CHARSET={charset};'
+                        'QUOTED-PRINTABLE:Jos=C3=A9\nEND:VCARD\n')
+            assert card['name'] == 'José', charset
 
     def test_vcard_21_bare_parameter(self):
         card = _one('BEGIN:VCARD\nVERSION:2.1\nN;CHARSET=UTF-8;QUOTED-PRINTABLE:Garc=C3=ADa;Jos=C3=A9;;;\n'

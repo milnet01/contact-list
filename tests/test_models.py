@@ -1,5 +1,6 @@
 import datetime
 import sqlite3
+import unicodedata
 
 import pytest
 
@@ -801,14 +802,42 @@ class TestFieldCaps:
                 db, {'name': 'X', 'type': 'individual', 'notes': overlong}
             )
 
-    def test_import_rejects_too_many_custom_fields(self, db):
+    def test_import_keeps_no_more_than_the_cap_of_custom_fields(self, db):
         custom_fields = [
             (f'Field{i}', 'v') for i in range(models.MAX_CUSTOM_FIELDS + 1)
         ]
+        cid, _action, dropped = models.import_contact(
+            db, {'name': 'X', 'type': 'individual'}, custom_fields=custom_fields
+        )
+        assert dropped == 1
+        assert len(models.get_custom_fields(db, cid)) == models.MAX_CUSTOM_FIELDS
+
+    def test_import_counts_only_new_fields_against_the_cap(self, db):
+        # CL-0291: 40 names the contact has already, then 11 new ones. Only the
+        # last new one is past the cap.
+        have = [(f'Old{i}', 'v') for i in range(40)]
+        models.create_contact(db, 'individual', 'Alice', custom_fields=have)
+        new = [(f'New{i}', 'v') for i in range(11)]
+        cid, action, dropped = models.import_contact(
+            db, {'name': 'Alice', 'type': 'individual'}, custom_fields=have + new)
+        names = {r['field_name'] for r in models.get_custom_fields(db, cid)}
+        assert action == 'updated' and dropped == 1
+        assert 'New9' in names and 'New10' not in names
+
+    def test_a_field_that_is_dropped_anyway_cannot_refuse_the_row(self, db):
+        fields = [(f'F{i}', 'v') for i in range(models.MAX_CUSTOM_FIELDS)]
+        fields.append(('Last', 'V' * (models.MAX_CF_VALUE_LEN + 1)))
+        row = {'name': 'X', 'type': 'individual'}
+        assert models.import_contact(db, row, custom_fields=fields)[1:] == ('created', 1)
+        assert models.import_contact(db, row, custom_fields=fields)[1:] == ('updated', 1)
+
+    def test_a_refused_field_leaves_a_matched_contact_unchanged(self, db):
+        cid = models.create_contact(db, 'individual', 'Alice')
         with pytest.raises(ValueError):
             models.import_contact(
-                db, {'name': 'X', 'type': 'individual'}, custom_fields=custom_fields
-            )
+                db, {'name': 'Alice', 'type': 'individual', 'phone': '0115550001'},
+                custom_fields=[('Bio', 'V' * (models.MAX_CF_VALUE_LEN + 1))])
+        assert models.get_contact(db, cid)['phone'] is None
 
     def test_import_rejects_overlong_custom_field_value(self, db):
         overlong_value = [('Bio', 'V' * (models.MAX_CF_VALUE_LEN + 1))]
@@ -917,6 +946,46 @@ class TestLookupKeys:
         assert self._keys(db, cid)['phone_key'] == '+12025550123'
         warnings = models.find_duplicates(db, 'Bob', '+1 202-555-0123')
         assert any('already used by "Alice"' in w for w in warnings)
+
+    def test_search_finds_a_phone_however_it_is_typed(self, db):
+        # CL-0154
+        models.create_contact(db, 'individual', 'Alice', phone='+27 82 123 4567')
+        models.create_contact(db, 'individual', 'Bob', phone='+27 82 999 9999')
+        for typed in ('0821234567', '082 123 4567', '+27821234567', '82 123'):
+            rows, _total = models.list_contacts(db, search=typed)
+            assert [r['name'] for r in rows] == ['Alice'], typed
+
+    def test_a_search_with_words_is_not_read_as_a_phone(self, db):
+        models.create_contact(db, 'individual', 'Alice', phone='+27 82 123 4567')
+        assert models.list_contacts(db, search='Bob 0821234567')[1] == 0
+
+    def test_accented_names_match_in_any_case(self, db):
+        # CL-0156: SQLite's own case folding covers A-Z only.
+        cid = models.create_contact(db, 'individual', 'Élodie')
+        assert models.find_duplicates(db, 'élodie')
+        assert not models.find_duplicates(db, 'élodie', exclude_id=cid)
+        # NFD: the same letter typed as e plus a separate accent.
+        for typed in ('élod', 'ÉLOD', unicodedata.normalize('NFD', 'élod')):
+            assert models.list_contacts(db, search=typed)[1] == 1, typed
+        assert models.import_contact(
+            db, {'name': 'ÉLODIE', 'type': 'individual'})[:2] == (cid, 'updated')
+        models.create_contact(db, 'individual', 'élodie')
+        assert [len(g) for g in models.find_all_duplicates(db)['name']] == [2]
+
+    def test_an_older_database_gets_name_keys_on_start(self, app):
+        with app.app_context():
+            db = get_db()
+            models.create_contact(db, 'individual', 'Élodie')
+            with open('migrations/009_lookup_keys.sql', encoding='utf-8') as f:
+                db.executescript('DROP TABLE contact_lookup;' + f.read())
+            db.execute("INSERT INTO contact_lookup SELECT id, 'E', NULL FROM contacts")
+            db.execute("DELETE FROM schema_version WHERE filename > '013'")
+            db.commit()
+        again = create_app({**app.config})
+        with again.app_context():
+            db = get_db()
+            assert models.list_contacts(db, search='élod')[1] == 1
+            assert models.get_letter_counts(db) == {'E': 1}
 
     def test_unchanged_phone_region_does_not_rebuild(self, db):
         cid = models.create_contact(db, 'individual', 'Alice', phone='0115550001')
