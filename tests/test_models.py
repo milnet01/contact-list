@@ -414,12 +414,25 @@ class TestTypeCounts:
 
 
 class TestEscapeLike:
-    def test_special_chars(self, db):
-        models.create_contact(db, 'individual', '100% Organic')
-        models.create_contact(db, 'individual', '1000 Oaks')
-        results, total = models.list_contacts(db, search='100%')
-        assert total == 1
-        assert results[0]['name'] == '100% Organic'
+    @pytest.mark.parametrize('column', ['name', 'notes', 'custom field'])
+    @pytest.mark.parametrize(('typed', 'decoy'), [
+        ('100%', '1000'),
+        ('a_b', 'axb'),
+        ('c\\d', 'cd'),
+    ])
+    def test_a_special_character_matches_only_itself(self, db, typed, decoy, column):
+        def add(text):
+            if column == 'name':
+                return models.create_contact(db, 'individual', text)
+            if column == 'notes':
+                return models.create_contact(db, 'individual', 'Someone', notes=text)
+            return models.create_contact(
+                db, 'individual', 'Someone', custom_fields=[('Code', text)])
+
+        wanted = add(typed)
+        add(decoy)
+        results, _total = models.list_contacts(db, search=typed)
+        assert [r['id'] for r in results] == [wanted]
 
 
 class TestCustomFieldValidation:

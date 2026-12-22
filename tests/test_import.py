@@ -202,6 +202,21 @@ class TestMergeContacts:
                                   {'type': 'individual', 'name': 'Ann',
                                    'email': None, 'phone': None, 'notes': None}, [])
 
+    @pytest.mark.parametrize('gone', ['survivor', 'loser'])
+    def test_a_contact_already_deleted_stops_the_whole_merge(self, db, gone):
+        # CL-0208: another tab can delete one between the preview and the merge.
+        a = models.create_contact(db, 'individual', 'Ann')
+        b = models.create_contact(db, 'individual', 'Bea')
+        missing = models.create_contact(db, 'individual', 'Gone')
+        models.delete_contact(db, missing)
+        survivor, losers = (missing, [a, b]) if gone == 'survivor' else (a, [b, missing])
+        with pytest.raises(ValueError, match=rf'not found: \[{missing}\]'):
+            models.merge_contacts(db, survivor, losers,
+                                  {'type': 'individual', 'name': 'Merged',
+                                   'email': None, 'phone': None, 'notes': None}, [])
+        assert models.get_contact(db, a)['name'] == 'Ann'
+        assert models.get_contact(db, b)['name'] == 'Bea'
+
 
 class TestImportProfiles:
     def test_missing_returns_none(self, db):

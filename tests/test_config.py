@@ -133,6 +133,15 @@ class TestSecretKeyPersistenceEdges:
         assert [f for f in os.listdir(cfg_dir) if f.endswith('.tmp')] == []
 
 
+@posix_modes_only
+def test_the_stored_key_is_private(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # CL-0208: anyone who can read the key can forge a session.
+    monkeypatch.setattr(config, '_CONFIG_DIR', str(tmp_path / 'contact-list'))
+    config._load_or_create_secret_key()
+    mode = (tmp_path / 'contact-list' / 'secret_key').stat().st_mode
+    assert mode & 0o777 == 0o600
+
+
 class TestSecretKeyFloor:
     """CL-0069: SECRET_KEY from the environment had no length floor, so
     SECRET_KEY=x signed every session and CSRF token with a one-byte key."""

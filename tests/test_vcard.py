@@ -136,6 +136,13 @@ class TestParse:
         text = 'BEGIN:VCARD\nVERSION:3.0\nFN:Jane Doe\nN:Doe;Jane;;;\nORG:BigCo\nEND:VCARD\n'
         assert _one(text)['type'] == 'individual'
 
+    def test_each_card_keeps_its_own_values(self):
+        cards = vcard.parse(
+            'BEGIN:VCARD\nVERSION:3.0\nFN:Zara\nEMAIL:z@x.com\nNOTE:hers\nEND:VCARD\n'
+            'BEGIN:VCARD\nVERSION:3.0\nFN:Yusuf\nTEL:555-2\nEND:VCARD\n')
+        assert [(c['name'], c['email'], c['phone'], c['notes']) for c in cards] == [
+            ('Zara', 'z@x.com', None, 'hers'), ('Yusuf', None, '555-2', None)]
+
     def test_empty_file_yields_nothing(self):
         assert vcard.parse('') == []
 

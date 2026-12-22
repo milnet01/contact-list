@@ -42,3 +42,16 @@ def test_open_url_spawns_xdg_open_with_clean_env_when_frozen_linux(monkeypatch):
     browser.open_url('http://127.0.0.1:5002')
     assert calls['cmd'] == ['xdg-open', 'http://127.0.0.1:5002']
     assert 'LD_LIBRARY_PATH' not in calls['env']  # bundle removed for the child
+
+
+def test_open_url_falls_back_to_webbrowser_without_xdg_open(monkeypatch):
+    monkeypatch.setattr(browser.sys, 'frozen', True, raising=False)
+    monkeypatch.setattr(browser.sys, 'platform', 'linux')
+
+    def no_xdg_open(*args, **kwargs):
+        raise FileNotFoundError('xdg-open')
+    monkeypatch.setattr(browser.subprocess, 'Popen', no_xdg_open)
+    opened = []
+    monkeypatch.setattr(browser.webbrowser, 'open', opened.append)
+    browser.open_url('http://127.0.0.1:5002')
+    assert opened == ['http://127.0.0.1:5002']

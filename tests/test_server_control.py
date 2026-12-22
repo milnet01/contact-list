@@ -4,9 +4,11 @@ Test safety: NO test ever execs or exits the process. Two safeguards —
 (1) the route tests patch ``server_control.schedule`` and the ``schedule`` unit
 test patches ``threading.Thread`` (so the real body never runs); (2)
 ``_run_after_delay`` returns early when ``PYTEST_CURRENT_TEST`` is set, so even a
-missed patch cannot replace/kill the pytest interpreter.
+missed patch cannot replace/kill the pytest interpreter. Only
+``TestRunAfterDelay`` switches (2) off, after replacing sleep, Popen and _exit.
 """
 
+from types import SimpleNamespace
 from typing import ClassVar
 
 import pytest
@@ -79,6 +81,64 @@ class TestSchedule:
         monkeypatch.setattr(server_control.os, '_exit', boom)
         server_control._run_after_delay('restart')   # must return, not raise
         server_control._run_after_delay('shutdown')
+
+
+class TestRunAfterDelay:
+    """CL-0207: the body that restarts or stops the app, run with recorders in
+    place of the three calls that would touch the real process."""
+
+    @pytest.fixture()
+    def process(self, monkeypatch):
+        """The calls made, in order. Set ``spawn_error`` to make Popen fail."""
+        process = SimpleNamespace(calls=[], popen=None, spawn_error=None)
+
+        def popen(argv, **kwargs):
+            process.calls.append('spawn')
+            process.popen = (argv, kwargs)
+            if process.spawn_error is not None:
+                raise process.spawn_error
+
+        monkeypatch.setattr(server_control.time, 'sleep',
+                            lambda seconds: process.calls.append(('sleep', seconds)))
+        monkeypatch.setattr(server_control.subprocess, 'Popen', popen)
+        monkeypatch.setattr(server_control.os, '_exit',
+                            lambda code: process.calls.append(('exit', code)))
+        monkeypatch.setattr(server_control, '_respawn_command',
+                            lambda: (['the-app', '--flag'], {'MARK': '1'}))
+
+        def run(action):
+            # Not in the fixture body: pytest sets the variable again before the
+            # test. From here on only the recorders protect the pytest process.
+            monkeypatch.delenv('PYTEST_CURRENT_TEST')
+            server_control._run_after_delay(action)
+        process.run = run
+        return process
+
+    def test_restart_waits_then_spawns_then_exits(self, process):
+        process.run('restart')
+        assert process.calls == [
+            ('sleep', server_control._FLUSH_DELAY_S), 'spawn', ('exit', 0)]
+        assert server_control._FLUSH_DELAY_S > 0
+
+    def test_the_new_copy_outlives_this_one_and_frees_the_port(self, process):
+        process.run('restart')
+        argv, kwargs = process.popen
+        assert argv == ['the-app', '--flag']
+        assert kwargs['env'] == {'MARK': '1'}
+        assert kwargs['cwd'] == os.getcwd()
+        assert kwargs['start_new_session'] is True
+        # Inheriting the listening socket would keep the port taken.
+        assert kwargs.get('close_fds', True) is True
+
+    def test_shutdown_waits_then_exits_without_a_new_copy(self, process):
+        process.run('shutdown')
+        assert process.calls == [('sleep', server_control._FLUSH_DELAY_S), ('exit', 0)]
+
+    def test_a_failed_restart_keeps_the_old_server(self, process, caplog):
+        process.spawn_error = OSError('no such program')
+        process.run('restart')
+        assert process.calls == [('sleep', server_control._FLUSH_DELAY_S), 'spawn']
+        assert 'restart (respawn) failed' in caplog.text
 
 
 class TestServerControlRoute:
@@ -203,6 +263,33 @@ class TestRespawnCommand:
         assert argv == ['C:\\Apps\\contact-list.exe', '--flag']
         assert env['PYINSTALLER_RESET_ENVIRONMENT'] == '1'
         assert env[server_control.RESTART_MARKER] == '1'
+
+
+class TestIsWithin:
+    """CL-0208: decides whether an inherited APPIMAGE is this app's own."""
+
+    @pytest.mark.parametrize(('path', 'expected'), [
+        ('mount/usr/contact-list', True),
+        ('mount', True),
+        ('mount-2/contact-list', False),        # shares only the first letters
+        ('mount/../other/contact-list', False),
+    ])
+    def test_inside_or_not(self, tmp_path, path, expected):
+        inside = server_control._is_within(str(tmp_path / path), str(tmp_path / 'mount'))
+        assert inside is expected
+
+    @pytest.mark.skipif(sys.platform == 'win32', reason='symlinks need a privilege on Windows')
+    def test_a_symlink_to_the_folder_counts(self, tmp_path):
+        (tmp_path / 'real').mkdir()
+        (tmp_path / 'link').symlink_to(tmp_path / 'real')
+        assert server_control._is_within(
+            str(tmp_path / 'link' / 'contact-list'), str(tmp_path / 'real'))
+
+    def test_different_windows_drives_are_not_inside(self, monkeypatch):
+        def commonpath(paths):
+            raise ValueError("Paths don't have the same drive")
+        monkeypatch.setattr(server_control.os.path, 'commonpath', commonpath)
+        assert server_control._is_within('D:\\app.exe', 'C:\\mount') is False
 
 
 class TestRestartWait:

@@ -61,6 +61,34 @@ class TestImportUpload:
         assert b'csv_text' in resp.data  # carried CSV
         assert b'Alice' in resp.data     # preview
 
+    def _refused(self, client, app, content, filename):
+        """Upload a file that must create no contact; return the page shown."""
+        data = _upload(content, filename)
+        data['_csrf_token'] = _csrf(client)
+        resp = client.post('/contacts/import', data=data,
+                           content_type='multipart/form-data', follow_redirects=True)
+        assert resp.status_code == 200
+        with app.app_context():
+            assert models.list_contacts(get_db())[1] == 0
+        return resp.data
+
+    def test_a_file_that_is_not_utf8_says_how_to_fix_it(self, client, app):
+        page = self._refused(client, app, 'Name\nZoë\n'.encode('latin-1'), 'contacts.csv')
+        assert b'please save it as UTF-8' in page
+        assert b'map_0' not in page
+
+    def test_a_vcf_file_that_holds_no_card_is_refused(self, client, app):
+        page = self._refused(client, app, b'Name,Email\nAlice,a@x.com\n', 'contacts.vcf')
+        assert b'No contacts found in the file' in page
+
+    def test_a_vcard_under_another_extension_is_still_read_as_one(self, client, app):
+        data = _upload(b'\nbegin:vcard\nFN:Zara\nEND:VCARD\n', 'contacts.txt')
+        data['_csrf_token'] = _csrf(client)
+        client.post('/contacts/import', data=data, content_type='multipart/form-data')
+        with app.app_context():
+            contacts, _total = models.list_contacts(get_db())
+            assert [c['name'] for c in contacts] == ['Zara']
+
     def test_missing_csrf_rejected(self, client):
         resp = client.post('/contacts/import', data=_upload(b'Name\nAlice\n'),
                            content_type='multipart/form-data')
