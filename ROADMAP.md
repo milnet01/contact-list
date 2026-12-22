@@ -2172,7 +2172,7 @@ efficiency / coding standards every item must comply with.
   Kind: package.
   Source: found while doing CL-0214, 2026-12-22.
 
-- 🚧 [CL-0298] **A release build can pass while the app inside it is broken.**
+- ✅ [CL-0298] **A release build can pass while the app inside it is broken.**
   release.yml builds the three downloads but never starts them. Rehearsal
   run 51044629050 was green for Windows while /sync in its .exe answered 500
   (CL-0214). Fix: after each build, start the result with a scratch home, a
@@ -2188,6 +2188,9 @@ efficiency / coding standards every item must comply with.
   Windows. GitHub had no macOS runner and cancelled build-macos unstarted; it
   is queued again. Re-run with: gh run rerun 51102802241 --failed. Close this
   once build-macos is green, before any release.
+  2026-12-22: attempt 3 of rehearsal run 51102802241 got a macOS runner, and
+  build-macos passed: / and /sync both answered. All three builds are now
+  checked this way.
   **Layman:** A download that does not work properly could be released, because nobody starts it first.
   Kind: test.
   Source: found while doing CL-0214, 2026-12-22.
