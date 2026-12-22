@@ -48,8 +48,8 @@ the migration runner (`db.py`), the CSRF-on-POST guard (`app.py`), and the
 
 ### 2.1 New `contact_favourites` table — migration `007_favourites.sql`
 
-A companion table (not a column on `contacts`) so the migration is idempotent
-under the runner's crash window — SQLite has no `ADD COLUMN IF NOT EXISTS`, but
+A companion table (not a column on `contacts`) so the migration is idempotent:
+SQLite has no `ADD COLUMN IF NOT EXISTS`, but
 `CREATE TABLE IF NOT EXISTS` re-runs cleanly. Mirrors `contact_photos` (005) and
 `contact_edits` (006). Presence of a row = the contact is a favourite; cascade
 delete keeps it in lockstep with the contact. (`created_at` is kept for symmetry

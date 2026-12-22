@@ -363,7 +363,6 @@ def sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncResu
         for contact_id, person in photo_jobs:
             try:
                 _store_person_photo(config, db, contact_id, person)
-                db.commit()
             except Exception:
                 db.rollback()
                 log.exception('Skipping the photo for contact %s', contact_id)
@@ -798,7 +797,8 @@ def _store_person_photo(config: Mapping[str, Any], db: sqlite3.Connection, conta
     Non-fatal: any network/validation error is logged and swallowed so it never
     aborts the contact import (photos spec INV-5). Only https ``*.googleusercontent.com``
     URLs are fetched (SSRF guard, photos spec INV-6), on every redirect hop too. Call it with
-    no transaction open: the download must not hold the write lock (CL-0070)."""
+    no transaction open: the download must not hold the write lock (CL-0070), and
+    it commits its own change."""
     for entry in person.get('photos', []):
         if entry.get('default'):
             continue  # Google's generated silhouette — worse than our initials
@@ -814,12 +814,15 @@ def _store_person_photo(config: Mapping[str, Any], db: sqlite3.Connection, conta
         try:
             data = _fetch_photo_bytes(url)
             old_ext = models.get_contact_photo_ext(db, contact_id)
-            ext = photos.save_photo(config, contact_id, data, old_ext=old_ext)
+            ext = photos.save_photo(config, contact_id, data)
         except Exception:  # noqa: BLE001 -- a photo never aborts the import (photos spec INV-5); logged
             log.warning('Skipping photo for contact %s (download/validation failed)', contact_id)
             return
         models.set_contact_photo(db, contact_id, ext)
         models.set_photo_source(db, contact_id, url)
+        db.commit()
+        if old_ext != ext:   # only once the row names the new file (CL-0166)
+            photos.discard_photo(config, contact_id, old_ext)
         return  # first usable photo only
 
 

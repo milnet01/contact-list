@@ -259,9 +259,7 @@ if an earlier-unreleased migration lands first; §12's `006` filename inherits t
 caveat). `ON DELETE CASCADE` (with the `PRAGMA foreign_keys = ON` that `db.py
 get_db` already sets — and the migration runner `init_db` shares `get_db`, so FKs
 are ON during migrations too) auto-removes the row on contact delete. The migration is **just** the `CREATE TABLE IF NOT EXISTS`,
-which is trivially idempotent under the runner's crash window (`db.py init_db` —
-`executescript` self-commits before the `schema_version` INSERT, so a re-run must
-be a no-op).
+which is trivially idempotent.
 
 **No backfill — deliberately.** Existing contacts get **no** `contact_edits` row at
 migration time; `edited_at` stays absent until the user genuinely edits the contact
@@ -1030,3 +1028,4 @@ older logs use.
 | impl | 2026-11-06 | 0 | — | — | — | — | — | — | Not a review loop; no reviewer was dispatched. CL-0124 amendment to §4 (dirty_linked uses `>=`), §5 Step 0 (snapshot under `BEGIN IMMEDIATE`, records `started`), §5 Step 3 (marks edits at or after `started` pending, `since` the new baseline), §7 (Google's time compared in whole seconds), §9 Partial run and INV-1. No invariant added or withdrawn. No gate: an amendment gets no automatic review (global rule 14). |
 | impl | 2026-11-06 | 0 | — | — | — | — | — | — | Not a review loop; no reviewer was dispatched. CL-0125 amendment to §9: a 404 while pushing a linked contact is treated as a tombstone (unlink, delete its `sync_pending` row, re-created next sync); other errors stay pending. No invariant added or withdrawn. No gate: an amendment gets no automatic review (global rule 14). |
 | impl | 2026-11-08 | 0 | — | — | — | — | — | — | Not a review loop; no reviewer was dispatched. CL-0126 amendment to §7 (a pending contact with no `updateTime` on three syncs, counted in `sync_no_time`, takes Google's copy and is named in the report), §8.1 (`SyncResult.no_time_google`) and §9 Partial run. Decided by the user 2026-11-08. No invariant added or withdrawn. No gate: an amendment gets no automatic review (global rule 14). |
+| impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0167 amendment to §4: a migration and its `schema_version` row now commit together, so the crash-window reason is gone. No invariant added or withdrawn. |

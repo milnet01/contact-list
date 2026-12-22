@@ -10,8 +10,7 @@
 -- indexed, so each becomes an indexed lookup or a GROUP BY over an index.
 --
 -- A side table rather than ALTER TABLE ADD COLUMN: SQLite has no ADD COLUMN
--- IF NOT EXISTS, and the runner re-runs a migration whose schema_version row
--- was not durable yet, so a non-idempotent statement would fail the retry.
+-- IF NOT EXISTS, so that statement could not be run twice.
 -- CREATE TABLE IF NOT EXISTS re-runs cleanly -- the same reason 005/006/007/
 -- 008 are side tables.
 --

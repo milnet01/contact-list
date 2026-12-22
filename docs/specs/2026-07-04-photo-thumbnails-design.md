@@ -173,7 +173,8 @@ two existing functions modified (`save_photo`, `delete_photo`):
   swallowed failure** — both `generate_thumbnail` raising `ValueError` (undecodable
   bytes) **and** its own filesystem write raising `OSError` (disk full, permission,
   cross-device `os.replace`) are caught and turned into `False`, leaving no
-  thumbnail. This bool is what `avatar_filename` (§5) branches on, so it need not
+  thumbnail: an existing one shows the replaced photo, so it is removed, and
+  `avatar_filename` (§5) passes over one older than its original (CL-0165). This bool is what `avatar_filename` (§5) branches on, so it need not
   re-`os.path.exists` the thumb path. Crucially, catching the write `OSError` keeps
   the **lazy serve path** (§5) non-throwing: unlike today's read-only `photo` route,
   it writes on a GET, so an unswallowed write error would be a new way for a GET to
@@ -186,10 +187,10 @@ two existing functions modified (`save_photo`, `delete_photo`):
   upload / sync) has its thumbnail ready before the first avatar request. Return
   value (the ext) is unchanged, so both call-sites and their tests are unaffected.
 - **`delete_photo(config, contact_id, ext)`** — additionally unlink
-  `_thumb_path` (same `FileNotFoundError`-ignored pattern). Because `save_photo`
-  deletes `old_ext` first, replacing a `png` with a `jpg` removes both `<id>.png`
-  and `<id>_thumb.png` before writing the new pair — no orphan thumbnail of the
-  old ext is left behind.
+  `_thumb_path` (same `FileNotFoundError`-ignored pattern). Replacing a `png`
+  with a `jpg` calls it for the old ext once the database names the new one
+  (photos spec §8), so both `<id>.png` and `<id>_thumb.png` go — no orphan
+  thumbnail of the old ext is left behind.
 
 ## 5. Serve route
 
@@ -215,7 +216,7 @@ def photo(contact_id: int):
 
 New `photos.avatar_filename(config, contact_id, ext) -> str` returns the
 **basename** to serve:
-1. If `<id>_thumb.<ext>` exists → return it.
+1. If `<id>_thumb.<ext>` exists and is not older than the original → return it.
 2. Else **read the original `<id>.<ext>` bytes** and pass them to
    `_write_thumbnail(config, contact_id, ext, data)` (§4 — it takes decoded
    *bytes*, not a path, so `avatar_filename` does the `open()`/read). If it returns
@@ -364,8 +365,8 @@ def _real_png(w, h):
   add one asserting **no** `_thumb` file is left for the undecodable input.
 - **`delete_photo` removes both** original and thumbnail; missing thumbnail is
   ignored (no raise).
-- **Replace ext removes old thumbnail:** save real PNG, then save real JPEG with
-  `old_ext='png'` → neither `<id>.png` nor `<id>_thumb.png` remains; `<id>.jpg`
+- **Replace ext removes old thumbnail:** store a real PNG, then upload a real JPEG
+  to the same contact → neither `<id>.png` nor `<id>_thumb.png` remains; `<id>.jpg`
   and `<id>_thumb.jpg` do.
 - **`avatar_filename` lazy path:** write only an original `<id>.png` (no thumb),
   call `avatar_filename` → `<id>_thumb.png` now exists and is returned. Second
@@ -404,6 +405,6 @@ def _real_png(w, h):
 | INV-3 | Thumbnails preserve aspect ratio and never upscale (a ≤ 256 px input is returned at its original dimensions). | `test_photos.py` downscale / no-upscale |
 | INV-3b | EXIF orientation is applied so rotated phone photos come back upright. | `test_photos.py` orientation-6 landscape → thumbnail height > width |
 | INV-4 | Any thumbnail failure — undecodable bytes *or* a filesystem write error — is non-fatal: the original is still saved and is served full-size; no exception escapes `save_photo` or the serve route (incl. the lazy write on a GET). | `test_photos.py` fake-blob save + fallback |
-| INV-5 | `delete_photo` and an ext-changing `save_photo` remove the matching `_thumb` file — no orphan thumbnails. | `test_photos.py` delete / replace-ext |
+| INV-5 | `delete_photo` and an ext-changing replacement remove the matching `_thumb` file — no orphan thumbnails. | `test_photos.py` delete; `test_storage_safety.py` replace-ext |
 | INV-6 | The avatar route serves the thumbnail when available, lazily generates it when missing, and falls back to the original otherwise — always via a `send_from_directory` basename (no traversal). | `test_photos.py` avatar_filename + `test_routes.py` served-body-is-256 |
 | INV-7 | Pillow only ever decodes bytes that passed `detect_image_ext` + the 4 MiB cap **when first saved** (the lazy path re-decodes an already-validated stored original, never fresh input); magic-byte validation remains the gatekeeper. | code review (§6) + `test_photos.py` junk-rejected |

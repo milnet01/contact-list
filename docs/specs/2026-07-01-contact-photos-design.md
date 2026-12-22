@@ -74,15 +74,13 @@ pip dependency** (§3).
   The id is an integer from the DB and the ext is from our own allow-list (§3) —
   **no user-supplied filename ever touches the path.**
 - One photo per contact. Replacing a photo overwrites; because the extension can
-  change (png → jpg), the writer deletes any pre-existing `<contact_id>.*` for
-  that contact before writing the new file (it reads the old ext from the DB row,
-  §2.2, and unlinks that exact file).
+  change (png → jpg), the caller then unlinks the file of the old ext (read from the
+  DB row, §2.2), once the row names the new one (§8).
 
 ### 2.2 Database — new `contact_photos` table
 
-A separate table, **not** a new column on `contacts`. Rationale: the migration
-runner (`db.py:init_db`) requires every migration to be idempotent (re-runnable
-after a crash between `executescript` COMMIT and the `schema_version` INSERT).
+A separate table, **not** a new column on `contacts`. Rationale: every
+migration here is written to be idempotent, so a file can safely run twice.
 SQLite supports `CREATE TABLE IF NOT EXISTS` but has no `ADD COLUMN IF NOT
 EXISTS`, so a column migration could not satisfy that rule. A table also mirrors
 the existing `custom_fields` pattern and auto-removes its row on contact delete
@@ -219,12 +217,12 @@ WebP when bytes 8–11 spell `WEBP`, so both offsets must be checked:
 `detect_image_ext(data: bytes) -> str | None` returns the ext or None (reject).
 It must tolerate inputs shorter than the longest signature (12 bytes) — a slice
 that runs past the end simply won't match, so short/empty input returns None
-rather than raising. `save_photo(config, contact_id, data, *, old_ext) -> str`
+rather than raising. `save_photo(config, contact_id, data) -> str`
 validates **size first** (§3 item 2, the size cap) **then magic bytes** — so an
 oversize non-image is rejected as oversize, and the sync path's `MAX_PHOTO_BYTES +
 1` read (§4) is always caught by the size check before content inspection. It then
-deletes `photos/<id>.<old_ext>` if `old_ext` is given, writes the new file, returns
-the new ext; raises `ValueError` (specific exception) on any reject. Callers
+writes the new file and returns the new ext, leaving a photo stored under another
+ext for the caller to unlink (§8); raises `ValueError` (specific exception) on any reject. Callers
 translate that into a flashed message / skipped sync photo. Here `config` is the
 Flask app config (dict-like `app.config`) — the same `config` object
 `sync_contacts` receives and passes to `_load_credentials`, which reads
@@ -304,7 +302,7 @@ changed photo a new URL, so a changed photo is fetched.
 - On `update`, handle the upload branch **first**: if a non-empty `photo` file is
   present, store it and **ignore `remove_photo`** (the upload wins — a new file
   was explicitly chosen). Only when no new file is present and `remove_photo` is
-  ticked, call `clear_contact_photo` and unlink the file. Spelling out this order
+  ticked, call `clear_contact_photo`, commit, then unlink the file. Spelling out this order
   avoids the trap where processing `remove_photo` after the upload would delete
   the file just written.
 - Either branch also calls `clear_photo_source` (CL-0088): the stored photo is no
@@ -377,11 +375,12 @@ unlink it explicitly:
   need a picker the merge screen doesn't have yet.
 
 A tiny helper `photos.delete_photo(config, contact_id, ext)` centralises the
-unlink (guards `ext is None`, ignores `FileNotFoundError`). `save_photo`'s own
-"delete the old file before writing the new ext" step (§2.1, §3) **delegates to
-this same `delete_photo`**, passing its `old_ext` as the `ext` argument — one
-unlink implementation, so the `old_ext` (keyword-only on `save_photo`) and `ext`
-(positional on `delete_photo`) refer to the same value.
+unlink (guards `ext is None`, ignores `FileNotFoundError`). Every caller
+reaches it through `photos.discard_photo`, which logs any other `OSError` instead
+of raising: the change is already saved, so a locked file must not become an error
+page (CL-0164). A replacement whose ext differs unlinks the old file the same way,
+after the commit that names the new one, so a failed database write leaves the
+photo the row still names (CL-0166).
 
 ## 9. Security & robustness
 
@@ -507,3 +506,4 @@ back-filled here. Columns are the four questions the current gate asks.
 | Loop | Date | Lanes | Q1 | Q2 | Q3 | Q4 | Verified | Fixed | Outcome |
 |------|------|-------|----|----|----|----|----------|-------|---------|
 | 1 | 2026-09-28 | 2 | 0 | 0 | 1 | 0 | 1 | 1 | Gate armed by the CL-0088 amendment (§2.2 `contact_photo_sources`, §2.3 helpers, §4 skip-unchanged, §5 clear on manual change, §11 tests, §13). **One loop only, at the user's standing instruction.** Both lanes held all four questions and filed no findings. A lane's open question became the one fix: the skip checked the DB row only, so a photo whose file went missing would never be fetched again while its URL held — §4 now also requires the file on disk. **Unverified, declared:** that Google keeps an unchanged photo's URL stable between syncs (both lanes asked); no Google credentials here. If it does not, the skip never fires and sync behaves as before. Open questions resolved clean, not tallied: a manual upload being replaced by Google's photo on the next sync is today's behaviour, unchanged; §10's file table is not read by a builder of this change. Neither lane arrived with a git snapshot. |
+| impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0164 and CL-0166 amendment to §2.1, §3, §5 and §8: the old file is unlinked after the commit, and a locked one is logged. §2.2: why migrations are idempotent. No invariant added or withdrawn. |

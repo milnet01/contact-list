@@ -16,6 +16,7 @@ only touches the filesystem and raw bytes.
 from __future__ import annotations
 
 import io
+import logging
 import os
 import tempfile
 from collections.abc import Mapping
@@ -24,6 +25,8 @@ from typing import Any
 from PIL import Image, ImageOps
 
 from config import ensure_private_dir
+
+log = logging.getLogger(__name__)
 
 # Deliberately below the app-wide MAX_CONTENT_LENGTH (5 MiB, config.py) so an
 # oversize upload reaches our friendly ValueError flash instead of Flask's raw
@@ -175,43 +178,37 @@ def _write_thumbnail(config: Mapping[str, Any], contact_id: int, ext: str, data:
     Returns ``True`` when a thumbnail was written, ``False`` on any swallowed
     failure -- an undecodable body (``generate_thumbnail`` raising
     ``ValueError``) or a filesystem error (``OSError``: disk full, permission,
-    an unmakeable folder, cross-device ``os.replace``). On a decode failure any
-    existing thumbnail is removed, since it belongs to the photo being replaced;
-    on a write failure the previous thumbnail is left as it was. The caller
-    falls back to the full-size original. Swallowing every ``OSError`` is what
-    keeps the lazy serve path (which writes on a GET) from ever 500-ing where
+    an unmakeable folder, cross-device ``os.replace``). Either way any existing
+    thumbnail is removed, since it belongs to the photo being replaced
+    (CL-0165); one that cannot be is skipped by ``avatar_filename`` for its
+    age. The caller falls back to the full-size original. Swallowing every
+    ``OSError`` is what keeps the lazy serve path (which writes on a GET) from ever 500-ing where
     the old read-only route could not.
     """
     final = _thumb_path(config, contact_id, ext)
     try:
         thumb_bytes = generate_thumbnail(data, ext)
-    except ValueError:
+        ensure_private_dir(config['PHOTOS_DIR'])
+        _atomic_write(config['PHOTOS_DIR'], f'{contact_id}_thumb.', final, thumb_bytes)
+        return True
+    except (ValueError, OSError):
         try:
             _remove_quietly(final)
         except OSError:
             pass
         return False
-    try:
-        ensure_private_dir(config['PHOTOS_DIR'])
-        _atomic_write(config['PHOTOS_DIR'], f'{contact_id}_thumb.', final, thumb_bytes)
-        return True
-    except OSError:
-        return False
 
 
-def save_photo(config: Mapping[str, Any], contact_id: int, data: bytes, *, old_ext: str | None = None) -> str:
+def save_photo(config: Mapping[str, Any], contact_id: int, data: bytes) -> str:
     """Validate ``data`` and store it as ``<contact_id>.<ext>``. Return the ext.
 
     Checks size first (so an oversize non-image is reported as oversize), then
     magic bytes. Raises ``ValueError`` on either reject.
 
-    The new file is written and put in place BEFORE any existing one at
-    ``old_ext`` is removed. The other order -- delete, then write -- destroyed
-    the contact's existing photo whenever the write then failed (a full disk, an
-    unwritable directory), leaving the database still naming a file that was
-    gone, so the avatar 404'd permanently (CL-0071). The extension can change
-    across a replacement (png -> jpg), so the old file is a separate path and
-    still needs removing once the new one is safely down.
+    The extension can change across a replacement (png -> jpg), so the old photo
+    is then a separate file, and this leaves it in place. The caller removes it
+    with ``discard_photo`` once the database names the new one: removed sooner, a
+    failed write left the database naming a file that was gone (CL-0071, CL-0166).
     """
     if len(data) > MAX_PHOTO_BYTES:
         raise ValueError('Photo exceeds the size limit')
@@ -223,26 +220,36 @@ def save_photo(config: Mapping[str, Any], contact_id: int, data: bytes, *, old_e
     final = _photo_path(config, contact_id, ext)
     _atomic_write(config['PHOTOS_DIR'], f'{contact_id}.', final, data)
 
-    if old_ext and old_ext != ext:
-        delete_photo(config, contact_id, old_ext)
     # Eager thumbnail (CL-0035): the common upload/sync case has its avatar ready
     # before the first request. Non-fatal — the original is the source of truth.
     _write_thumbnail(config, contact_id, ext, data)
     return ext
 
 
+def _thumbnail_is_current(config: Mapping[str, Any], contact_id: int, ext: str) -> bool:
+    try:
+        made = os.path.getmtime(_thumb_path(config, contact_id, ext))
+    except OSError:
+        return False
+    try:
+        return made >= os.path.getmtime(_photo_path(config, contact_id, ext))
+    except OSError:
+        return True     # no original to be older than
+
+
 def avatar_filename(config: Mapping[str, Any], contact_id: int, ext: str) -> str:
     """Return the basename to serve for a contact's avatar (CL-0035).
 
-    Prefer the cached ``<id>_thumb.<ext>``. If it is missing (a photo saved
-    before thumbnails existed, or a cleared cache) regenerate it lazily from the
+    Prefer the cached ``<id>_thumb.<ext>``, unless it is older than the original:
+    then it shows a replaced photo and could not be removed (a locked file,
+    CL-0165). If it is missing or old (a photo saved before thumbnails existed, or a cleared cache) regenerate it lazily from the
     stored original — self-healing. If the original is unreadable or Pillow can't
     decode it, fall back to the original basename so the avatar still renders (the
     pre-CL-0035 behaviour). Always a basename, never a path, so
     ``send_from_directory``'s traversal/404 guarantees are preserved.
     """
     thumb_name = f'{int(contact_id)}_thumb.{ext}'
-    if os.path.exists(_thumb_path(config, contact_id, ext)):
+    if _thumbnail_is_current(config, contact_id, ext):
         return thumb_name
     orig_name = f'{int(contact_id)}.{ext}'
     try:
@@ -265,3 +272,13 @@ def delete_photo(config: Mapping[str, Any], contact_id: int, ext: str | None) ->
             os.remove(path)
         except FileNotFoundError:
             pass
+
+
+def discard_photo(config: Mapping[str, Any], contact_id: int, ext: str | None) -> None:
+    """``delete_photo`` for a file the database no longer names: a file that
+    cannot be removed is logged, because the user's change is already saved
+    (CL-0164)."""
+    try:
+        delete_photo(config, contact_id, ext)
+    except OSError:
+        log.warning('Could not remove the old photo of contact %s', contact_id, exc_info=True)

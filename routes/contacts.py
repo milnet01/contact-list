@@ -355,6 +355,7 @@ def _apply_photo(db: sqlite3.Connection, contact_id: int) -> None:
     remove_photo); otherwise a ticked remove_photo clears the photo. A bad
     upload flashes a friendly error but never blocks saving the contact.
     """
+    stale_ext: str | None = None    # a photo this change replaces or removes
     file = request.files.get('photo')
     if file and file.filename:
         old_ext = get_contact_photo_ext(db, contact_id)
@@ -362,9 +363,7 @@ def _apply_photo(db: sqlite3.Connection, contact_id: int) -> None:
         # buffering the whole stream; save_photo rejects len > MAX_PHOTO_BYTES.
         data = file.read(photos.MAX_PHOTO_BYTES + 1)
         try:
-            ext = photos.save_photo(
-                current_app.config, contact_id, data, old_ext=old_ext
-            )
+            ext = photos.save_photo(current_app.config, contact_id, data)
         except ValueError:
             flash(f'Photo must be a JPEG, PNG, GIF or WebP under {megabytes_text(photos.MAX_PHOTO_BYTES)}.', 'error')
         except OSError:
@@ -376,14 +375,16 @@ def _apply_photo(db: sqlite3.Connection, contact_id: int) -> None:
             set_contact_photo(db, contact_id, ext)
             # No longer Google's photo, so the next sync must not skip it (CL-0088).
             clear_photo_source(db, contact_id)
+            if old_ext != ext:
+                stale_ext = old_ext
     elif request.form.get('remove_photo'):
-        old_ext = clear_contact_photo(db, contact_id)
+        stale_ext = clear_contact_photo(db, contact_id)
         clear_photo_source(db, contact_id)
-        photos.delete_photo(current_app.config, contact_id, old_ext)
     # set_contact_photo / clear_contact_photo no longer commit themselves (they
     # run inside the Google-sync savepoint too — CL-0045); the manual route owns
     # the commit. A no-op branch above makes this a harmless flush.
     db.commit()
+    photos.discard_photo(current_app.config, contact_id, stale_ext)
 
 
 @bp.route('/contacts/<int:contact_id>/photo')
@@ -531,7 +532,7 @@ def bulk_delete() -> ResponseReturnValue:
         flash(f'Too many contacts selected. {exc}.', 'error')
         return redirect(redirect_to)
     for cid_int, old_ext in deleted:
-        photos.delete_photo(current_app.config, cid_int, old_ext)
+        photos.discard_photo(current_app.config, cid_int, old_ext)
     count = len(deleted)
     flash(f'Deleted {count} contact{"s" if count != 1 else ""}.', 'success')
     return redirect(redirect_to)
@@ -545,7 +546,7 @@ def delete(contact_id: int) -> ResponseReturnValue:
         abort(404)
     old_ext = get_contact_photo_ext(db, contact_id)
     delete_contact(db, contact_id)
-    photos.delete_photo(current_app.config, contact_id, old_ext)
+    photos.discard_photo(current_app.config, contact_id, old_ext)
     ref = _safe_ref(_get_ref())
     if ref:
         return redirect(ref)

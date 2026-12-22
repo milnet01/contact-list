@@ -88,12 +88,12 @@ class TestSavePhoto:
         with pytest.raises(ValueError):
             photos.save_photo(config, 3, b'this is not an image')
 
-    def test_replace_deletes_old_ext(self, config):
+    def test_replace_leaves_the_old_ext_for_the_caller(self, config):
         photos.save_photo(config, 5, PNG)
         assert os.path.exists(os.path.join(config['PHOTOS_DIR'], '5.png'))
-        # Replace with a JPEG, passing the old ext — the old .png must go.
-        photos.save_photo(config, 5, JPEG, old_ext='png')
-        assert not os.path.exists(os.path.join(config['PHOTOS_DIR'], '5.png'))
+        # The caller removes the .png once the database names the .jpg (CL-0166).
+        photos.save_photo(config, 5, JPEG)
+        assert os.path.exists(os.path.join(config['PHOTOS_DIR'], '5.png'))
         assert os.path.exists(os.path.join(config['PHOTOS_DIR'], '5.jpg'))
 
 
@@ -170,15 +170,6 @@ class TestSavePhotoThumbnail:
         assert os.path.exists(os.path.join(config['PHOTOS_DIR'], '9.png'))
         assert not os.path.exists(os.path.join(config['PHOTOS_DIR'], '9_thumb.png'))
 
-    def test_replace_ext_removes_old_thumb(self, config):
-        photos.save_photo(config, 5, _real_png(400, 400))
-        assert os.path.exists(os.path.join(config['PHOTOS_DIR'], '5_thumb.png'))
-        photos.save_photo(config, 5, _real_jpeg(400, 400), old_ext='png')
-        assert not os.path.exists(os.path.join(config['PHOTOS_DIR'], '5.png'))
-        assert not os.path.exists(os.path.join(config['PHOTOS_DIR'], '5_thumb.png'))
-        assert os.path.exists(os.path.join(config['PHOTOS_DIR'], '5.jpg'))
-        assert os.path.exists(os.path.join(config['PHOTOS_DIR'], '5_thumb.jpg'))
-
 
 class TestDeletePhotoThumbnail:
     def test_removes_both(self, config):
@@ -237,7 +228,7 @@ class TestAvatarFilename:
         photos.save_photo(config, 12, _real_png(512, 512))
         thumb = os.path.join(config['PHOTOS_DIR'], '12_thumb.png')
         assert os.path.exists(thumb)
-        photos.save_photo(config, 12, PNG, old_ext='png')  # magic-valid, undecodable
+        photos.save_photo(config, 12, PNG)  # magic-valid, undecodable
         assert not os.path.exists(thumb)
         assert photos.avatar_filename(config, 12, 'png') == '12.png'
 
@@ -249,9 +240,9 @@ class TestAvatarFilename:
 
 class TestSavePhotoAtomicReplace:
     """CL-0071: save_photo writes the new file and os.replace()s it into place
-    BEFORE any existing file at old_ext is removed.
+    without removing a photo stored under another extension.
 
-    Why this exists: the previous order deleted old_ext first, so a write
+    Why this exists: an earlier order deleted the old file first, so a write
     failure after the delete (full disk, unwritable dir) destroyed the only
     copy of the photo while the database still named it, 404ing the avatar
     permanently.
@@ -268,7 +259,7 @@ class TestSavePhotoAtomicReplace:
 
         monkeypatch.setattr(photos.os, 'replace', _boom)
         with pytest.raises(OSError):
-            photos.save_photo(config, 11, _real_png(32, 32), old_ext='png')
+            photos.save_photo(config, 11, _real_png(32, 32))
 
         # The existing photo must survive untouched, byte-for-byte.
         with open(orig_path, 'rb') as fh:
@@ -281,9 +272,8 @@ class TestSavePhotoAtomicReplace:
         old_data = _real_png(64, 64)
         photos.save_photo(config, 12, old_data)
         new_data = _real_jpeg(64, 64)
-        photos.save_photo(config, 12, new_data, old_ext='png')
+        photos.save_photo(config, 12, new_data)
 
-        assert not os.path.exists(os.path.join(config['PHOTOS_DIR'], '12.png'))
         new_path = os.path.join(config['PHOTOS_DIR'], '12.jpg')
         assert os.path.exists(new_path)
         with open(new_path, 'rb') as fh:

@@ -52,12 +52,20 @@ def megabytes_text(size: int) -> str:
 
 def write_private_text(path: str, text: str) -> None:
     """Write ``text`` to ``path`` readable by this user only (0600), replacing
-    any content. Created 0600 from the start so a secret is never briefly
-    world-readable; the chmod covers a file that already existed looser."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, 'w') as f:
-        f.write(text)
-    os.chmod(path, 0o600)
+    any content. It goes to a temp file first, so a failed write leaves the old
+    content (CL-0169). mkstemp creates that file 0600, so a secret is never
+    briefly world-readable. Raises OSError on failure."""
+    fd, tmp = tempfile.mkstemp(
+        dir=os.path.dirname(path) or '.', prefix=os.path.basename(path) + '.', suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'w') as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except OSError:
+        os.remove(tmp)
+        raise
 
 
 def _load_or_create_secret_key() -> str:
@@ -240,7 +248,9 @@ def _default_db_path() -> str:
 
 class Config:
     SECRET_KEY = _load_or_create_secret_key()
-    DATABASE = os.environ.get('CONTACT_LIST_DB', _default_db_path())
+    # `or`, not a .get() default: SQLite opens '' as a new empty database for
+    # every connection (CL-0170).
+    DATABASE = os.environ.get('CONTACT_LIST_DB') or _default_db_path()
     GOOGLE_CREDENTIALS_DIR = _CONFIG_DIR
     GOOGLE_CREDENTIALS_FILE = os.path.join(GOOGLE_CREDENTIALS_DIR, 'credentials.json')
     GOOGLE_TOKEN_FILE = os.path.join(GOOGLE_CREDENTIALS_DIR, 'token.json')

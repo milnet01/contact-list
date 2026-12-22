@@ -72,8 +72,8 @@ create/update/merge write paths, and the existing list-query builder
 
 ### 2.1 New tables — migration `008_tags.sql`
 
-Two `CREATE TABLE IF NOT EXISTS` statements (idempotent under the migration
-runner's crash window, mirroring 005/006/007) plus one index for the filter's
+Two `CREATE TABLE IF NOT EXISTS` statements (idempotent, mirroring
+005/006/007) plus one index for the filter's
 reverse lookup.
 
 ```sql

@@ -93,7 +93,7 @@ def _default_db_path() -> str:
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), 'contacts.db')
 
 class Config:
-    DATABASE = os.environ.get('CONTACT_LIST_DB', _default_db_path())
+    DATABASE = os.environ.get('CONTACT_LIST_DB') or _default_db_path()
 ```
 
 `_CONFIG_DIR` (`~/.config/contact-list`) is the dir `ensure_private_dir` creates

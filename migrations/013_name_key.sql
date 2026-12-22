@@ -4,8 +4,7 @@
 -- NOCASE or LIKE, which fold A-Z only, so 'élodie' never matched 'Élodie'.
 --
 -- The table holds derived values only, so it is dropped and made again rather
--- than altered: ADD COLUMN would fail when the runner re-runs this file (see
--- 009). models.backfill_lookup, which runs at every start after the
+-- than altered: ADD COLUMN would fail if this file ran twice (see 009). models.backfill_lookup, which runs at every start after the
 -- migrations, fills it again from contacts.
 DROP TABLE IF EXISTS contact_lookup;
 CREATE TABLE IF NOT EXISTS contact_lookup (

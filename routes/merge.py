@@ -211,7 +211,7 @@ def merge_apply() -> ResponseReturnValue:
         return redirect(back)
 
     for lid, lext in loser_photo_exts.items():
-        photos.delete_photo(current_app.config, lid, lext)
+        photos.discard_photo(current_app.config, lid, lext)
 
     flash(f'Merged {len(loser_ids) + 1} contacts into one.', 'success')
     return redirect(url_for('contacts.detail', contact_id=survivor_id))

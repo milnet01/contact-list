@@ -136,6 +136,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **"A contact with this name already exists" is no longer shown in red.**
   (CL-0163) The contact was saved, so the note now has its own warning colour.
 
+- **Photo problems no longer lose or mix up pictures.** (CL-0164, CL-0165, CL-0166)
+  A photo file that cannot be deleted no longer shows an error page after a
+  merge or delete that worked. If the small version of a new photo cannot be
+  saved, the new photo is shown full-size instead of the old picture. If a new
+  photo of another type cannot be recorded, the contact keeps its old one.
+
+- **Starting the app twice at the same moment works.** (CL-0167)
+  On a new contacts file, one of the two copies could crash while starting.
+
+- **A failed phone region change is undone.** (CL-0168)
+  Before, the new region was kept but duplicate-number warnings stayed wrong.
+
+- **A full disk or a crash no longer wipes the Google sign-in.** (CL-0169)
+
+- **A blank `CONTACT_LIST_DB` setting uses the normal contacts file.** (CL-0170)
+  Before, every contact you added vanished.
+
 ## [1.3.0] - 2026-12-12
 
 **Theme:** An About page, and steadier Google sync

@@ -159,8 +159,9 @@ def backfill_lookup(db: sqlite3.Connection) -> int:
         return 0
     with db:
         db.executemany(
+            # Another copy starting now may have filled a row since the read (CL-0167).
             'INSERT INTO contact_lookup (contact_id, letter, phone_key, name_key) '
-            'VALUES (?, ?, ?, ?)',
+            'VALUES (?, ?, ?, ?) ON CONFLICT(contact_id) DO NOTHING',
             [
                 (r['id'], _first_letter(r['name']), _phone_key(r['phone'], region),
                  _name_key(r['name']))
@@ -177,13 +178,15 @@ def rebuild_phone_keys(db: sqlite3.Connection, region: str) -> None:
     invalidates every stored key. Without this, duplicate detection would
     silently stop matching numbers typed in local form until each contact was
     re-saved -- a wrong answer that looks like a right one.
+
+    Issues no transaction of its own: update_settings runs it in the one that
+    saves the region, so neither can be saved without the other (CL-0168).
     """
     rows = db.execute('SELECT id, phone FROM contacts').fetchall()
-    with db:
-        db.executemany(
-            'UPDATE contact_lookup SET phone_key = ? WHERE contact_id = ?',
-            [(_phone_key(r['phone'], region), r['id']) for r in rows],
-        )
+    db.executemany(
+        'UPDATE contact_lookup SET phone_key = ? WHERE contact_id = ?',
+        [(_phone_key(r['phone'], region), r['id']) for r in rows],
+    )
 
 
 def _build_contact_query(

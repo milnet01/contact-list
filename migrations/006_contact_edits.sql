@@ -1,7 +1,7 @@
 -- CL-0033: honest "last edited by you" timestamp.
 --
--- A companion table (not a column on contacts) so the migration is idempotent
--- under the runner's crash window — SQLite has no ADD COLUMN IF NOT EXISTS, but
+-- A companion table (not a column on contacts) so the migration is idempotent:
+-- SQLite has no ADD COLUMN IF NOT EXISTS, but
 -- CREATE TABLE IF NOT EXISTS re-runs cleanly. Mirrors the contact_photos pattern
 -- (005). edited_at is written ONLY by the user-facing model writers
 -- (create_contact / _write_contact / import_contact), never by the Google-sync
