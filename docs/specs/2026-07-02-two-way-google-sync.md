@@ -434,9 +434,22 @@ For each id captured in Step 0:
   delta returns that contact (*Self-echo*, below), and if it was deleted here
   during the write or since, the pull would add it again. Step 3 deletes the
   rows this run's pull returned, but not one Step 2 has recorded again.
+- **Contacts travel in batches (CL-0221)** of up to `_BATCH_SIZE`, the most
+  Google takes in one call: `batchCreateContacts`, `getBatchGet` and
+  `batchUpdateContacts`. Where this spec says `createContact`, `get` or
+  `updateContact`, read one contact's part of that batch. Google refuses a whole
+  batch for one bad contact and names it in `contactErrors`. The rest of the
+  batch then goes again without it, or in halves when Google names none. That
+  rests on Google's wording that the others "would have been successful", so
+  nothing was written. A rate limit, an outage or a lost connection is not split:
+  every contact of that batch is skipped until the next sync.
 - **`local_only` → `createContact`.** Skip one that has a `google_id` by now
-  (CL-0171). Build a full person body from the local row
-  (§6), call `people().createContact(body=…)`, then store the returned
+  (CL-0171). Build a full person body from the local row (§6) and send the batch.
+  Google does not document the order of its answers, so match each to its contact
+  by the values sent, and by order only for ties and for answers it reworded
+  beyond recognition (`_match_created`). Repeat a create only after a rate limit:
+  after an outage or a lost reply Google may have done it (`_execute_create`).
+  Then store the returned
   `resourceName` into `contacts.google_id` and the returned `etag` into
   `contacts.etag`, and **`db.commit()` immediately** (per-contact, mirroring the
   pull's per-page commit). Committing the link before moving on is what makes INV-6
@@ -452,7 +465,9 @@ For each id captured in Step 0:
   not add it there; listing it would 400). Then either apply Google→local (Google
   won), or overlay local values and `people().updateContact(resourceName,
   updatePersonFields=<the fields being written, §6 and §6.1>,
-  body=person_with_fresh_etag)` (local won), and
+  body=person_with_fresh_etag)` (local won; a batch has one field list for all
+  its contacts and clears a listed field that one leaves out, so only contacts
+  writing the same fields share a batch), and
   `db.commit()` after a successful write. **Implementation-time check:** confirm on
   the live API that `get` returns a `CONTACT`-source `updateTime` without requesting
   it (unverifiable from the repo alone); §7's whole comparison rests on it.
@@ -559,8 +574,8 @@ When the same save also wrote another managed field, the push bumps Google's
 `updateTime`, so the next ordinary delta returns that contact — and §5's
 self-echo rule imports it *cleanly*, because the push never touched `edited_at`
 and the contact is therefore not dirty. Google's stale value lands back in the
-local row. When the clear was the **only** change, `_push_update` writes nothing
-(it returns early with no managed fields), Google records no change, and the
+local row. When the clear was the **only** change, `_resolve_update` sends nothing
+(there are no managed fields to write), Google records no change, and the
 delta never returns the contact — so local and Google simply diverge until a
 full re-sync (expired token, §2) re-imports the stale value. Both paths end with
 the cleared value restored; only the timing differs.
@@ -715,7 +730,7 @@ on a tie).
 
 **etag backstop (INV-3):** even if the timestamp logic mis-picks "local wins",
 `updateContact` carries the **fresh etag from the Step-2 `get`**. If Google changed
-again between the `get` and the `update` (a race window of milliseconds), the API
+again between the `get` and the `update` (the time one batch takes), the API
 rejects the write with an etag/precondition error; the contact is then **skipped
 and reported as a conflict-to-retry** (next sync re-reads and re-resolves). No
 silent overwrite of a newer Google state can occur.
@@ -927,6 +942,10 @@ Test-first (TDD), mocking the Google API client at the external boundary (DESIGN
 - **Push-create** — a local-only contact triggers `createContact`; the returned
   `resourceName`/`etag` are stored; a second sync does **not** re-create it
   (INV-6, idempotency).
+- **Batches (CL-0221)** — `tests/test_sync_batches.py`: a first sync of 200
+  contacts makes one create call; one refused contact leaves the others pushed;
+  answers in another order still link the right contacts; contacts writing
+  different fields do not share a call.
 - **Push-update** — an edited linked contact triggers `updateContact` with the
   fresh etag and `updatePersonFields` limited to managed fields.
 - **Multi-value preservation (INV-2)** — a Google contact with two phone numbers,
@@ -1053,3 +1072,4 @@ older logs use.
 | impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0167 amendment to §4: a migration and its `schema_version` row now commit together, so the crash-window reason is gone. No invariant added or withdrawn. |
 | impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0171, CL-0172, CL-0173 and CL-0175 amendments to §5, §6 and §7: one sync at a time, a linked company keeps its type, a contact deleted meanwhile is skipped, a long name list is cut. No invariant added or withdrawn. |
 | impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0295 amendment to §2 and §5: contacts written to Google are recorded in `push_echoes`, so one deleted here is not added again by its own echo. No invariant added or withdrawn. |
+| impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0221 amendment to §5, §7 and §13: contacts are read, created and updated in batches, and a refused batch is sent again without the contact at fault. No invariant added or withdrawn. |

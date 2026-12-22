@@ -2,16 +2,18 @@ from __future__ import annotations
 
 import datetime
 import http.client
+import itertools
 import json
 import logging
 import os
+import random
 import sqlite3
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from http.client import HTTPMessage
 from typing import IO, Any
@@ -58,7 +60,8 @@ class GoogleUnreachable(Exception):
 # §9: surfaced verbatim to the user, so the wording is part of the contract.
 _UNREACHABLE_MESSAGE = "Couldn't reach Google. Check your connection and try again."
 
-# Retries per People API call on 429, 5xx and a rate-limit 403 (CL-0070). The
+# Retries per People API call on 429, 5xx and a rate-limit 403 (CL-0070); a create
+# skips the 5xx (_execute_create). The
 # client library backs off rand() * 2**n seconds before retry n, so six retries
 # average about a minute of waiting -- enough to outlast a per-minute write
 # quota, which the one-time bulk create of every local-only contact trips.
@@ -592,28 +595,6 @@ def _apply_google_to_local(db: sqlite3.Connection, person: dict, region: str) ->
         raise
 
 
-def _push_update(
-    service: Any, db: sqlite3.Connection, contact_id: int, google_id: str, person: dict,
-) -> bool:
-    """updateContact with the fresh etag + a preserving body. Returns True if a
-    write happened (False when there was nothing managed to write)."""
-    contact = models.get_contact(db, contact_id)
-    if not contact:
-        return False
-    cfs = models.get_custom_fields(db, contact_id)
-    body, fields = _person_body_for_push(contact, cfs, person)
-    if not fields:
-        return False
-    body['etag'] = person.get('etag')
-    updated = service.people().updateContact(
-        resourceName=google_id, updatePersonFields=','.join(fields), body=body,
-    ).execute(num_retries=_API_RETRIES)
-    models.set_contact_etag(db, contact_id, updated.get('etag'))
-    models.record_push_echo(db, google_id)
-    db.commit()
-    return True
-
-
 # §9: surfaced verbatim to the user, so the wording is part of the contract.
 _SCOPE_DENIED_MESSAGE = 'Google needs the write permission — reconnect.'
 # The People API's machine-readable reasons for a token lacking the scope.
@@ -641,13 +622,360 @@ def _is_write_scope_denied(exc: Exception) -> bool:
 NO_TIME_GIVE_UP = 3
 
 
+# The most contacts Google takes in one batch read, create or update.
+_BATCH_SIZE = 200
+
+# Google refused the request itself, so it wrote nothing and one bad contact may
+# be the reason: worth sending again without it. Not 429 or a 403 for a used-up
+# limit, which would refuse every smaller batch too, nor 5xx, which may have
+# been carried out.
+_BATCH_REFUSED = (400, 403, 404, 409, 413)
+
+_RPC_NOT_FOUND = 5      # google.rpc.Code.NOT_FOUND
+
+
+def _is_limit_reached(exc: Exception) -> bool:
+    """True when Google refused a call because a rate limit or quota is used up."""
+    status, content = _api_error_parts(exc)
+    return status == 429 or (
+        status == 403 and ('LimitExceeded' in content or 'quotaExceeded' in content))
+
+
+def _execute_create(request: Any) -> dict:
+    """Run a batch create, repeating it only when Google surely did not do it.
+
+    The client library's own retry also repeats after a 5xx or a lost
+    connection. Google may have created the contacts by then, and has no key to
+    recognise a repeat by, so each retry could add the whole batch again."""
+    for attempt in range(1, _API_RETRIES + 1):
+        try:
+            return request.execute(num_retries=0)
+        except Exception as exc:
+            if not _is_limit_reached(exc):
+                raise
+            time.sleep(random.random() * 2 ** attempt)
+    return request.execute(num_retries=0)
+
+
+class _ContactRefused(Exception):
+    """Google's answer for one contact of a batch, when it is not a success.
+    _api_error_parts reads status_code."""
+
+    def __init__(self, status: Mapping[str, Any], http_status: int | None = None) -> None:
+        super().__init__(status.get('message') or 'Google gave no usable answer')
+        self.status_code = 404 if status.get('code') == _RPC_NOT_FOUND else http_status
+
+
+def _batch_contact_errors(exc: Exception) -> dict[str, dict]:
+    """The contacts a refused batch names as the reason, or {} when it names none.
+    Keyed as Google keys them: a create by its index, an update by resourceName."""
+    try:
+        details = json.loads(_api_error_parts(exc)[1])['error']['details']
+        return {key: status for d in details
+                for key, status in d.get('contactErrors', {}).items()}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def _run_batch[T](
+    items: list[T], send: Callable[[list[T]], list[tuple[T, Exception]]],
+    key: Callable[[int, T], str],
+) -> list[tuple[T, Exception]]:
+    """Send one batch and return the items that failed, each with its reason.
+
+    `send` makes the call, saves each success at once, and returns the items
+    Google answered with a failure. Google refuses a whole batch for one bad
+    contact, so a refused batch goes again without the contacts it names, or in
+    halves when it names none. `key` gives an item's name in those errors.
+    A lost write scope is raised: it fails the same way for every contact."""
+    try:
+        return send(items)
+    except Exception as exc:
+        if _is_write_scope_denied(exc):
+            raise
+        if _api_error_parts(exc)[0] not in _BATCH_REFUSED or _is_limit_reached(exc):
+            return [(item, exc) for item in items]
+        errors = _batch_contact_errors(exc)
+        refused: list[tuple[T, Exception]] = []
+        rest: list[T] = []
+        for i, item in enumerate(items):
+            status = errors.get(key(i, item))
+            if status is None:
+                rest.append(item)
+            else:
+                refused.append((item, _ContactRefused(status)))
+        if not refused and len(items) == 1:
+            return [(items[0], exc)]
+    if refused:
+        return refused + (_run_batch(rest, send, key) if rest else [])
+    half = len(items) // 2
+    return _run_batch(items[:half], send, key) + _run_batch(items[half:], send, key)
+
+
+def _answered_person(answer: Mapping[str, Any] | None) -> dict:
+    """The person in one contact's batch answer (a PersonResponse). Raises
+    _ContactRefused when there is none."""
+    answer = answer or {}
+    person = answer.get('person') or {}
+    if not person.get('resourceName'):
+        raise _ContactRefused(answer.get('status') or {}, answer.get('httpStatusCode'))
+    return person
+
+
+# What identifies a created contact in Google's answer, the strictest first: all
+# that was sent, then less, for an answer in which Google reworded something.
+_CREATED_KEYS: tuple[tuple[tuple[str, str], ...], ...] = (
+    (('names', 'unstructuredName'), ('emailAddresses', 'value'), ('phoneNumbers', 'value'),
+     ('biographies', 'value'), ('birthdays', 'date'), ('addresses', 'formattedValue'),
+     ('organizations', 'name')),
+    (('names', 'unstructuredName'), ('emailAddresses', 'value'), ('phoneNumbers', 'value')),
+    (('names', 'unstructuredName'),),
+)
+
+
+def _match_created(bodies: list[dict], answers: list[dict]) -> list[dict | None]:
+    """Google's answer for each body sent, in the order sent; None where unknown.
+
+    Google does not document the order of its answers, and a wrong link would
+    push later edits onto another contact. So answers are matched on what was
+    sent (_CREATED_KEYS). Order settles only ties, and what is left at the end
+    when the numbers agree."""
+    def identity(person: dict, keys: tuple[tuple[str, str], ...]) -> list:
+        return [(person.get(field) or [{}])[0].get(key) for field, key in keys]
+
+    matched: list[dict | None] = [None] * len(bodies)
+    open_slots = list(range(len(bodies)))
+    left = answers
+    for keys in _CREATED_KEYS:
+        sent = [identity(body, keys) for body in bodies]
+        unknown: list[dict] = []
+        for answer in left:
+            got = identity(answer.get('person') or {}, keys)
+            slot = next((i for i in open_slots if sent[i] == got), None)
+            if slot is None:
+                unknown.append(answer)
+            else:
+                matched[slot] = answer
+                open_slots.remove(slot)
+        left = unknown
+    if len(left) == len(open_slots):
+        for slot, answer in zip(open_slots, left, strict=True):
+            matched[slot] = answer
+    return matched
+
+
+def _push_creates(
+    service: Any, db: sqlite3.Connection, contact_ids: list[int], result: SyncResult,
+) -> None:
+    """Create local-only contacts on Google, a batch at a time. Raises only when
+    the write scope is gone."""
+
+    def send(items: list[tuple[int, dict]]) -> list[tuple[tuple[int, dict], Exception]]:
+        reply = _execute_create(service.people().batchCreateContacts(body={
+            'contacts': [{'contactPerson': body} for _id, body in items],
+            'readMask': _MANAGED_FIELDS,    # what _match_created compares
+        }))
+        answers = _match_created([body for _id, body in items],
+                                 reply.get('createdPeople', []))
+        failed: list[tuple[tuple[int, dict], Exception]] = []
+        for item, answer in zip(items, answers, strict=True):
+            try:
+                created = _answered_person(answer)
+                models.link_google_contact(
+                    db, item[0], created['resourceName'], created.get('etag'))
+                models.record_push_echo(db, created['resourceName'])
+                models.clear_sync_pending(db, item[0])  # an unlinked dirty contact
+                db.commit()  # persist the link at once so a re-run never re-creates
+                result.created += 1
+            except Exception as exc:  # noqa: BLE001 -- returned, and logged by the caller
+                db.rollback()
+                failed.append((item, exc))
+        return failed
+
+    for chunk in itertools.batched(contact_ids, _BATCH_SIZE):
+        items: list[tuple[int, dict]] = []
+        for contact_id in chunk:
+            try:
+                contact = models.get_contact(db, contact_id)
+                if not contact or contact['google_id']:
+                    continue    # deleted, or linked since the snapshot (CL-0171)
+                cfs = models.get_custom_fields(db, contact_id)
+                items.append((contact_id, _person_body_for_push(contact, cfs, None)[0]))
+            except Exception:
+                log.exception('Failed to prepare contact %s for Google', contact_id)
+                result.skipped += 1
+        if not items:
+            continue
+        for (contact_id, _body), exc in _run_batch(items, send, lambda i, _item: str(i)):
+            log.error('Failed to create Google contact for %s', contact_id, exc_info=exc)
+            result.skipped += 1
+
+
+@dataclass
+class _Update:
+    """One linked contact's edit, ready to send."""
+    row: sqlite3.Row            # its get_dirty_linked row
+    body: dict
+    fields: tuple[str, ...]     # the person fields the body writes
+    google_changed: bool        # Google's copy changed too, and lost
+
+
+def _resolve_update(
+    db: sqlite3.Connection, region: str, row: sqlite3.Row, person: dict,
+    result: SyncResult,
+) -> _Update | None:
+    """Decide one edited contact against Google's live copy (§7). Returns the
+    update to send, or None when there is nothing to send: the contact is
+    settled, or marked pending for want of a Google time."""
+    contact_id = row['id']
+    contact = models.get_contact(db, contact_id)
+    if contact is None:
+        return None     # deleted here during the push (CL-0173)
+    prev_dt = _parse_dt(row['since'])
+    google_dt = _contact_update_time(person)
+    if google_dt is None:
+        # Can't prove our edit is newer -> don't push. Counted so a
+        # systematic absence is visible, not a silent one-way sync.
+        result.push_no_time += 1
+        models.mark_sync_pending(db, contact_id, row['since'])
+        if models.count_no_time_miss(db, contact_id) >= NO_TIME_GIVE_UP:
+            # The pull skips a pending contact, so give Google the win
+            # rather than freeze it both ways; the report names it so
+            # the edit can be redone (spec §7, CL-0126).
+            _apply_google_to_local(db, person, region)
+            models.clear_sync_pending(db, contact_id)
+            result.no_time_google.append(contact['name'])
+        db.commit()
+        return None
+    local_dt = _parse_dt(models.get_edited_at(db, contact_id))
+    # Whole seconds, as the baseline has: a push this app made in the
+    # baseline's own second is not a newer Google change (CL-0124).
+    google_changed = (prev_dt is None
+                      or google_dt.replace(microsecond=0) > prev_dt)
+    if google_changed and not (local_dt is not None and local_dt > google_dt):
+        # Both changed and Google is newer-or-equal -> Google wins.
+        _apply_google_to_local(db, person, region)
+        models.clear_sync_pending(db, contact_id)
+        db.commit()
+        result.conflicts_google += 1
+        return None
+    cfs = models.get_custom_fields(db, contact_id)
+    body, fields = _person_body_for_push(contact, cfs, person)
+    if not fields:
+        models.clear_sync_pending(db, contact_id)
+        db.commit()
+        return None
+    body['etag'] = person.get('etag')
+    return _Update(row, body, tuple(fields), google_changed)
+
+
+def _push_updates(
+    service: Any, db: sqlite3.Connection, region: str, unsettled: dict[int, sqlite3.Row],
+    result: SyncResult,
+) -> None:
+    """Push edits to linked contacts, a batch at a time. `unsettled` holds the
+    get_dirty_linked rows by contact id, and each leaves it once dealt with.
+    Raises only when the write scope is gone; what is left then needs marking
+    pending."""
+    people: dict[str, dict] = {}    # Google's live copies, by resourceName
+
+    def read(rows: list[sqlite3.Row]) -> list[tuple[sqlite3.Row, Exception]]:
+        reply = service.people().getBatchGet(
+            resourceNames=[row['google_id'] for row in rows],
+            personFields=_MANAGED_FIELDS,
+        ).execute(num_retries=_API_RETRIES)
+        answers = {a.get('requestedResourceName'): a for a in reply.get('responses', [])}
+        failed: list[tuple[sqlite3.Row, Exception]] = []
+        for row in rows:
+            try:
+                people[row['google_id']] = _answered_person(answers.get(row['google_id']))
+            except _ContactRefused as exc:
+                failed.append((row, exc))
+        return failed
+
+    def write(updates: list[_Update]) -> list[tuple[_Update, Exception]]:
+        reply = service.people().batchUpdateContacts(body={
+            'contacts': {u.row['google_id']: u.body for u in updates},
+            'updateMask': ','.join(updates[0].fields),
+            'readMask': 'names',    # an empty mask would return no etag
+        }).execute(num_retries=_API_RETRIES)
+        answers = reply.get('updateResult', {})
+        failed: list[tuple[_Update, Exception]] = []
+        for update in updates:
+            contact_id, google_id = update.row['id'], update.row['google_id']
+            try:
+                updated = _answered_person(answers.get(google_id))
+                models.set_contact_etag(db, contact_id, updated.get('etag'))
+                models.record_push_echo(db, google_id)
+                models.clear_sync_pending(db, contact_id)
+                db.commit()
+            except Exception as exc:  # noqa: BLE001 -- returned, and logged by give_up
+                db.rollback()
+                failed.append((update, exc))
+                continue
+            del unsettled[contact_id]
+            if update.google_changed:
+                result.conflicts_local += 1  # local edit beat a concurrent Google edit
+            else:
+                result.updated += 1
+        return failed
+
+    def give_up(row: sqlite3.Row, exc: Exception) -> None:
+        contact_id = row['id']
+        del unsettled[contact_id]
+        if _api_error_parts(exc)[0] == 404:
+            # Deleted on Google, and its tombstone was never seen (an expired
+            # token's full re-sync lists live contacts only). Treat it as one
+            # (INV-9): unlink, so the next sync re-creates it (CL-0125).
+            log.info('Contact %s is gone from Google; unlinked', contact_id)
+            db.execute('UPDATE contacts SET google_id = NULL, etag = NULL '
+                       'WHERE id = ?', [contact_id])
+            models.clear_sync_pending(db, contact_id)
+        else:
+            log.error('Failed to push contact %s', contact_id, exc_info=exc)
+            result.skipped += 1
+            models.mark_sync_pending(db, contact_id, row['since'])
+        db.commit()
+
+    for chunk in itertools.batched(list(unsettled.values()), _BATCH_SIZE):
+        rows = [row for row in chunk if models.get_contact(db, row['id']) is not None]
+        if not rows:
+            continue
+        for row, reason in _run_batch(rows, read, lambda _i, row: row['google_id']):
+            give_up(row, reason)
+
+        # One update call has one field list for all its contacts, and clears a
+        # listed field a contact leaves out. So only contacts writing the same
+        # fields share a call (INV-2, INV-8).
+        groups: dict[tuple[str, ...], list[_Update]] = {}
+        for row in rows:
+            if row['id'] not in unsettled:
+                continue
+            try:
+                update = _resolve_update(
+                    db, region, row, people.pop(row['google_id']), result)
+            except Exception as exc:  # noqa: BLE001 -- logged by give_up
+                db.rollback()
+                give_up(row, exc)
+                continue
+            if update is None:
+                del unsettled[row['id']]
+            else:
+                groups.setdefault(update.fields, []).append(update)
+        for group in groups.values():
+            for unsent, reason in _run_batch(
+                    group, write, lambda _i, u: u.row['google_id']):
+                give_up(unsent.row, reason)
+
+
 def _push_local_changes(
     service: Any, db: sqlite3.Connection, region: str,
     dirty_linked: list[sqlite3.Row], local_only: list[int], result: SyncResult,
 ) -> None:
     """Step 2: create local-only contacts on Google, and push locally-edited
-    linked contacts with per-contact conflict resolution (§7). Each push is its own
-    committed unit, isolated so one failure is logged + skipped, never fatal.
+    linked contacts with per-contact conflict resolution (§7). Contacts travel in
+    batches (CL-0221), but each is saved here on its own, and one that fails is
+    logged + skipped, never fatal.
 
     The one exception is a 403 on write (§9): a token that has lost the write
     scope fails identically on every contact, so reporting it as N per-contact
@@ -665,7 +993,7 @@ def _push_local_changes(
     # local-only now, so it is created rather than updated -- a get on its old
     # resourceName would fail.
     creates = list(local_only)
-    updates = []
+    unsettled: dict[int, sqlite3.Row] = {}
     for row in dirty_linked:
         current = db.execute(
             'SELECT google_id FROM contacts WHERE id = ?', [row['id']]).fetchone()
@@ -674,103 +1002,20 @@ def _push_local_changes(
         if current['google_id'] is None:
             creates.append(row['id'])
         else:
-            updates.append(row)
+            unsettled[row['id']] = row
 
-    def leave_pending(rows: list[sqlite3.Row]) -> None:
-        for r in rows:
-            models.mark_sync_pending(db, r['id'], r['since'])
+    try:
+        _push_creates(service, db, creates, result)
+        _push_updates(service, db, region, unsettled, result)
+    except Exception as exc:
+        if not _is_write_scope_denied(exc):
+            raise
+        db.rollback()
+        result.error = _SCOPE_DENIED_MESSAGE
+        log.error('Google refused the write (403); token lacks the write scope')
+        for row in unsettled.values():
+            models.mark_sync_pending(db, row['id'], row['since'])
         db.commit()
-
-    for contact_id in creates:
-        try:
-            contact = models.get_contact(db, contact_id)
-            if not contact or contact['google_id']:
-                continue    # deleted, or linked since the snapshot (CL-0171)
-            cfs = models.get_custom_fields(db, contact_id)
-            body, _fields = _person_body_for_push(contact, cfs, None)
-            created = service.people().createContact(body=body).execute(
-                num_retries=_API_RETRIES)
-            models.link_google_contact(
-                db, contact_id, created.get('resourceName'), created.get('etag'))
-            models.record_push_echo(db, created.get('resourceName'))
-            models.clear_sync_pending(db, contact_id)  # an unlinked dirty contact
-            db.commit()  # persist the link at once so a re-run never re-creates
-            result.created += 1
-        except Exception as exc:
-            db.rollback()
-            if _is_write_scope_denied(exc):
-                result.error = _SCOPE_DENIED_MESSAGE
-                log.error('Google refused the write (403); token lacks the write scope')
-                leave_pending(updates)
-                return
-            log.exception('Failed to create Google contact for %s', contact_id)
-            result.skipped += 1
-
-    for i, row in enumerate(updates):
-        contact_id, google_id = row['id'], row['google_id']
-        prev_dt = _parse_dt(row['since'])
-        try:
-            person = service.people().get(
-                resourceName=google_id, personFields=_MANAGED_FIELDS,
-            ).execute(num_retries=_API_RETRIES)
-            if models.get_contact(db, contact_id) is None:
-                continue    # deleted here during the push (CL-0173)
-            google_dt = _contact_update_time(person)
-            if google_dt is None:
-                # Can't prove our edit is newer -> don't push. Counted so a
-                # systematic absence is visible, not a silent one-way sync.
-                result.push_no_time += 1
-                models.mark_sync_pending(db, contact_id, row['since'])
-                if models.count_no_time_miss(db, contact_id) >= NO_TIME_GIVE_UP:
-                    # The pull skips a pending contact, so give Google the win
-                    # rather than freeze it both ways; the report names it so
-                    # the edit can be redone (spec §7, CL-0126).
-                    contact = models.get_contact(db, contact_id)
-                    _apply_google_to_local(db, person, region)
-                    models.clear_sync_pending(db, contact_id)
-                    result.no_time_google.append(
-                        contact['name'] if contact else google_id)
-                db.commit()
-                continue
-            local_dt = _parse_dt(models.get_edited_at(db, contact_id))
-            # Whole seconds, as the baseline has: a push this app made in the
-            # baseline's own second is not a newer Google change (CL-0124).
-            google_changed = (prev_dt is None
-                              or google_dt.replace(microsecond=0) > prev_dt)
-            if google_changed and not (local_dt is not None and local_dt > google_dt):
-                # Both changed and Google is newer-or-equal -> Google wins.
-                _apply_google_to_local(db, person, region)
-                models.clear_sync_pending(db, contact_id)
-                db.commit()
-                result.conflicts_google += 1
-            else:
-                pushed = _push_update(service, db, contact_id, google_id, person)
-                models.clear_sync_pending(db, contact_id)
-                db.commit()
-                if pushed and google_changed:
-                    result.conflicts_local += 1  # local edit beat a concurrent Google edit
-                elif pushed:
-                    result.updated += 1
-        except Exception as exc:
-            db.rollback()
-            if _is_write_scope_denied(exc):
-                result.error = _SCOPE_DENIED_MESSAGE
-                log.error('Google refused the write (403); token lacks the write scope')
-                leave_pending(updates[i:])
-                return
-            if _api_error_parts(exc)[0] == 404:
-                # Deleted on Google, and its tombstone was never seen (an expired
-                # token's full re-sync lists live contacts only). Treat it as one
-                # (INV-9): unlink, so the next sync re-creates it (CL-0125).
-                log.info('Contact %s is gone from Google; unlinked', contact_id)
-                db.execute('UPDATE contacts SET google_id = NULL, etag = NULL '
-                           'WHERE id = ?', [contact_id])
-                models.clear_sync_pending(db, contact_id)
-                db.commit()
-                continue
-            log.exception('Failed to push contact %s', contact_id)
-            result.skipped += 1
-            leave_pending([row])
 
 
 def _is_allowed_photo_url(url: str) -> bool:

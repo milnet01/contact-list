@@ -63,6 +63,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Importing a large file is much faster.** (CL-0220)
   The app saved after every contact. It now saves 500 at a time.
 
+- **Syncing many new or edited contacts takes far fewer trips to Google.** (CL-0221)
+  The app sent one request per contact. It now sends up to 200 contacts in one.
+
 ### Fixed
 
 - **A malformed form token now gives "Forbidden", not an error page.** (CL-0142)

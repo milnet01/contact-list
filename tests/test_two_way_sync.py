@@ -6,6 +6,7 @@ following the _FakeService/monkeypatch pattern in test_hardening.py.
 
 from __future__ import annotations
 
+import json
 from typing import ClassVar
 
 import pytest
@@ -35,9 +36,21 @@ _SCOPE_DENIED_BODY = (
     b'"reason": "ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}')
 
 
+class _BatchRefused(Exception):
+    """The 400 Google answers a whole batch with, naming the contacts at fault."""
+    status_code = 400
+
+    def __init__(self, contact_errors):
+        self.content = json.dumps(
+            {'error': {'code': 400, 'details': [{'contactErrors': contact_errors}]}})
+
+
 class _FakeService:
-    """One object standing in for people().connections()/createContact()/get()/
-    updateContact()/deleteContact(). people()/connections() return self."""
+    """One object standing in for the People API client. people()/connections()
+    return self. The app calls only the batch methods; each runs the matching
+    one-contact method per contact, so a test overrides that to fail or watch
+    one contact. As at Google, one contact's failure refuses a whole write
+    batch, naming it, and nothing is written."""
 
     def __init__(self, pull_pages=None, get_responses=None):
         self.pull_pages = pull_pages or [{'connections': [], 'nextSyncToken': 'TOK'}]
@@ -47,6 +60,7 @@ class _FakeService:
         self.deleted: list = []
         self.retries_seen: list = []  # num_retries of every execute() (CL-0070)
         self.got: list = []  # resourceNames passed to get()
+        self.batches: list = []  # (method, size) of every batch call
         self._page = 0
 
     def people(self):
@@ -80,6 +94,59 @@ class _FakeService:
         def run():
             self.updated.append((resourceName, updatePersonFields, body))
             return {'resourceName': resourceName, 'etag': 'etag-upd'}
+        return _Exec(run, self.retries_seen)
+
+    def _batch_write(self, method, calls):
+        """Run {key: call} as one batch; returns {key: reply}."""
+        self.batches.append((method, len(calls)))
+        assert len(calls) <= 200, 'Google refuses a larger batch'
+        written = len(self.created), len(self.updated)
+        replies, errors = {}, {}
+        for key, call in calls.items():
+            try:
+                replies[key] = call()._fn()
+            except RuntimeError as exc:     # this contact's fault; others fail the call
+                errors[key] = {'code': 3, 'message': str(exc)}
+        if errors:
+            del self.created[written[0]:], self.updated[written[1]:]
+            raise _BatchRefused(errors)
+        return replies
+
+    def batchCreateContacts(self, body=None):
+        def run():
+            people = [c['contactPerson'] for c in body['contacts']]
+            replies = self._batch_write('create', {
+                str(i): lambda p=p: self.createContact(body=p)
+                for i, p in enumerate(people)})
+            return {'createdPeople': [
+                {'person': {**p, **replies[str(i)]}} for i, p in enumerate(people)]}
+        return _Exec(run, self.retries_seen)
+
+    def getBatchGet(self, resourceNames=None, personFields=None):
+        def run():
+            self.batches.append(('get', len(resourceNames)))
+            assert len(resourceNames) <= 200, 'Google refuses a larger batch'
+            responses = []
+            for name in resourceNames:
+                answer = {'requestedResourceName': name}
+                try:
+                    answer['person'] = self.get(
+                        resourceName=name, personFields=personFields)._fn()
+                except Exception as exc:
+                    if getattr(exc, 'status_code', None) != 404:
+                        raise
+                    answer['status'] = {'code': 5, 'message': 'not found'}
+                responses.append(answer)
+            return {'responses': responses}
+        return _Exec(run, self.retries_seen)
+
+    def batchUpdateContacts(self, body=None):
+        def run():
+            replies = self._batch_write('update', {
+                name: lambda name=name, p=p: self.updateContact(
+                    resourceName=name, updatePersonFields=body['updateMask'], body=p)
+                for name, p in body['contacts'].items()})
+            return {'updateResult': {n: {'person': r} for n, r in replies.items()}}
         return _Exec(run, self.retries_seen)
 
     def deleteContact(self, resourceName=None):
@@ -166,9 +233,10 @@ class TestRateLimitRetries:
         }})
         result = _run_sync(app, db, service, monkeypatch)
         assert (result.created, result.updated) == (1, 1)
-        # list, createContact, get, updateContact: all four call sites.
+        # The list, and the batch create, get and update: all four call sites.
         assert len(service.retries_seen) == 4
-        assert set(service.retries_seen) == {google_sync._API_RETRIES}
+        # The create retries in _execute_create, not in the library (CL-0221).
+        assert sorted(service.retries_seen) == [0] + [google_sync._API_RETRIES] * 3
         assert google_sync._API_RETRIES > 0
 
     @pytest.mark.parametrize(('body', 'lost'), [
