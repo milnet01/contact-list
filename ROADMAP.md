@@ -1841,40 +1841,43 @@ efficiency / coding standards every item must comply with.
   Kind: review-fix.
   Source: review-2026-12-12 RC-28 (part); RC-F (merge.html:98).
 
-- 📋 [CL-0270] **README promises "multiple emails and phones", but a contact holds one of each.**
+- ✅ [CL-0270] **README promises "multiple emails and phones", but a contact holds one of each.**
   Review type: Document.
   README.md:19; templates/contact_form.html:57, :66 have one email and one
   phone input; extra values live only as custom fields Email 2/Phone 2 made
   by merge or import. Fix: reword to an email, a phone, and custom fields
   for more. Proof test: none (doc).
   Severity: other. Batch: DOC-1.
+  Resolved (2026-12-22): README rewritten, commit c7a3bd2.
   **Layman:** The README says you can enter several emails and phones, but the form has room for one of each.
   Kind: doc-fix.
   Source: review-2026-12-12 VD-02; 05b set-aside (README.md:19).
 
-- 📋 [CL-0271] **README says everything is "a single file" and never says how to back up.**
+- ✅ [CL-0271] **README says everything is "a single file" and never says how to back up.**
   Review type: Document.
   README.md:9 contradicts :71-72 (photos folder, token and secret key are
   separate, config.py:249); no backup word in README or DESIGN. Fix: say one
   database file plus a photos folder and settings beside it, and name what
   to copy to back up or move. Proof test: none (doc).
   Severity: other. Batch: DOC-1.
+  Resolved (2026-12-22): README rewritten, commit c7a3bd2.
   **Layman:** The README does not tell you how to back up your contacts.
   Kind: doc-fix.
   Source: review-2026-12-12 05b/RR-07, 05b/RR-09.
 
-- 📋 [CL-0272] **README gives the data folder only as ~/.config/... and leaves the Google credentials steps vague.**
+- ✅ [CL-0272] **README gives the data folder only as ~/.config/... and leaves the Google credentials steps vague.**
   Review type: Document.
   README.md:71-72, :145-148: config.py:13 uses ~/.config/contact-list on
   every OS; README never names the Windows/macOS place, that it appears on
   first run, the rename to credentials.json, or the consent-screen/test-user
   step (console detail unverified). Fix: add those. Proof test: none (doc).
   Severity: other. Batch: DOC-1.
+  Resolved (2026-12-22): README rewritten, commit c7a3bd2.
   **Layman:** Windows and Mac users cannot easily find their data, and Google setup steps are incomplete.
   Kind: doc-fix.
   Source: review-2026-12-12 05b/RR-01, 05b/RR-02, 05b/RR-05.
 
-- 📋 [CL-0273] **README source-run and local-CI steps assume Linux and unnamed tools.**
+- ✅ [CL-0273] **README source-run and local-CI steps assume Linux and unnamed tools.**
   Review type: Document.
   README.md:89, :120, :172-174: local-ci.sh needs uv and extra Pythons
   (local-ci.sh:11-19), not named; source steps are Linux-only with no
@@ -1882,11 +1885,12 @@ efficiency / coding standards every item must comply with.
   Python versions; say npm ci is optional for ESLint. Proof test: none
   (doc).
   Severity: other. Batch: DOC-1.
+  Resolved (2026-12-22): README rewritten, commit c7a3bd2.
   **Layman:** Developer steps in the README leave out tools you need.
   Kind: doc-fix.
   Source: review-2026-12-12 05b/RR-03, 05b/RR-04.
 
-- 📋 [CL-0274] **README configuration table uses an unexplained term and gives no way to set variables for the downloaded app.**
+- ✅ [CL-0274] **README configuration table uses an unexplained term and gives no way to set variables for the downloaded app.**
   Review type: Document.
   README.md:127-135: LWSM_MANAGED and 'external process manager' are defined
   nowhere; a double-clicked app has no obvious way to set an environment
@@ -1894,38 +1898,42 @@ efficiency / coding standards every item must comply with.
   managed launches and how to set one, or that the download reads only the
   Settings page. Proof test: none (doc).
   Severity: other. Batch: DOC-1.
+  Resolved (2026-12-22): README rewritten, commit c7a3bd2.
   **Layman:** The settings table in the README uses jargon and does not say how to use it.
   Kind: doc-fix.
   Source: review-2026-12-12 05b/RR-06, 05b/RR-10.
 
-- 📋 [CL-0275] **README does not say how to quit or restart without the tray, or how to update.**
+- ✅ [CL-0275] **README does not say how to quit or restart without the tray, or how to update.**
   Review type: Document.
   README.md:61, :81: the Settings page has Restart and Shutdown
   (DESIGN.md:489) but the tray-failure text omits them; the update path is
   unstated (migrations keep data; end to end unverified). Fix: one sentence
   each. Proof test: none (doc).
   Severity: other. Batch: DOC-1.
+  Resolved (2026-12-22): README rewritten, commit c7a3bd2.
   **Layman:** The README does not explain how to stop, restart or update the app without the tray icon.
   Kind: doc-fix.
   Source: review-2026-12-12 05b/RR-11, 05b/RR-12.
 
-- 📋 [CL-0276] **README is silent on what a Google deletion does to a contact you did not edit.**
+- ✅ [CL-0276] **README is silent on what a Google deletion does to a contact you did not edit.**
   Review type: Document.
   README.md:159-160 covers a Google-deleted contact you edited here, not an
   unedited one. Fix: read google_sync.py tombstone handling (about :634,
   :727) and add the sentence. Proof test: none (doc).
   Severity: other. Batch: DOC-1.
+  Resolved (2026-12-22): README rewritten, commit c7a3bd2.
   **Layman:** The README does not say what happens to a contact deleted in Google.
   Kind: doc-fix.
   Source: review-2026-12-12 05b/RR-13.
 
-- 📋 [CL-0277] **README project layout leaves out most modules.**
+- ✅ [CL-0277] **README project layout leaves out most modules.**
   Review type: Document.
   README.md Project layout: routes/merge.py, browser.py, importer.py,
   phoneutil.py, photos.py, server_control.py, tray.py and vcard.py are
   missing. Fix: add them, or label the list main files. Proof test: none
   (doc).
   Severity: other. Batch: DOC-1.
+  Resolved (2026-12-22): README rewritten, commit c7a3bd2.
   **Layman:** The README map of the code is incomplete.
   Kind: doc-fix.
   Source: review-2026-12-12 05a/C1.
