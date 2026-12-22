@@ -7,7 +7,7 @@ import operator
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence, Set
 
 import phoneutil
 from config import VALID_CONTACT_TYPES, Config
@@ -797,7 +797,7 @@ def is_favourite(db: sqlite3.Connection, contact_id: int) -> bool:
     return row is not None
 
 
-def _normalize_tags(raw: str) -> list[str]:
+def _normalize_tags(raw: str, limit: int | None = MAX_TAGS) -> list[str]:
     """Parse a comma-separated tag field into a clean, de-duplicated list (CL-0037).
     Imported by routes/contacts.py and routes/merge.py despite the underscore;
     the tags spec cites this name, so it is not renamed.
@@ -806,8 +806,9 @@ def _normalize_tags(raw: str) -> list[str]:
     identical rules. Splits on commas; for each piece strips surrounding
     whitespace and collapses internal whitespace runs to one space; drops empties;
     truncates to MAX_TAG_LEN chars; de-duplicates case-insensitively preserving
-    the first-seen casing and order; then keeps at most MAX_TAGS (dropping the
-    surplus). Returns [] for a blank field.
+    the first-seen casing and order; then keeps at most `limit` (dropping the
+    surplus). Returns [] for a blank field. Only the merge page passes a
+    `limit`: None, to name the tags that will not fit (CL-0162).
     """
     out: list[str] = []
     seen: set[str] = set()
@@ -821,7 +822,7 @@ def _normalize_tags(raw: str) -> list[str]:
             continue
         seen.add(key)
         out.append(name)
-        if len(out) >= MAX_TAGS:
+        if limit is not None and len(out) >= limit:
             break
     return out
 
@@ -875,9 +876,11 @@ def get_all_tags(db: sqlite3.Connection) -> list[sqlite3.Row]:
     ).fetchall()
 
 
-def _validate_custom_field_names(custom_fields: list[tuple[str, str]] | None) -> None:
+def _validate_custom_field_names(
+    custom_fields: list[tuple[str, str]] | None, held: Set[str] = frozenset(),
+) -> None:
     """Validate a whole custom-field list: its count (MAX_CUSTOM_FIELDS), each
-    value's length, and invalid or case-insensitively-duplicate names, before
+    value's length (`held`: see custom_value_over_cap), and invalid or case-insensitively-duplicate names, before
     any DML, so the persistence layer enforces the contract for every caller
     (and so a colliding name can't trip the idx_cf_unique constraint mid-write)."""
     if not custom_fields:
@@ -891,7 +894,7 @@ def _validate_custom_field_names(custom_fields: list[tuple[str, str]] | None) ->
     for fn, fv in custom_fields:
         if not valid_field_name(fn):
             raise ValueError(f'Invalid custom field name: {fn!r}')
-        if len(fv) > MAX_CF_VALUE_LEN:
+        if custom_value_over_cap(fv, held):
             raise ValueError(
                 f'Custom field {fn!r} exceeds {MAX_CF_VALUE_LEN} characters'
             )
@@ -899,6 +902,12 @@ def _validate_custom_field_names(custom_fields: list[tuple[str, str]] | None) ->
         if key in seen:
             raise ValueError(f'Duplicate custom field name: {fn!r}')
         seen.add(key)
+
+
+def unix_lines(text: str) -> str:
+    """``text`` with each line break as one character. A browser sends a form's
+    line breaks as CRLF, which counted twice against a length cap (CL-0158)."""
+    return text.replace('\r\n', '\n')
 
 
 FIELD_CAPS: dict[str, int] = {
@@ -910,10 +919,11 @@ FIELD_CAPS: dict[str, int] = {
 
 
 def field_over_cap(
-    key: str, value: str | None, stored: sqlite3.Row | None = None,
+    key: str, value: str | None, stored: Sequence[sqlite3.Row] = (),
 ) -> bool:
-    """True when `value` is longer than FIELD_CAPS[key] and is not the value
-    the contact already holds (`stored`, its current row; None for a new one).
+    """True when `value` is longer than FIELD_CAPS[key] and is not a value
+    already held by one of the `stored` rows: the contact's own when editing,
+    every contact involved when merging (CL-0159), none for a new contact.
 
     google_sync._upsert_person writes contacts without these caps, so a
     Google-pulled name or note can exceed them. Such a value, left as it is,
@@ -923,13 +933,35 @@ def field_over_cap(
     """
     if not value or len(value) <= FIELD_CAPS[key]:
         return False
-    if stored is None:
-        return True
 
     def norm(s: str) -> str:
-        return s.replace('\r\n', '\n').strip()
+        return unix_lines(s).strip()
 
-    return norm(value) != norm(stored[key] or '')
+    return all(norm(value) != norm(row[key] or '') for row in stored)
+
+
+def held_values(db: sqlite3.Connection, contact_ids: Sequence[int]) -> set[str]:
+    """What these contacts already hold that may be saved as a custom value
+    whatever its length: their custom values, and the emails and phones a merge
+    keeps as custom fields. For custom_value_over_cap. A multi-line value is in
+    the set twice, the second time without its line breaks: that is how the
+    contact form's one-line box sends it back."""
+    marks = ','.join('?' * len(contact_ids))
+    rows = db.execute(
+        f'SELECT field_value AS value FROM custom_fields WHERE contact_id IN ({marks}) '
+        f'UNION SELECT email FROM contacts WHERE id IN ({marks}) '
+        f'UNION SELECT phone FROM contacts WHERE id IN ({marks})',
+        [*contact_ids] * 3,
+    )
+    held = {unix_lines(row['value']).strip() for row in rows if row['value']}
+    return held | {v.replace('\r', '').replace('\n', '') for v in held}
+
+
+def custom_value_over_cap(value: str, held: Set[str] = frozenset()) -> bool:
+    """True when a custom value is longer than MAX_CF_VALUE_LEN and is not in
+    `held` (held_values). As with field_over_cap, a long value Google sent must
+    not block an edit or a merge that leaves it alone (CL-0157)."""
+    return len(value) > MAX_CF_VALUE_LEN and unix_lines(value).strip() not in held
 
 
 def _validate_field_lengths(
@@ -937,10 +969,10 @@ def _validate_field_lengths(
     email: str | None,
     phone: str | None,
     notes: str | None,
-    stored: sqlite3.Row | None = None,
+    stored: Sequence[sqlite3.Row] = (),
 ) -> None:
     """Bound the core contact fields, for every caller of this module including
-    the importers; `stored` is passed when editing (see field_over_cap).
+    the importers; `stored` is passed when editing or merging (field_over_cap).
 
     Paired with _validate_contact_type at each write site, so the import paths
     get the same limits the contact form does (CL-0067).
@@ -1028,18 +1060,22 @@ def _write_contact(
     notes: str | None = None,
     custom_fields: list[tuple[str, str]] | None = None,
     tags: list[str] | None = None,
+    merged_ids: Sequence[int] = (),
 ) -> None:
     """Validate, UPDATE a contact, and replace its custom fields + tags — WITHOUT a
     transaction of its own, so a caller can compose it into a larger atomic
     block. `update_contact` wraps this in `with db:`; `merge_contacts` runs it
     alongside the loser deletes in one transaction. Validating here means every
-    caller enforces the same contract (INV-4)."""
+    caller enforces the same contract (INV-4). A value already held by this
+    contact, or by one of `merged_ids` when merging, may be over its cap."""
     _validate_contact_type(contact_type)
+    ids = [contact_id, *merged_ids]
     stored = db.execute(
-        'SELECT name, email, phone, notes FROM contacts WHERE id = ?', [contact_id]
-    ).fetchone()
+        'SELECT name, email, phone, notes FROM contacts '
+        f'WHERE id IN ({",".join("?" * len(ids))})', ids,
+    ).fetchall()
     _validate_field_lengths(name, email, phone, notes, stored)
-    _validate_custom_field_names(custom_fields)
+    _validate_custom_field_names(custom_fields, held_values(db, ids))
 
     db.execute(
         """UPDATE contacts
@@ -1148,8 +1184,9 @@ def import_contact(
     name = (fields.get('name') or '').strip()
     email = (fields.get('email') or '').strip() or None
     phone = (fields.get('phone') or '').strip() or None
-    notes = (fields.get('notes') or '').strip() or None
-    custom_fields = custom_fields or []
+    # The CSV preview form re-posts the file, which turns line breaks into CRLF.
+    notes = unix_lines(fields.get('notes') or '').strip() or None
+    custom_fields = [(fn, unix_lines(fv)) for fn, fv in custom_fields or []]
     _validate_field_lengths(name, email, phone, notes)
 
     # The custom fields are checked inside the transaction, once it is known
@@ -1307,7 +1344,7 @@ def merge_contacts(
         _write_contact(
             db, survivor_id, fields['type'], fields['name'],
             fields.get('email'), fields.get('phone'), fields.get('notes'),
-            custom_fields, tags,
+            custom_fields, tags, merged_ids=losers,
         )
         for lid in losers:
             db.execute('DELETE FROM contacts WHERE id = ?', [lid])

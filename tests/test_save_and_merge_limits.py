@@ -1,0 +1,264 @@
+"""BUG-3 (CL-0157 to CL-0163): saving or merging a contact near a limit gives a
+message or works; it never gives an error page and never drops data silently."""
+
+from __future__ import annotations
+
+import html
+
+import pytest
+
+import models
+from app import create_app
+from db import get_db
+from routes.contacts import selected_ids, validate_core_fields
+
+LONG_VALUE = 'V' * (models.MAX_CF_VALUE_LEN + 100)
+LONG_NOTES = 'line\n' * (models.MAX_NOTES_LEN // 4)
+
+
+@pytest.fixture()
+def app(tmp_path):
+    gcreds = tmp_path / 'gcreds'
+    return create_app({
+        'TESTING': True,
+        'PROPAGATE_EXCEPTIONS': False,   # a crash is a 500 response, as for a user
+        'DATABASE': str(tmp_path / 'test.db'),
+        'SECRET_KEY': 'test-secret',
+        'GOOGLE_CREDENTIALS_DIR': str(gcreds),
+        'GOOGLE_CREDENTIALS_FILE': str(gcreds / 'creds.json'),
+        'GOOGLE_TOKEN_FILE': str(gcreds / 'token.json'),
+    })
+
+
+@pytest.fixture()
+def client(app):
+    return app.test_client()
+
+
+def _post(client, url: str, follow: bool = False, **fields):
+    client.get('/contacts/new')
+    with client.session_transaction() as sess:
+        token = sess.get('_csrf_token', '')
+    return client.post(url, data={'_csrf_token': token, **fields}, follow_redirects=follow)
+
+
+def _contact(app, name: str = 'Ann', **kwargs) -> int:
+    with app.app_context():
+        return models.create_contact(get_db(), 'individual', name, **kwargs)
+
+
+def _synced_value(app, cid: int, field: str, value: str) -> None:
+    """Store a custom value the way a Google sync does: with no length check."""
+    with app.app_context():
+        db = get_db()
+        with db:
+            models.insert_custom_fields(db, cid, [(field, value)])
+
+
+def _values(app, cid: int) -> dict[str, str]:
+    with app.app_context():
+        return {r['field_name']: r['field_value']
+                for r in models.get_custom_fields(get_db(), cid)}
+
+
+class TestLongCustomValue:
+    """CL-0157."""
+
+    def _edit(self, client, cid: int, value: str, **extra):
+        return _post(client, f'/contacts/{cid}', type='individual', name='Ann',
+                     cf_name=['address'], cf_value=[value], **extra)
+
+    def test_an_unchanged_long_value_saves(self, app, client):
+        cid = _contact(app)
+        _synced_value(app, cid, 'address', LONG_VALUE)
+        assert self._edit(client, cid, LONG_VALUE, email='a@x.com').status_code == 302
+        with app.app_context():
+            assert models.get_contact(get_db(), cid)['email'] == 'a@x.com'
+        assert _values(app, cid) == {'address': LONG_VALUE}
+
+    def test_a_long_value_with_line_breaks_saves(self, app, client):
+        # A one-line text box sends the value back without its line breaks.
+        cid = _contact(app)
+        _synced_value(app, cid, 'address', f'Street\n{LONG_VALUE}')
+        assert self._edit(client, cid, f'Street{LONG_VALUE}').status_code == 302
+
+    def test_line_breaks_added_to_a_held_value_give_no_allowance(self, app):
+        cid = _contact(app, custom_fields=[('address', 'ab')])
+        with app.app_context(), pytest.raises(ValueError, match='exceeds'):
+            models.update_contact(get_db(), cid, 'individual', 'Ann', custom_fields=[
+                ('address', 'a' + '\n' * models.MAX_CF_VALUE_LEN + 'b')])
+
+    def test_a_changed_long_value_is_a_form_error(self, app, client):
+        cid = _contact(app)
+        _synced_value(app, cid, 'address', LONG_VALUE)
+        resp = self._edit(client, cid, LONG_VALUE + 'x')
+        assert resp.status_code == 400
+        assert f'must be {models.MAX_CF_VALUE_LEN} characters or fewer' in resp.data.decode()
+
+    def test_a_new_contact_with_a_long_value_is_a_form_error(self, client):
+        resp = _post(client, '/contacts', type='individual', name='Ann',
+                     cf_name=['address'], cf_value=[LONG_VALUE])
+        assert resp.status_code == 400
+
+    def test_another_contacts_long_value_gives_no_allowance(self, app, client):
+        _synced_value(app, _contact(app, 'Bob'), 'address', LONG_VALUE)
+        assert self._edit(client, _contact(app), LONG_VALUE).status_code == 400
+
+
+class TestNotesLineBreaks:
+    """CL-0158: a browser sends each line break as two characters."""
+
+    NOTE = '\n'.join(['x' * 99] * 20)     # 1999 characters, 19 line breaks
+
+    def test_a_note_under_the_limit_is_accepted(self, app):
+        sent = self.NOTE.replace('\n', '\r\n')
+        assert len(self.NOTE) < models.MAX_NOTES_LEN < len(sent)
+        with app.app_context():
+            fields, errors = validate_core_fields('individual', 'Ann', None, None, sent)
+        assert errors == []
+        assert fields['notes'] == self.NOTE
+
+    def test_it_is_stored_with_single_line_breaks(self, app, client):
+        resp = _post(client, '/contacts', type='individual', name='Ann',
+                     notes=self.NOTE.replace('\n', '\r\n'))
+        assert resp.status_code == 302
+        with app.app_context():
+            assert models.get_contact(get_db(), 1)['notes'] == self.NOTE
+
+
+    def test_an_imported_note_is_counted_the_same_way(self, app):
+        # The CSV preview form re-posts the whole file, line breaks included.
+        with app.app_context():
+            db = get_db()
+            cid, _, _ = models.import_contact(
+                db, {'name': 'Ann', 'notes': self.NOTE.replace('\n', '\r\n')},
+                [('address', 'a\r\nb')])
+            assert models.get_contact(db, cid)['notes'] == self.NOTE
+        assert _values(app, cid) == {'address': 'a\nb'}
+
+    def test_a_moved_phone_with_a_line_break_is_reported_as_saved(self, app, client):
+        text = 'Name,Phone\nAnn,"012 345 6789\nask for Bob"\n'
+        page = _post(client, '/contacts/import/apply', csv_text=text.replace('\n', '\r\n'),
+                     map_0='name', map_1='phone').data.decode()
+        assert 'was put in' in page
+        assert 'was not saved' not in page
+
+
+class TestMergeLongValues:
+    """CL-0159: merge accepts a long value one of the contacts already holds."""
+
+    def _pair(self, app) -> tuple[int, int]:
+        a, b = _contact(app), _contact(app)
+        with app.app_context():
+            db = get_db()
+            with db:
+                db.execute('UPDATE contacts SET notes = ? WHERE id = ?', [LONG_NOTES, b])
+        return a, b
+
+    def _merge(self, client, a: int, b: int, **fields):
+        return _post(client, '/contacts/merge/apply', survivor_id=str(a),
+                     loser_id=[str(b)], field_type='individual', field_name='Ann', **fields)
+
+    def test_long_notes_from_the_other_contact(self, app, client):
+        a, b = self._pair(app)
+        self._merge(client, a, b, field_notes=LONG_NOTES.replace('\n', '\r\n'))
+        with app.app_context():
+            db = get_db()
+            assert models.get_contact(db, b) is None
+            assert models.get_contact(db, a)['notes'] == LONG_NOTES.strip()
+
+    def test_notes_neither_contact_holds_are_still_refused(self, app, client):
+        a, b = self._pair(app)
+        self._merge(client, a, b, field_notes=LONG_NOTES + 'x')
+        with app.app_context():
+            assert models.get_contact(get_db(), b) is not None
+
+    def test_a_long_custom_value_from_the_other_contact(self, app, client):
+        a, b = self._pair(app)
+        value = f'Street\n{LONG_VALUE}'
+        _synced_value(app, b, 'address', value)
+        self._merge(client, a, b, cf_count='1', cf_name_0='address',
+                    cf_value_0=value.replace('\n', '\r\n'))
+        assert _values(app, a) == {'address': value}
+
+    def test_a_long_phone_from_the_other_contact(self, app, client):
+        phone = '+27 82 123 4567 (0)  +27 83 765 4321'
+        assert len(phone) > models.MAX_PHONE_LEN
+        a, b = self._pair(app)
+        with app.app_context():
+            db = get_db()
+            with db:
+                db.execute('UPDATE contacts SET phone = ? WHERE id = ?', [phone, b])
+        self._merge(client, a, b, field_phone=phone)
+        with app.app_context():
+            assert models.get_contact(get_db(), a)['phone'] == phone
+
+    def test_a_long_email_not_chosen_is_kept_as_a_field(self, app, client):
+        email = 'x' * models.MAX_CF_VALUE_LEN + '@x.com'
+        a, b = self._pair(app)
+        with app.app_context():
+            db = get_db()
+            with db:
+                db.execute('UPDATE contacts SET email = ? WHERE id = ?', [email, b])
+        self._merge(client, a, b, field_email='a@x.com')
+        assert _values(app, a) == {'Email 2': email}
+
+
+class TestTamperedIds:
+    """CL-0160 and CL-0161."""
+
+    def test_selected_ids_reads_a_zero_padded_id(self):
+        assert selected_ids(['0' * 5000 + '1']) == [1]
+        assert selected_ids(['0' * 5000]) == [0]
+
+    def test_bulk_delete_survives_a_zero_padded_id(self, client):
+        resp = _post(client, '/contacts/bulk-delete', selected=['0' * 5000 + '7'])
+        assert resp.status_code == 302
+
+    @pytest.mark.parametrize('bad', ['9' * 30, '-1', 'x', ''])
+    def test_a_bad_id_refuses_the_whole_merge(self, app, client, bad):
+        a, b = _contact(app), _contact(app)
+        for survivor, losers in ((str(a), [str(b), bad]), (bad, [str(b)])):
+            resp = _post(client, '/contacts/merge/apply', follow=True, survivor_id=survivor,
+                         loser_id=losers, field_type='individual', field_name='Ann')
+            assert resp.status_code == 200
+            assert b'Invalid merge request' in resp.data
+        with app.app_context():
+            assert models.get_contact(get_db(), b) is not None
+
+    def test_a_zero_padded_address_finds_the_contact(self, app, client):
+        assert client.get(f'/contacts/{_contact(app):030}').status_code == 200
+
+    def test_a_huge_id_in_an_address_is_not_found(self, client):
+        for digits in (30, 5000):
+            resp = client.get('/contacts/' + '9' * digits)
+            assert resp.status_code == 404, digits
+            assert b'<nav' in resp.data      # the app's own page, not a bare one
+
+
+class TestMergeTagLimit:
+    """CL-0162."""
+
+    def _preview(self, app, client, per_contact: int) -> str:
+        a = _contact(app, tags=[f'a{i:02}' for i in range(per_contact)])
+        b = _contact(app, tags=[f'b{i:02}' for i in range(per_contact)])
+        resp = _post(client, '/contacts/merge', selected=[str(a), str(b)])
+        assert resp.status_code == 200
+        return html.unescape(resp.data.decode())
+
+    def test_tags_past_the_limit_are_named(self, app, client):
+        page = self._preview(app, client, 30)
+        note = page.split('merge-tags-note', 1)[1].split('</div>', 1)[0]
+        assert [f'b{i}' for i in range(20, 30)] == [
+            t for t in (f'b{i:02}' for i in range(30)) if t in note]
+
+    def test_no_warning_when_every_tag_fits(self, app, client):
+        assert 'merge-tags-note' not in self._preview(app, client, 25)
+
+
+def test_a_duplicate_name_note_is_a_warning_not_an_error(app, client):
+    # CL-0163: the contact was saved, so the note must not look like a failure.
+    _contact(app)
+    page = _post(client, '/contacts', follow=True, type='individual', name='Ann').data.decode()
+    assert 'flash flash-warning' in page
+    assert 'flash-error' not in page

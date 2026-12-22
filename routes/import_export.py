@@ -40,6 +40,7 @@ from models import (
     import_contact,
     sanitize_field_name,
     save_import_profile,
+    unix_lines,
 )
 from routes.contacts import bp, validate_core_fields
 
@@ -158,7 +159,7 @@ def _moved_warnings(
     warnings = []
     for label, value in moved:
         problem = f'"{value[:40]}" is not a valid {label.split()[0].lower()}'
-        if saved.get(label.lower()) == value:
+        if saved.get(label.lower()) == unix_lines(value):   # as import_contact stores it
             warnings.append(f'{problem}, so it was put in "{label}".')
         else:
             warnings.append(

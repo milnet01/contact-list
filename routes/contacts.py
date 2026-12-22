@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Sequence, Set
 from urllib.parse import urlparse
 
 from flask import (
@@ -18,6 +19,7 @@ from flask import (
 )
 from flask.typing import ResponseReturnValue
 from werkzeug.datastructures import MultiDict
+from werkzeug.routing import IntegerConverter, ValidationError
 
 import phoneutil
 import photos
@@ -26,6 +28,7 @@ from db import get_db
 from models import (
     FIELD_CAPS,
     MAX_CF_NAME_LEN,
+    MAX_CF_VALUE_LEN,
     MAX_CUSTOM_FIELDS,
     MAX_DUPLICATE_GROUPS,
     MAX_UPCOMING_BIRTHDAYS,
@@ -33,6 +36,7 @@ from models import (
     clear_contact_photo,
     clear_photo_source,
     create_contact,
+    custom_value_over_cap,
     delete_contact,
     delete_contacts,
     field_over_cap,
@@ -46,10 +50,12 @@ from models import (
     get_edited_at,
     get_letter_counts,
     get_type_counts,
+    held_values,
     is_favourite,
     list_contacts,
     set_contact_photo,
     set_favourite,
+    unix_lines,
     upcoming_birthdays,
     update_contact,
     valid_field_name,
@@ -58,14 +64,18 @@ from models import (
 bp = Blueprint('contacts', __name__)
 
 _EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
-_PHONE_RE = re.compile(r'^[\d\s\+\-\(\)\.]{3,30}$')
+# No upper length here: field_over_cap holds it, with its stored-value exception.
+_PHONE_RE = re.compile(r'^[\d\s\+\-\(\)\.]{3,}$')
 # Search text past this is cut: SQLite refuses a LIKE pattern over 50,000 bytes,
 # which made a very long search an error page (CL-0155).
 _MAX_SEARCH_LEN = 200
 
 
-def _validate_custom_fields(form: MultiDict[str, str]) -> tuple[list[tuple[str, str]], list[str]]:
-    """Parse and validate custom fields from the form. Returns (custom_fields, errors)."""
+def _validate_custom_fields(
+    form: MultiDict[str, str], held: Set[str] = frozenset(),
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """Parse and validate custom fields from the form. Returns (custom_fields, errors).
+    `held` is models.held_values of the contact being edited."""
     cf_names = form.getlist('cf_name')
     cf_values = form.getlist('cf_value')
     custom_fields: list[tuple[str, str]] = []
@@ -82,6 +92,8 @@ def _validate_custom_fields(form: MultiDict[str, str]) -> tuple[list[tuple[str, 
             )
         elif cn.lower() in seen:
             errors.append(f'Duplicate field name: "{cn}".')
+        elif custom_value_over_cap(cv, held):
+            errors.append(f'"{cn}" must be {MAX_CF_VALUE_LEN} characters or fewer.')
         else:
             seen.add(cn.lower())
             custom_fields.append((cn, cv))
@@ -107,30 +119,51 @@ _MAX_ID = 2 ** 63 - 1  # SQLite's largest integer
 _MAX_ID_DIGITS = len(str(_MAX_ID))  # checked before int(), which refuses 4300+ digits
 
 
+def _row_id(digits: str) -> int | None:
+    """The id written as ``digits``, or None when it is past SQLite's largest
+    integer. The length is checked first because ``int`` refuses a very long
+    text, and it counts leading zeros, so they go before that (CL-0160)."""
+    digits = digits.lstrip('0') or '0'
+    if len(digits) > _MAX_ID_DIGITS or int(digits) > _MAX_ID:
+        return None
+    return int(digits)
+
+
 def selected_ids(raw: list[str]) -> list[int]:
     """Contact ids from a form's repeated ``selected`` field, in order, without
     repeats. Anything that is not a plain decimal number is ignored:
     ``isdecimal``, not ``isdigit``, because '²' is a digit that ``int`` refuses,
-    and ``int`` alone would accept '-1' and '1_000'. A number past SQLite's
-    largest integer is ignored too: no row has that id, and a very long one
-    makes ``int`` raise."""
-    return list(dict.fromkeys(
-        int(v) for v in raw
-        if v.isdecimal() and len(v.lstrip('0')) <= _MAX_ID_DIGITS and int(v) <= _MAX_ID))
+    and ``int`` alone would accept '-1' and '1_000'. A number no row can have
+    is ignored too (_row_id)."""
+    ids = (_row_id(v) for v in raw if v.isdecimal())
+    return list(dict.fromkeys(i for i in ids if i is not None))
+
+
+class RowIdConverter(IntegerConverter):
+    """The ``<int:...>`` of every address: a number no row can have as its id
+    matches nothing, so the page is a 404 and not a crash (CL-0161)."""
+
+    def to_python(self, value: str) -> int:
+        row_id = _row_id(value)
+        if row_id is None:
+            raise ValidationError
+        return row_id
 
 
 def validate_core_fields(
     contact_type: str, name: str, email: str | None, phone: str | None, notes: str | None,
-    stored: sqlite3.Row | None = None,
+    stored: Sequence[sqlite3.Row] = (),
 ) -> tuple[dict, list[str]]:
     """Check and normalise the five core contact fields. Returns (fields, errors).
 
     The one copy of these checks: the contact form, the merge screen and both
     imports call it, so none can write a value the form would reject (CL-0079).
-    `stored` is the contact's current row when editing, so a long value it
-    already holds is not refused (models.field_over_cap, CL-0115).
+    `stored` is the rows whose own long values are not refused: the contact's
+    when editing, every contact involved when merging (models.field_over_cap).
     """
     errors: list[str] = []
+    if notes:
+        notes = unix_lines(notes)
 
     if contact_type not in VALID_CONTACT_TYPES:
         errors.append('Type must be individual or company.')
@@ -164,10 +197,11 @@ def validate_core_fields(
 
 
 def _validate_form(
-    form: MultiDict[str, str], stored: sqlite3.Row | None = None,
+    form: MultiDict[str, str], stored: Sequence[sqlite3.Row] = (), held: Set[str] = frozenset(),
 ) -> tuple[dict, list[tuple[str, str]], list[str]]:
     """Parse and validate the contact form. Returns (fields, custom_fields, errors).
-    `stored` is the contact's current row when editing (validate_core_fields)."""
+    When editing, `stored` holds the contact's current row (validate_core_fields)
+    and `held` its models.held_values."""
     fields, errors = validate_core_fields(
         form.get('type', '').strip(),
         form.get('name', '').strip(),
@@ -176,7 +210,7 @@ def _validate_form(
         form.get('notes', '').strip() or None,
         stored,
     )
-    custom_fields, cf_errors = _validate_custom_fields(form)
+    custom_fields, cf_errors = _validate_custom_fields(form, held)
     errors.extend(cf_errors)
     return fields, custom_fields, errors
 
@@ -395,7 +429,7 @@ def create() -> ResponseReturnValue:
     # find_duplicates takes no region: it reads the stored setting, the region
     # the stored phone keys were derived under.
     for warning in find_duplicates(db, fields['name'], fields['phone']):
-        flash(f'Note: {warning}', 'error')
+        flash(f'Note: {warning}', 'warning')
 
     contact_id = create_contact(
         db, fields['type'], fields['name'],
@@ -455,7 +489,8 @@ def update(contact_id: int) -> ResponseReturnValue:
         abort(404)
 
     ref = _safe_ref(_get_ref())
-    fields, custom_fields, errors = _validate_form(request.form, contact)
+    fields, custom_fields, errors = _validate_form(
+        request.form, [contact], held_values(db, [contact_id]))
 
     if errors:
         return render_template(

@@ -116,6 +116,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A contacts file that was cut short says so.** (CL-0292)
   The last person was skipped with a message blaming their name.
 
+- **Contacts with a very long Google field can be edited again.** (CL-0157)
+  Saving one showed an error page. A long value you leave alone is now kept,
+  and a new one over the limit gets a message on the form.
+
+- **A note that fits the limit is no longer refused.** (CL-0158)
+  Each line break was counted twice, in the form and when importing.
+
+- **Contacts with a very long Google name, note or field can be merged.**
+  (CL-0159)
+
+- **Impossible contact numbers no longer show an error page.** (CL-0160,
+  CL-0161) Delete, merge and contact addresses now refuse them cleanly.
+
+- **Merging says which tags will be lost.** (CL-0162)
+  A contact can have 50 tags. The merge page now names the ones that do not
+  fit, so you can choose which to keep.
+
+- **"A contact with this name already exists" is no longer shown in red.**
+  (CL-0163) The contact was saved, so the note now has its own warning colour.
+
 ## [1.3.0] - 2026-12-12
 
 **Theme:** An About page, and steadier Google sync

@@ -361,7 +361,11 @@ renders `merge.html`:
 ### 4.3 Apply — `POST /contacts/merge/apply` (`merge_apply`)
 
 The route checks the chosen core fields with `validate_core_fields` from
-`routes/contacts.py`, the contact form's own checks (CL-0079).
+`routes/contacts.py`, the contact form's own checks (CL-0079). A core or custom
+value over its length cap is accepted when one of the merged contacts already
+holds it, since Google sync stores values without the caps (CL-0159). A
+`survivor_id` or `loser_id` that is not a possible id, or is repeated, refuses
+the whole request with "Invalid merge request." (CL-0161).
 `merge_contacts(db, survivor_id, loser_ids, fields, custom_fields)` in
 `models.py`. To satisfy INV-3 (atomic) and INV-4 (validated) without duplicating
 the write path, `update_contact`'s body is refactored into a private
@@ -511,3 +515,4 @@ questions the current gate asks.
 | impl | 2026-11-05 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0120 amendment to §4.2: merge returns to the page it started from (its `ref`), not always to Duplicates. The old sentence was already untrue of the preview's guard, which used the `ref`. |
 | impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0144 to CL-0149 and CL-0151 amendment: §2.5 (name match only without an email, email and phone checks, field cap, type case and warnings), §2.7 (`BEGIN IMMEDIATE`, third return value), vCard values (`tel:`), §6 (form-field cap, 413 page), INV-2 (its exception). No invariant added or withdrawn. |
 | impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0152, CL-0153, CL-0156 and CL-0292 amendment: §2.5 (name match on `name_key`), vCard values (`ORG` parts, charset fallback, skipped cards). No invariant added or withdrawn. |
+| impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0159 and CL-0161 amendment to §4.3: values over a cap that a merged contact holds, and refused ids. No invariant added or withdrawn. |

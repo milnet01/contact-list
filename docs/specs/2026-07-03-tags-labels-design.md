@@ -279,11 +279,8 @@ and calls `merge_contacts`. Tags thread through both:
   # `tag_union`, not `union` — `merge_preview` already binds a `union` dict for
   # the custom-field aggregation (routes/merge.py), so avoid shadowing it.
   tag_union = _normalize_tags(
-      ', '.join(
-          name
-          for cid in [survivor_id, *loser_ids]
-          for name in get_contact_tags(db, cid)
-      )
+      ', '.join(name for c in contacts for name in get_contact_tags(db, c['id'])),
+      limit=None,
   )
   ```
 
@@ -303,12 +300,12 @@ and calls `merge_contacts`. Tags thread through both:
 set (the union by default, minus anything the user pruned). The pre-fill is the
 union; the authoritative applied value is whatever the form submits (INV-8).
 *Edge case:* if the combined distinct tag set exceeds `MAX_TAGS` (50),
-`_normalize_tags` caps the pre-fill and the surplus is dropped before the user
-sees it — an accepted, vanishingly-rare loss for a single-user label set (noted
-on INV-8).
+the pre-fill holds the first `MAX_TAGS` and the page names the rest as tags that
+will be lost, so the user can swap one in (CL-0162). `merge_apply` still caps
+what is submitted.
 
 **Concrete edits (matching the exhaustive style of §5/§6):**
-1. `merge_preview` — add `tags_str=', '.join(tag_union)` to its existing
+1. `merge_preview` — add `tags_str=', '.join(tag_union[:MAX_TAGS])`, `dropped_tags` and `max_tags` to its existing
    `render_template('merge.html', …)` call (it currently passes only
    `contacts, survivor_id, loser_ids, core, customs`).
 2. `merge.html` — add an editable `<input name="tags" maxlength="2600"
@@ -583,4 +580,4 @@ New tests mirror the existing `tests/` structure (`test_models.py`,
 | INV-5 | Tag writes are atomic with the contact write: `set_contact_tags` runs inside the caller's `with db:`; a failed tag write rolls back the contact write. | `test_models.py` transaction composition |
 | INV-6 | The tag filter uses a scalar `id IN (subquery)` membership test, **not** a JOIN, so each matching contact is returned exactly **once** however many of its tags match — no row fan-out inflates the result set or the `COUNT(*)`-over-subquery `total`. (Filtering itself legitimately *reduces* the total to the distinct matching contacts; the invariant is about no *inflation*, not no change.) N selected tags select contacts having **all** N (AND). | `test_models.py` AND semantics + no-fan-out (a contact matching several selected tags appears once) |
 | INV-7 | An active `?tag=` filter is treated as a filtered view: it never seeds `g.contact_count`; it is preserved across every other navigation — sort, letter, type, search, **and pagination**; and a no-match tag filter renders the filtered-empty state (with the Clear affordance), not the first-run "No contacts yet" copy. | `test_routes.py` badge-seed + link-preservation (incl. a paging case) + filtered-empty state |
-| INV-8 | Merge is tag-loss-free **by default**: the merge form is pre-filled with the union of all merged contacts' tags, and the survivor is written with exactly the submitted set — so a loser-only tag is dropped only if the user explicitly prunes it (or, in the rare case the combined set exceeds `MAX_TAGS`, is trimmed by the cap). | `test_models.py`/`test_routes.py` merge union + prune path |
+| INV-8 | Merge is tag-loss-free **by default**: the merge form is pre-filled with the union of all merged contacts' tags, and the survivor is written with exactly the submitted set — so a loser-only tag is dropped only if the user explicitly prunes it (or, where the combined set exceeds `MAX_TAGS`, is left out of the pre-fill and named on the merge page). | `test_models.py`/`test_routes.py` merge union + prune path; `test_save_and_merge_limits.py` over-cap warning |

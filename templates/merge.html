@@ -33,6 +33,15 @@
 </div>
 {% endif %}
 
+{% if dropped_tags %}
+<div class="card merge-tags-note" role="note">
+    <p><strong>These tags will be lost:</strong>
+    {{ dropped_tags|join(', ') }}.
+    A contact can have at most {{ max_tags }} tags. To keep one of these, take
+    another out of the Tags box below and type it there.</p>
+</div>
+{% endif %}
+
 <form method="post" action="{{ url_for('contacts.merge_apply') }}">
     <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="survivor_id" value="{{ survivor_id }}">

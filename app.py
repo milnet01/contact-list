@@ -273,10 +273,12 @@ def create_app(test_config: dict | None = None) -> Flask:
     # import_export and merge attach their routes to contacts_bp; importing them
     # runs the @bp.route decorators so the routes exist before registration.
     from routes import import_export, merge  # noqa: F401
+    from routes.contacts import RowIdConverter
     from routes.contacts import bp as contacts_bp
     from routes.settings import bp as settings_bp
     from routes.sync import bp as sync_bp
 
+    app.url_map.converters['int'] = RowIdConverter  # before any route is added
     app.register_blueprint(contacts_bp)
     app.register_blueprint(settings_bp)
     app.register_blueprint(sync_bp)

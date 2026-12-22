@@ -22,12 +22,14 @@ from config import VALID_CONTACT_TYPES
 from db import get_db
 from models import (
     MAX_CUSTOM_FIELDS,
+    MAX_TAGS,
     _normalize_tags,
     get_contact,
     get_contact_photo_ext,
     get_contact_tags,
     get_custom_fields,
     merge_contacts,
+    unix_lines,
 )
 from routes.contacts import _safe_ref, bp, selected_ids, validate_core_fields
 
@@ -118,14 +120,17 @@ def merge_preview() -> ResponseReturnValue:
     # involved contact's tags, so the survivor keeps them all by default (the
     # user can prune before confirming). `tag_union`, not `union` — the latter is
     # already bound above for the custom-field aggregation.
+    # Tags past the limit are left out of the field and named on the page (CL-0162).
     tag_union = _normalize_tags(
-        ', '.join(name for c in contacts for name in get_contact_tags(db, c['id']))
+        ', '.join(name for c in contacts for name in get_contact_tags(db, c['id'])),
+        limit=None,
     )
 
     return render_template(
         'merge.html', contacts=contacts, survivor_id=survivor_id,
         loser_ids=loser_ids, core=core, customs=list(union.values()),
-        tags_str=', '.join(tag_union), back=back, google_losers=google_losers,
+        tags_str=', '.join(tag_union[:MAX_TAGS]), dropped_tags=tag_union[MAX_TAGS:],
+        max_tags=MAX_TAGS, back=back, google_losers=google_losers,
     )
 
 
@@ -134,12 +139,16 @@ def merge_apply() -> ResponseReturnValue:
     db = get_db()
     # Every refusal returns to the page the merge started from (CL-0120).
     back = _safe_ref(request.form.get('ref', '')) or url_for('contacts.duplicates')
-    try:
-        survivor_id = int(request.form['survivor_id'])
-        loser_ids = [int(x) for x in request.form.getlist('loser_id')]
-    except (KeyError, ValueError):
+    # selected_ids leaves out anything that cannot be an id, and any repeat; the
+    # merge page sends neither, so a shorter list means a tampered request.
+    raw_ids = [request.form.get('survivor_id', ''), *request.form.getlist('loser_id')]
+    ids = selected_ids(raw_ids)
+    if len(ids) != len(raw_ids):
         flash('Invalid merge request.', 'error')
         return redirect(back)
+    survivor_id, *loser_ids = ids
+    # Read before merge_contacts deletes the losers: their values may be kept.
+    involved = [c for c in (get_contact(db, i) for i in ids) if c]
 
     # An unknown type falls back to individual rather than failing the merge:
     # the field is a <select>, so only a tampered request sends anything else.
@@ -152,6 +161,7 @@ def merge_apply() -> ResponseReturnValue:
         raw_email,
         raw_phone,
         (request.form.get('field_notes') or '').strip() or None,
+        involved,
     )
     if errors:
         for error in errors:
@@ -174,13 +184,11 @@ def merge_apply() -> ResponseReturnValue:
     seen: set[str] = set()
     for i in range(cf_count):
         name = (request.form.get(f'cf_name_{i}') or '').strip()
-        value = (request.form.get(f'cf_value_{i}') or '').strip()
+        value = unix_lines(request.form.get(f'cf_value_{i}') or '').strip()
         if name and value and name.lower() not in seen:
             seen.add(name.lower())
             customs.append((name, value))
 
-    # Gather the values to preserve before merge_contacts deletes the losers.
-    involved = [c for c in (get_contact(db, i) for i in [survivor_id, *loser_ids]) if c]
     used = {n.lower() for n, _ in customs}
 
     # Compare against the values as submitted: the chosen phone is now in

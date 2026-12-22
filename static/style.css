@@ -22,6 +22,8 @@
     --success-text: #065f46;
     --error-bg: #fee2e2;
     --error-text: #991b1b;
+    --warning-bg: #fef3c7;
+    --warning-text: #92400e;
     --radius: 8px;
     --radius-lg: 12px;
     --row-alt: #f8f9fb;
@@ -54,6 +56,8 @@
         --success-text: #6ee7b7;
         --error-bg: rgba(248,113,113,0.15);
         --error-text: #fca5a5;
+        --warning-bg: rgba(251,191,36,0.15);
+        --warning-text: #fcd34d;
         --row-alt: rgba(255,255,255,0.03);
         --shadow: 0 1px 3px rgba(0,0,0,0.3);
         --shadow-md: 0 4px 6px rgba(0,0,0,0.3);
@@ -71,6 +75,7 @@
     --danger: #f87171; --danger-hover: #fca5a5; --danger-soft: rgba(248,113,113,0.15);
     --success-bg: rgba(52,211,153,0.15); --success-text: #6ee7b7;
     --error-bg: rgba(248,113,113,0.15); --error-text: #fca5a5;
+    --warning-bg: rgba(251,191,36,0.15); --warning-text: #fcd34d;
     --row-alt: rgba(255,255,255,0.03);
     --shadow: 0 1px 3px rgba(0,0,0,0.3); --shadow-md: 0 4px 6px rgba(0,0,0,0.3); --shadow-lg: 0 10px 15px rgba(0,0,0,0.4);
 }
@@ -85,6 +90,7 @@
     --danger: #ef4444; --danger-hover: #dc2626; --danger-soft: #fee2e2;
     --success-bg: #d1fae5; --success-text: #065f46;
     --error-bg: #fee2e2; --error-text: #991b1b;
+    --warning-bg: #fef3c7; --warning-text: #92400e;
     --row-alt: #f8f9fb;
     --shadow: 0 1px 3px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.04);
     --shadow-md: 0 4px 6px rgba(0,0,0,0.05), 0 2px 4px rgba(0,0,0,0.04);
@@ -101,6 +107,7 @@
     --danger: #bf616a; --danger-hover: #d08770; --danger-soft: rgba(191,97,106,0.15);
     --success-bg: rgba(163,190,140,0.15); --success-text: #a3be8c;
     --error-bg: rgba(191,97,106,0.15); --error-text: #bf616a;
+    --warning-bg: rgba(235,203,139,0.15); --warning-text: #ebcb8b;
     --row-alt: rgba(255,255,255,0.03);
     --shadow: 0 1px 3px rgba(0,0,0,0.3); --shadow-md: 0 4px 6px rgba(0,0,0,0.3); --shadow-lg: 0 10px 15px rgba(0,0,0,0.4);
 }
@@ -115,6 +122,7 @@
     --danger: #dc322f; --danger-hover: #cb4b16; --danger-soft: rgba(220,50,47,0.12);
     --success-bg: rgba(133,153,0,0.12); --success-text: #859900;
     --error-bg: rgba(220,50,47,0.12); --error-text: #dc322f;
+    --warning-bg: rgba(181,137,0,0.15); --warning-text: #7a5c00;
     --row-alt: rgba(0,0,0,0.03);
     --shadow: 0 1px 3px rgba(0,0,0,0.08); --shadow-md: 0 4px 6px rgba(0,0,0,0.08); --shadow-lg: 0 10px 15px rgba(0,0,0,0.1);
 }
@@ -129,6 +137,7 @@
     --danger: #ff5555; --danger-hover: #ff7777; --danger-soft: rgba(255,85,85,0.15);
     --success-bg: rgba(80,250,123,0.12); --success-text: #50fa7b;
     --error-bg: rgba(255,85,85,0.15); --error-text: #ff5555;
+    --warning-bg: rgba(241,250,140,0.12); --warning-text: #f1fa8c;
     --row-alt: rgba(255,255,255,0.03);
     --shadow: 0 1px 3px rgba(0,0,0,0.3); --shadow-md: 0 4px 6px rgba(0,0,0,0.3); --shadow-lg: 0 10px 15px rgba(0,0,0,0.4);
 }
@@ -143,6 +152,7 @@
     --danger: #dc2626; --danger-hover: #b91c1c; --danger-soft: #fee2e2;
     --success-bg: #d1fae5; --success-text: #065f46;
     --error-bg: #fee2e2; --error-text: #991b1b;
+    --warning-bg: #fef3c7; --warning-text: #92400e;
     --row-alt: #fff5f6;
     --shadow: 0 1px 3px rgba(0,0,0,0.06); --shadow-md: 0 4px 6px rgba(0,0,0,0.06); --shadow-lg: 0 10px 15px rgba(0,0,0,0.08);
 }
@@ -157,6 +167,7 @@
     --danger: #ff4d4d; --danger-hover: #ff8080; --danger-soft: rgba(255,77,77,0.2);
     --success-bg: rgba(0,255,0,0.15); --success-text: #4dff4d;
     --error-bg: rgba(255,77,77,0.2); --error-text: #ff8080;
+    --warning-bg: rgba(255,255,0,0.15); --warning-text: #ffff66;
     --row-alt: rgba(255,255,255,0.05);
     --shadow: 0 1px 3px rgba(0,0,0,0.5); --shadow-md: 0 4px 6px rgba(0,0,0,0.5); --shadow-lg: 0 10px 15px rgba(0,0,0,0.6);
 }
@@ -317,6 +328,11 @@ h2 { font-size: 1.2rem; font-weight: 600; margin-bottom: 0.75rem; }
     background: var(--error-bg);
     color: var(--error-text);
     border-left-color: var(--error-text);
+}
+.flash-warning {
+    background: var(--warning-bg);
+    color: var(--warning-text);
+    border-left-color: var(--warning-text);
 }
 .flash ul { margin: 0; padding-left: 1.25rem; }
 .flash-dismiss {
