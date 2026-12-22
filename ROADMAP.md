@@ -1198,7 +1198,7 @@ efficiency / coding standards every item must comply with.
   Kind: fix.
   Source: review-2026-12-12 RC-10; 02 lane G (release.yml:147).
 
-- 🚧 [CL-0214] **Windows and macOS release builds use Python 3.12 with no recorded reason.**
+- ✅ [CL-0214] **Windows and macOS release builds use Python 3.12 with no recorded reason.**
   Review type: Debt.
   release.yml:76, :95 use 3.12 while CI tests 3.12-3.14 and the DESIGN §3
   register says nothing is held. Fix: build on the newest matrix Python, or
@@ -1211,6 +1211,8 @@ efficiency / coding standards every item must comply with.
   GitHub had no macOS runner free that day and cancelled the job unstarted.
   Re-run with: gh run rerun 51049714966 --failed. Close this once build-macos
   is green, before any release.
+  Resolved (2026-12-22). Attempt 2 of run 51049714966 was green on every
+  build, macOS on Python 3.15 included.
   **Layman:** The Windows and Mac downloads are built with an older Python than the rules allow, with no reason written down.
   Kind: audit-fix.
   Source: review-2026-12-12 RC-10; DEP Python in release builds; DESIGN §3 (F166 part).
@@ -2154,7 +2156,7 @@ efficiency / coding standards every item must comply with.
   Kind: review-fix.
   Source: code-quality-review-2026-12-22 sibling review of BUG-6.
 
-- 📋 [CL-0297] **The local Windows trial build still installs Python 3.12.7.**
+- ✅ [CL-0297] **The local Windows trial build still installs Python 3.12.7.**
   packaging/wine-setup.sh pins PYVER 3.12.7, while release.yml builds the
   real .exe on 3.15 since CL-0214, so the trial no longer matches it.
   Fix: move PYVER and its SHA-256 to the current 3.15 release and check that
@@ -2162,11 +2164,15 @@ efficiency / coding standards every item must comply with.
   Proof test: wine-setup.sh then build-windows.sh produce an .exe that
   starts.
   Severity: other. Batch: DEP-1.
+  Resolved (2026-12-22). wine-setup.sh installs 3.15.3, pinned to the SHA-256
+  python.org publishes. On a copy of the real Wine prefix, which held 3.12.7,
+  wine-setup.sh and build-windows.sh gave an .exe that passes
+  packaging/smoke_start.py under Wine 12.0-rc1.
   **Layman:** The practice Windows build on this computer uses an older Python than the real one.
   Kind: package.
   Source: found while doing CL-0214, 2026-12-22.
 
-- 📋 [CL-0298] **A release build can pass while the app inside it is broken.**
+- 🚧 [CL-0298] **A release build can pass while the app inside it is broken.**
   release.yml builds the three downloads but never starts them. Rehearsal
   run 51044629050 was green for Windows while /sync in its .exe answered 500
   (CL-0214). Fix: after each build, start the result with a scratch home, a
@@ -2174,6 +2180,10 @@ efficiency / coding standards every item must comply with.
   Proof test: the step fails on an .exe built without the python3t.dll line
   in packaging/contact-list.spec.
   Severity: other. Batch: DEP-1.
+  2026-12-22: packaging/smoke_start.py runs at the end of each build job. On
+  the Windows test PC it fails the .exe of run 51044629050, built without the
+  python3t.dll line, and passes the one of run 51049714966. Left: a rehearsal
+  run, the first to exercise the macOS step.
   **Layman:** A download that does not work properly could be released, because nobody starts it first.
   Kind: test.
   Source: found while doing CL-0214, 2026-12-22.
