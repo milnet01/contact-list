@@ -1311,6 +1311,8 @@ efficiency / coding standards every item must comply with.
   without the contact Google names. Not run against a real Google
   account. Photos moved to CL-0315, a lost reply to CL-0314. Spec:
   docs/specs/2026-07-02-two-way-google-sync.md section 5.
+  Run against a real Google account on 2026-12-23: the batched read and update
+  worked for two contacts. The batched create has not run there yet.
   **Layman:** A first sync with many contacts may be slow.
   Kind: perf.
   Source: review-2026-12-12 RC-29; lane P1.
@@ -3539,7 +3541,7 @@ item sits here because placing it would be a guess, never because nobody looked.
   Kind: perf.
   Source: in-session-2026-12-22 (CL-0221).
 
-- 🚧 [CL-0318] **Edits to a contact already on Google are never sent.**
+- ✅ [CL-0318] **Edits to a contact already on Google are never sent.**
   The push read Google's copy without asking for `metadata`, so it had no edit
   time and held every edit back. Seen on 2026-12-23: two edits from
   2026-07-05 were still pending after a real sync. The update also left out
@@ -3547,6 +3549,8 @@ item sits here because placing it would be a guess, never because nobody looked.
   400. Both are fixed. The test fake hid the first by returning `metadata`
   unasked; it now follows both rules. In progress until a real sync sends the
   two edits. Spec: docs/specs/2026-07-02-two-way-google-sync.md section 5.
+  Resolved (2026-12-23): a real sync reported "2 updated" and both edits left
+  sync_pending.
   **Layman:** Changes you made here to a contact that is also on Google never reached Google.
   Kind: fix.
   Source: user-report-2026-12-23.
