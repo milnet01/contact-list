@@ -831,6 +831,11 @@ per-user isolation instead rests on the OS's own user-profile ACLs (each user's
 home directory is already private to them by default). `ensure_private_dir`
 tolerates a filesystem that ignores POSIX modes (`except OSError`).
 
+**Every download is started before it can ship.** Each build job in `release.yml`
+runs `packaging/smoke_start.py` on what it built. The job fails unless `/` and
+`/sync` answer 200 and `/sync` accepts a stored Google token (CL-0298). The tray
+icon is not covered.
+
 ---
 
 ## Approval

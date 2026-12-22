@@ -391,7 +391,7 @@ This script is the **local pre-flight** and the exact steps CI runs.
 ### 4.3 Windows → .exe (packaging/build-windows.sh, run under Wine locally)
 
 - **Local (Wine) pre-flight:** a one-time `packaging/wine-setup.sh` installs a
-  Windows Python 3.12 into the Wine prefix and `pip install -r requirements.txt
+  Windows Python (the version `release.yml` builds on) into the Wine prefix and `pip install -r requirements.txt
   pyinstaller`. `build-windows.sh` then runs `wine pyinstaller
   packaging/contact-list.spec` with `--onefile --windowed --icon
   packaging/icon.ico` → `dist/Contact-List.exe`. Because Wine is a Windows
@@ -529,7 +529,9 @@ clearer than a matrix with heavy `if runner.os` branching) plus one release job:
   CI action versions stay current).
 - Each build job: checkout → setup-python → `pip install -r requirements.txt
   pyinstaller` → `make-icons.sh` → run its `build-*.sh` →
-  `actions/upload-artifact` (current major).
+  `actions/upload-artifact` (current major) → start that download with
+  `packaging/smoke_start.py`, which fails the job unless `/` and `/sync` work
+  (CL-0298).
 - `release` job: `needs: [build-linux, build-windows, build-macos]`,
   `actions/download-artifact` (current major), then `softprops/action-gh-release` (current major)
   attaching the three files; guarded by `if: startsWith(github.ref, 'refs/tags/')`

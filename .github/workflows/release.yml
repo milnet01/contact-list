@@ -65,6 +65,11 @@ jobs:
           name: linux
           path: Contact-List-x86_64.AppImage
           if-no-files-found: error
+      # Every build job ends by starting its download: a build can pass while
+      # the app inside is broken (CL-0298). It runs after the upload, so a
+      # broken download can still be fetched and examined.
+      - name: Start the download and check its pages
+        run: python3 packaging/smoke_start.py ./Contact-List-x86_64.AppImage
 
   build-windows:
     needs: version-lockstep
@@ -85,6 +90,8 @@ jobs:
           name: windows
           path: dist/Contact-List.exe
           if-no-files-found: error
+      - name: Start the download and check its pages
+        run: python packaging/smoke_start.py dist/Contact-List.exe
 
   build-macos:
     needs: version-lockstep
@@ -102,6 +109,13 @@ jobs:
           name: macos
           path: Contact-List.dmg
           if-no-files-found: error
+      # From the mounted .dmg, so what is started is what ships.
+      - name: Start the download and check its pages
+        run: |
+          mkdir -p "$RUNNER_TEMP/dmg"
+          hdiutil attach Contact-List.dmg -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg"
+          python packaging/smoke_start.py \
+            "$RUNNER_TEMP/dmg/Contact List.app/Contents/MacOS/Contact-List"
 
   release:
     needs: [build-linux, build-windows, build-macos]

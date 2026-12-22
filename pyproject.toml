@@ -88,6 +88,7 @@ files = [
     "settings.py",
     "tray.py",
     "vcard.py",
+    "packaging/smoke_start.py",
     "routes",
 ]
 
