@@ -1,22 +1,26 @@
 # Contact List
 
-A lightweight, self-hosted contact manager. Store, search, and organise the people and
-companies in your life on **your own computer** — with optional two-way sync to your
-Google Contacts.
+A free address book that lives on **your own computer**. Store, search and organise the
+people and companies in your life, without giving them to an online service. If you use
+Google Contacts, it can also keep the two in step.
 
-It runs as a small local web app at `http://localhost:5002`. Start it and it sits quietly
-in your system tray — click the icon and choose **Open Contact List** when you want the
-page. Everything lives in a single file on your machine, and nothing leaves your computer
-except the Google sync you choose to run.
+It is for one person on one computer. You open it in your web browser, but the pages come
+from a small program on your machine, not from the internet. Start it and it sits quietly in
+your system tray (the small icons near the clock). Click its icon and choose
+**Open Contact List** when you want the page.
 
-- 🔒 **Private by design** — localhost-only, your data stays on your machine.
-- 💻 **Runs anywhere** — one-file downloads for Linux, Windows, and macOS; no Python needed.
-- 🪶 **Tiny** — Flask + SQLite, no accounts, no cloud, no bloat.
+**To get it**, download one file for Linux, Windows or macOS: see [Get started](#get-started).
+
+- 🔒 **Private by design** — nothing leaves your computer except the Google sync you choose
+  to run, and other computers cannot reach the app.
+- 💻 **Nothing else to install** — each download is complete.
+- 🪶 **Small and simple** — no account, no cloud, no adverts.
 
 ## Features
 
 **Your contacts**
-- **People and companies** — names, multiple emails and phones, and free-form notes.
+- **People and companies** — a name, an email, a phone number and free-form notes. Add more
+  emails or phone numbers as custom fields.
 - **Photos & avatars** — upload a photo, or let Google sync pull one in; a coloured
   initial is shown otherwise.
 - **Custom fields** — add your own fields (birthday, address, anything) to any contact,
@@ -28,8 +32,8 @@ except the Google sync you choose to run.
 **Finding and organising**
 - **Fast search** — by name, email, phone, notes, *and* custom-field values.
 - **Filter, sort, paginate** — by contact type, first letter, or tag.
-- **Duplicate detection & merge** — find likely duplicates and combine them field-by-field
-  with nothing lost.
+- **Duplicate detection & merge** — find likely duplicates and combine them, choosing
+  which details to keep.
 - **Upcoming birthdays** — a page listing whose birthday is coming up (and the age
   they'll turn).
 
@@ -48,12 +52,6 @@ except the Google sync you choose to run.
   layout, list or card view, default phone region, contacts per page, and default sort — all
   remembered.
 
-**Under the hood**
-- **Security-first** — parameterized SQL, CSRF protection, autoescaped templates, and a
-  strict Content-Security-Policy. Binds to `localhost` only.
-- **Light footprint** — Flask + SQLite, vanilla HTML/CSS/JS, no build step, no ORM, no JS
-  framework.
-
 ## Get started
 
 ### Option 1 — Download and run (easiest, no Python needed)
@@ -68,25 +66,28 @@ completely self-contained, so there's nothing else to install.
 | **Windows** | `Contact-List.exe` | Double-click. If SmartScreen warns about an unknown app, choose **More info → Run anyway**. |
 | **macOS** (Apple Silicon — M1/M2/M3 or newer) | `Contact-List.dmg` | Open it, drag **Contact List** to Applications, then launch. The first time, **right-click → Open** to get past Gatekeeper. Intel Macs aren't supported by this build. |
 
-Your contacts, photos, and settings are stored privately under
-`~/.config/contact-list/`. To use Google sync you'll also add your own
-`credentials.json` there — see [Google Contacts sync](#google-contacts-sync-optional).
-
 Starting the app puts a small **system-tray icon** near your clock and otherwise stays
-out of your way — **it does not throw a browser tab at you**. Click the icon for
+out of your way — **it does not open a browser tab by itself**. Click the icon for
 **Open Contact List**, **Restart**, and **Quit**: a persistent control point that
 doesn't depend on having a browser tab open. Launching the app a second time while
 it's already running also just opens the page.
 
 If the tray icon fails to start, the app opens your browser instead, so you're never left
-with no way to reach it. **This is not yet tested on GNOME.** GNOME has no tray unless you
-add the "AppIndicator and KStatusNotifierItem Support" extension, and the app may not
-notice the tray is missing. On GNOME, add that extension, or open `http://localhost:5002`
-yourself.
+with no way to reach it. Without the icon, use the **Server** tab of the **Settings** page
+to restart the app or shut it down.
+
+**The tray is not yet tested on GNOME.** GNOME has no tray unless you add the "AppIndicator
+and KStatusNotifierItem Support" extension, and the app may not notice the tray is missing.
+On GNOME, add that extension, or open `http://localhost:5002` yourself.
+
+**To update**, quit the app, download the new file and put it in place of the old one. Your
+contacts are kept in a separate folder, so they stay. An older version may not be able to
+save to contacts a newer one has opened, so [make a backup](#your-data-and-backups) first.
 
 ### Option 2 — Run from source (for developers)
 
-Requirements: **Python 3.12 or newer**.
+Requirements: **Python 3.12 or newer**. These steps are written for **Linux**; running from
+source on Windows or macOS is not documented.
 
 **Linux only — for the tray icon**, also install the system GTK/AppIndicator packages.
 They can't come from `pip` (PyGObject has no binary wheel), so `run.sh` builds its
@@ -122,43 +123,92 @@ pip install -r requirements.txt
 python app.py
 ```
 
-## Configuration
+## Your data and backups
 
-All settings are read from environment variables, with sensible defaults:
+The app keeps everything in one folder, which it creates the first time it starts:
+
+| Your OS | Folder |
+|---------|--------|
+| **Linux** | `~/.config/contact-list` (`~` is your home folder) |
+| **Windows** | `C:\Users\<your name>\.config\contact-list` |
+| **macOS** | `/Users/<your name>/.config/contact-list` |
+
+Names that start with a dot are hidden on Linux and macOS. In the macOS Finder, choose
+**Go → Go to Folder** and type the path.
+
+The folder holds your contacts (`contacts.db`), a `photos` folder, and the Google sign-in if
+you use sync.
+
+- **To back up,** quit the app, then copy the whole folder somewhere safe. Keep the copy
+  private: it holds your contacts and your Google sign-in.
+- **To restore, or move to another computer,** quit the app there and put the folder back in
+  the place shown above.
+
+When you [run from source](#option-2--run-from-source-for-developers), `contacts.db` is in the
+project folder instead, so copy that file too.
+
+## Advanced settings
+
+**Most people can skip this section:** everyday choices are on the app's **Settings** page.
+These are *environment variables*, values given to a program as it starts. To set one, start
+the app from a terminal, for example on Linux:
+
+```bash
+CONTACT_LIST_PORT=5010 ./Contact-List-x86_64.AppImage
+```
+
+or in the Windows Command Prompt:
+
+```bat
+set CONTACT_LIST_PORT=5010
+Contact-List.exe
+```
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `SECRET_KEY` | a generated key, saved in `~/.config/contact-list/secret_key` | Flask session signing key. Must be at least 32 characters; a shorter value is ignored with a warning. |
 | `CONTACT_LIST_DB` | `contacts.db` next to the app (source) / under `~/.config/contact-list/` (downloaded app) | Path to the SQLite database file. Empty means the default. |
-| `PORT` | unset | Port for an external process manager to bind. Must be an integer 1024–65535; anything else is a startup error (the app exits non-zero rather than silently using another port). Overrides `CONTACT_LIST_PORT`. Unset or empty means "not supplied" and changes nothing. |
-| `CONTACT_LIST_PORT` | `5002` | Port the local server listens on. |
-| `LWSM_MANAGED` | unset | Set to `1` to run without the system-tray icon and without opening a browser at start (headless, logging to stdout). Anything else, including unset, shows the tray as normal. A presentation hint only — it grants nothing and changes nothing else. |
+| `PORT` | unset | For a program that starts and stops local servers for you (a *process manager*): the port the app must use. Must be an integer 1024–65535; anything else is a startup error (the app exits non-zero rather than silently using another port). Overrides `CONTACT_LIST_PORT`. Unset or empty means "not supplied" and changes nothing. |
+| `CONTACT_LIST_PORT` | `5002` | The number in the app's address, `http://localhost:5002`. Change it if another program already uses 5002. |
+| `LWSM_MANAGED` | unset | Also for a process manager. Set to `1` to run without the system-tray icon and without opening a browser at start (headless, logging to stdout). Anything else, including unset, shows the tray as normal. A presentation hint only — it grants nothing and changes nothing else. |
 
 The database is created automatically on first run and is never committed to the
 repository.
 
 ## Google Contacts sync (optional)
 
-Syncing with Google needs your own Google Cloud OAuth credentials — the app never ships
-with any:
+Google only lets an app read your contacts if the app is registered with Google. Contact List
+does not come with a registration, so you make your own. It is a one-time setup:
 
-1. In the [Google Cloud Console](https://console.cloud.google.com/), create a project and
+1. **Start Contact List once**, so that its [data folder](#your-data-and-backups) exists.
+2. In the [Google Cloud Console](https://console.cloud.google.com/), create a project and
    enable the **People API**.
-2. Create **OAuth 2.0 client credentials** of type **Desktop app** and download the JSON.
-3. Save it to `~/.config/contact-list/credentials.json`.
-4. Open the app's **Sync** page and connect — a browser window will ask you to authorise
+3. Open **Google Auth platform** and set up the app. When it asks who the app is for, choose
+   **Personal**: only your own Google account can then use it. If you are not offered
+   Personal, choose **External**, then add your own email address under
+   **Audience → Test users**. Google ends a test user's sign-in after seven days, so you
+   would have to reconnect each week.
+4. Under **Clients**, create a client of type **Desktop app** and download its JSON file
+   straight away. Google shows the full secret only once.
+5. Rename that file to `credentials.json` and put it in the data folder.
+6. Open the app's **Google Sync** page and connect. A browser window asks you to allow
    access.
 
-Your access token is stored at `~/.config/contact-list/token.json` with `0600` permissions,
-never in the database or the repository.
+Your Google sign-in is saved as `token.json` in the data folder, never in the contacts
+database. On Linux and macOS only your user account can read it.
 
-**Two-way sync.** The app requests the read-**write** scope (`contacts`) so it can send
-your changes back: local edits to synced contacts, and brand-new local contacts (which
-become new Google contacts). When both sides changed the same contact since the last sync,
-the **newest edit wins**. Deletions are **not** pushed — deleting a contact here leaves it
-on Google. A contact deleted on Google that you had edited here since the last sync is
-kept, and the sync puts it back on Google; delete it again if you meant to. If you previously connected with the old read-only permission, the Sync page
-will ask you to reconnect.
+**What a sync does:**
+
+- **Contacts you add or edit here** are sent to Google.
+- **Contacts added or edited on Google** are brought in here.
+- **Edited in both places since the last sync:** the newest edit wins.
+- **Deleted here:** the contact stays on Google. Deletions are never sent.
+- **Deleted on Google:** the next sync **deletes it here too**. The exception is a contact you
+  edited here since the last sync: it is kept, and the sync puts it back on Google. Delete it
+  again if you meant to.
+
+If you connected with an old version that could only read from Google, the Google Sync page
+asks you to reconnect.
 
 Contact List is an independent app. It is not made by, affiliated with or endorsed by
 Google. Google Contacts is a Google product.
@@ -166,13 +216,22 @@ Google. Google Contacts is a Google product.
 ## Running the tests
 
 ```bash
+source venv/bin/activate
 python -m pytest tests/ -v
 ```
 
 `./local-ci.sh` runs the exact checks GitHub CI does — ruff, mypy, djlint and the test
-suite on every Python in the CI matrix, plus ESLint on the browser script — handy before
-pushing. ESLint needs Node.js; `npm ci` installs it and its config into `node_modules/`.
+suite on every Python version GitHub tests, plus ESLint on the browser script. It
+downloads any Python version you lack with [uv](https://docs.astral.sh/uv/), so install that
+first. ESLint needs Node.js; `npm ci` installs it and its config into `node_modules/`.
 The page-script tests need Chrome or Chromium.
+
+## Under the hood
+
+- **Security** — parameterized SQL, CSRF protection, autoescaped templates and a strict
+  Content-Security-Policy. The server listens on this computer only.
+- **Light footprint** — Flask + SQLite, vanilla HTML/CSS/JS, no build step, no ORM, no JS
+  framework.
 
 ## Project layout
 
@@ -185,8 +244,15 @@ models.py         Data access layer (plain functions, no ORM)
 resources.py      Locates bundled files whether run from source or frozen
 google_sync.py    Google People API integration
 google_auth.py    Standalone OAuth helper
+importer.py       Shared helpers for CSV and vCard import
+vcard.py          vCard reader and writer
+photos.py         Contact photo storage, checks and thumbnails
+phoneutil.py      Phone number formatting
+tray.py           System-tray icon
+browser.py        Opens the web browser, also from a packaged app
+server_control.py Restart and shutdown from inside the app
 settings.py       Per-user preferences
-routes/           CRUD, sync, import/export, settings routes
+routes/           Contact, merge, sync, import/export and settings pages
 templates/        Jinja2 server-rendered views
 static/           CSS and minimal JavaScript
 migrations/       Sequential SQL schema migrations
