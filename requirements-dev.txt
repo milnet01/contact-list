@@ -2,6 +2,6 @@
 # them out of the runtime budget). ci.yml and local-ci.sh both install this
 # file, so the two cannot pin different versions. Caps are major/minor only;
 # the newest in-range release is always installed.
-ruff~=0.16.1
+ruff~=0.17.8
 mypy~=2.1
 djlint~=1.46
