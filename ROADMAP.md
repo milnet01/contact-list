@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: CL=296 -->
+<!-- ants-roadmap-id-high-water: CL=298 -->
 
 # Contact List — Roadmap
 
@@ -1185,7 +1185,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-33.
 
-- 📋 [CL-0213] **A missing release download still publishes the release as a success.**
+- ✅ [CL-0213] **A missing release download still publishes the release as a success.**
   Review type: Debt.
   .github/workflows/release.yml:62-65, 81-84, 98-102 upload without
   if-no-files-found, and the release step (:143-150) lacks
@@ -1193,6 +1193,7 @@ efficiency / coding standards every item must comply with.
   if-no-files-found: error on all three; fail_on_unmatched_files: true.
   Proof test: none (workflow YAML); actionlint stays clean.
   Severity: other. Batch: DEP-1.
+  Shipped 2026-12-22 in 30fda62.
   **Layman:** A release could go out missing one of its downloads without anyone being told.
   Kind: fix.
   Source: review-2026-12-12 RC-10; 02 lane G (release.yml:147).
@@ -1208,40 +1209,46 @@ efficiency / coding standards every item must comply with.
   Kind: audit-fix.
   Source: review-2026-12-12 RC-10; DEP Python in release builds; DESIGN §3 (F166 part).
 
-- 📋 [CL-0215] **The newest stable Python, 3.15, is not in the test matrix.**
+- ✅ [CL-0215] **The newest stable Python, 3.15, is not in the test matrix.**
   Review type: Debt.
   .github/workflows/ci.yml:35 and local-ci.sh:47 CI_PYTHONS stop at 3.14;
   the suite passes on 3.15.1 (605). Fix: add 3.15 to both together and run
   ./local-ci.sh. Proof test: none; local-ci.sh's matrix guard fails if only
   one side changes.
   Severity: other. Batch: DEP-1.
+  Shipped 2026-12-22 in 762e8eb and c7a37d3; green on 3.15 locally and
+  on GitHub.
   **Layman:** The newest Python is not tested, against the project rule to track latest.
   Kind: audit-fix.
   Source: review-2026-12-12 DEP Python CI matrix.
 
-- 📋 [CL-0216] **ruff is held at 0.16 although 0.17.7 passes cleanly.**
+- ✅ [CL-0216] **ruff is held at 0.16 although 0.17.7 passes cleanly.**
   Review type: Debt.
   requirements-dev.txt:5 ruff~=0.16.1 (a correct 0.x cap under DESIGN §3,
   but behind latest); ruff check passes on 0.17.7. Fix: ruff~=0.17.7, so the
   §3 register can stay empty. Proof test: scripts/gate.sh python, ruff step
   green.
   Severity: other. Batch: DEP-1.
+  Shipped 2026-12-22 in efdba3b, at 0.17.8, the latest by then.
   **Layman:** A code-checking tool is one version behind for no reason.
   Kind: audit-fix.
   Source: review-2026-12-12 DEP ruff; DESIGN §3 (F166 part).
 
-- 📋 [CL-0217] **The SHA-pinned release action is two patches behind.**
+- ✅ [CL-0217] **The SHA-pinned release action is two patches behind.**
   Review type: Debt.
   .github/workflows/release.yml:143 pins softprops/action-gh-release v3.0.3;
   latest is v3.0.5. Fix: resolve v3.0.5's annotated tag to its commit SHA
   and update the pin and its comment. Proof test: none; a workflow_dispatch
   dry run.
   Severity: other. Batch: DEP-1.
+  Shipped 2026-12-22 in 3bdb30c, at v3.1.0, the latest by then. A
+  rehearsal run skips the publish step, so the next release is its first
+  real use.
   **Layman:** The tool that publishes releases is slightly out of date.
   Kind: audit-fix.
   Source: review-2026-12-12 DEP softprops/action-gh-release.
 
-- 📋 [CL-0218] **On main, a queued CI run is still cancelled when a newer push arrives.**
+- ✅ [CL-0218] **On main, a queued CI run is still cancelled when a newer push arrives.**
   Review type: Debt.
   .github/workflows/ci.yml:20-25: GitHub replaces a queued run in the same
   concurrency group even with cancel-in-progress false (documented rule, not
@@ -1249,11 +1256,12 @@ efficiency / coding standards every item must comply with.
   github.run_id to the group key for main and tags. Proof test: none
   (workflow YAML).
   Severity: other. Batch: DEP-1.
+  Shipped 2026-12-22 in 061a014.
   **Layman:** Some test runs on the main branch can be skipped without notice.
   Kind: fix.
   Source: review-2026-12-12 RC-27; 02 lane G (ci.yml:25).
 
-- 📋 [CL-0219] **The 100-column line limit is claimed but not enforced.**
+- ✅ [CL-0219] **The 100-column line limit is claimed but not enforced.**
   Review type: Debt.
   pyproject.toml selects only E4, E7, E9, so the line-length 100 is never
   checked; about 12 lines exceed it (photos.py:191, routes/contacts.py:332,
@@ -1261,6 +1269,7 @@ efficiency / coding standards every item must comply with.
   enforces it. Fix: wrap them and add E501 to select. Proof test: ruff check
   --select E501 clean.
   Severity: other. Batch: DEP-1.
+  Shipped 2026-12-22 in 524accf.
   **Layman:** A tidiness rule the project says is checked is not actually checked.
   Kind: audit-fix.
   Source: review-2026-12-12 CC ruff E501 (A, B, C, E); 04.
@@ -2138,6 +2147,30 @@ efficiency / coding standards every item must comply with.
   **Layman:** On Linux, if the tray icon fails while being drawn, the app runs with nothing on screen to reach it.
   Kind: review-fix.
   Source: code-quality-review-2026-12-22 sibling review of BUG-6.
+
+- 📋 [CL-0297] **The local Windows trial build still installs Python 3.12.7.**
+  packaging/wine-setup.sh pins PYVER 3.12.7, while release.yml builds the
+  real .exe on 3.15 since CL-0214, so the trial no longer matches it.
+  Fix: move PYVER and its SHA-256 to the current 3.15 release and check that
+  its installer runs under Wine; if it does not, add a DESIGN §3 row.
+  Proof test: wine-setup.sh then build-windows.sh produce an .exe that
+  starts.
+  Severity: other. Batch: DEP-1.
+  **Layman:** The practice Windows build on this computer uses an older Python than the real one.
+  Kind: package.
+  Source: found while doing CL-0214, 2026-12-22.
+
+- 📋 [CL-0298] **A release build can pass while the app inside it is broken.**
+  release.yml builds the three downloads but never starts them. Rehearsal
+  run 51044629050 was green for Windows while /sync in its .exe answered 500
+  (CL-0214). Fix: after each build, start the result with a scratch home, a
+  fake unexpired token and PORT set, and require 200 from / and /sync.
+  Proof test: the step fails on an .exe built without the python3t.dll line
+  in packaging/contact-list.spec.
+  Severity: other. Batch: DEP-1.
+  **Layman:** A download that does not work properly could be released, because nobody starts it first.
+  Kind: test.
+  Source: found while doing CL-0214, 2026-12-22.
 
 ## 1.1.1 — Correctness and hardening
 
