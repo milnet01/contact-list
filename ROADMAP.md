@@ -1315,7 +1315,7 @@ efficiency / coding standards every item must comply with.
   Kind: perf.
   Source: review-2026-12-12 RC-29; lane P1.
 
-- 📋 [CL-0222] **run.sh runs pip several times on every launch.**
+- ✅ [CL-0222] **run.sh runs pip several times on every launch.**
   Review type: Codebase.
   run.sh:43-57 runs pip list, pip install --dry-run and small
   per-requirement checks, about 1.2 s on every launch, even one that only
@@ -1323,6 +1323,11 @@ efficiency / coding standards every item must comply with.
   interpreter are unchanged since the last good sync (stamp file). Proof
   test: a second run with an unchanged stamp calls no pip.
   Severity: other. Batch: PERF-1.
+  Resolved (2026-12-22): run.sh checks for updates on the first launch
+  of each day and after requirements.txt or the venv changes, not on
+  every launch: 2.2 s before, 0.05 s after. Not keyed on
+  requirements.txt alone, which would have stopped the security updates
+  of CL-0136.
   **Layman:** Starting from source waits about a second on package checks every time.
   Kind: perf.
   Source: review-2026-12-12 RC-31; perf P1 (run.sh:54).
