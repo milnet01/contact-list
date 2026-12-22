@@ -2184,6 +2184,10 @@ efficiency / coding standards every item must comply with.
   the Windows test PC it fails the .exe of run 51044629050, built without the
   python3t.dll line, and passes the one of run 51049714966. Left: a rehearsal
   run, the first to exercise the macOS step.
+  2026-12-22: rehearsal run 51102802241 passed the new step on Linux and
+  Windows. GitHub had no macOS runner and cancelled build-macos unstarted; it
+  is queued again. Re-run with: gh run rerun 51102802241 --failed. Close this
+  once build-macos is green, before any release.
   **Layman:** A download that does not work properly could be released, because nobody starts it first.
   Kind: test.
   Source: found while doing CL-0214, 2026-12-22.
