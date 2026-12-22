@@ -240,6 +240,52 @@ class TestSelectAndSortWithoutTheTable:
                        'plain': [True] * 3}
 
 
+class TestCardLayout:
+    """CL-0223: each card was measured after the one before it had been placed,
+    so the browser laid the page out again for every card."""
+
+    # Counts the cards measured while any card on the page is already placed.
+    WATCH = '''
+        window.measured = window.measuredLate = 0;
+        var measure = Element.prototype.getBoundingClientRect;
+        Element.prototype.getBoundingClientRect = function () {
+            if (this.matches('#bulk-form tbody tr')) {
+                window.measured += 1;
+                if (Array.from(document.querySelectorAll('#bulk-form tbody tr')).some(
+                    function (c) { return c.style.top; })) window.measuredLate += 1;
+            }
+            return measure.call(this);
+        };'''
+
+    # Where each card is, against where its column's earlier cards put it.
+    CHECK = '''
+        var counts = [window.measured, window.measuredLate];
+        var wrong = 0, columnsSeen = 0;
+        document.querySelectorAll('#bulk-form tbody').forEach(function (tbody) {
+            var bottom = {}, columns = 0;
+            Array.from(tbody.querySelectorAll('tr')).forEach(function (c) {
+                var x = c.style.left, y = parseFloat(c.style.top);
+                if (!(x in bottom)) { bottom[x] = 0; columns += 1; }
+                if (Math.abs(y - bottom[x]) > 0.1) wrong += 1;
+                bottom[x] = y + c.getBoundingClientRect().height + 14;
+            });
+            columnsSeen = Math.max(columnsSeen, columns);
+        });
+        return { measured: counts[0], late: counts[1], wrong: wrong, columns: columnsSeen };'''
+
+    @pytest.mark.parametrize('path', ['/contacts', '/contacts/duplicates'])
+    def test_every_card_is_measured_before_any_is_placed(self, run_js, app, path):
+        _use_card_view(app)
+        for name in ('Ann', 'Ben'):
+            for i in range(4):
+                _contact(app, name, email=f'{name}{i}@example.com' if i % 2 else None)
+        got = run_js(path, self.CHECK, first=self.WATCH)
+        assert got['measured'] >= 8
+        assert got['late'] == 0
+        assert got['wrong'] == 0
+        assert got['columns'] > 1
+
+
 class TestSettingsTabs:
     def test_a_bad_value_on_a_hidden_tab_is_shown(self, run_js):
         """CL-0191."""

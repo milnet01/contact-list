@@ -70,6 +70,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Syncing many new or edited contacts takes far fewer trips to Google.** (CL-0221)
   The app sent one request per contact. It now sends up to 200 contacts in one.
 
+- **Card view appears faster with many contacts.** (CL-0223)
+  The browser worked out the whole page again for every card. It now measures
+  all the cards first, then places them.
+
 ### Fixed
 
 - **A malformed form token now gives "Forbidden", not an error page.** (CL-0142)

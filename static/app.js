@@ -391,46 +391,56 @@
         if (!form) return;
         // Every tbody, not the first: the duplicates page has one per group
         // (CL-0079).
-        form.querySelectorAll('tbody').forEach(layoutTbody);
-    }
+        var groups = Array.prototype.map.call(
+            form.querySelectorAll('tbody'), function (tbody) {
+                return { tbody: tbody, cards: Array.prototype.slice.call(tbody.querySelectorAll('tr')) };
+            }).filter(function (g) { return g.cards.length; });
 
-    function layoutTbody(tbody) {
-        var cards = Array.prototype.slice.call(tbody.querySelectorAll('tr'));
-        if (!cards.length) return;
+        // Each step below runs for every group before the next step starts, so
+        // sizes are never read between writes: a read after a write makes the
+        // browser lay the whole page out again (CL-0223).
 
-        // Drop to natural flow to read the container's true content width.
-        tbody.classList.remove('masonry');
-        cards.forEach(function (c) {
-            c.style.left = c.style.top = c.style.width = '';
+        // Drop to natural flow to read each container's true content width.
+        groups.forEach(function (g) {
+            g.tbody.classList.remove('masonry');
+            g.cards.forEach(function (c) {
+                c.style.left = c.style.top = c.style.width = '';
+            });
+            g.tbody.style.height = '';
         });
-        tbody.style.height = '';
-
-        var width = tbody.getBoundingClientRect().width;
-        if (!width) return;
-        var columns = Math.max(1, Math.floor((width + CARD_GAP) / (CARD_MIN + CARD_GAP)));
-        var colWidth = (width - (columns - 1) * CARD_GAP) / columns;
+        groups.forEach(function (g) { g.width = g.tbody.getBoundingClientRect().width; });
+        groups = groups.filter(function (g) { return g.width; });
 
         // Fix each card to its column width first, so height is measured with
-        // the final text-wrap width before we read it back.
-        tbody.classList.add('masonry');
-        cards.forEach(function (c) { c.style.width = colWidth + 'px'; });
+        // the final text-wrap width.
+        groups.forEach(function (g) {
+            g.columns = Math.max(1, Math.floor((g.width + CARD_GAP) / (CARD_MIN + CARD_GAP)));
+            g.colWidth = (g.width - (g.columns - 1) * CARD_GAP) / g.columns;
+            g.tbody.classList.add('masonry');
+            g.cards.forEach(function (c) { c.style.width = g.colWidth + 'px'; });
+        });
+        groups.forEach(function (g) {
+            g.heights = g.cards.map(function (c) { return c.getBoundingClientRect().height; });
+        });
+        groups.forEach(placeCards);
+    }
 
-        // Deal cards left-to-right (col = i % columns), stacking each at its
-        // column's running bottom. (row + col) parity gives a consistent
-        // checkerboard that holds at any column count.
-        var colY = new Array(columns).fill(0);
-        cards.forEach(function (card, i) {
-            var col = i % columns;
-            var row = Math.floor(i / columns);
-            var h = card.getBoundingClientRect().height;
-            card.style.left = (col * (colWidth + CARD_GAP)) + 'px';
+    // Deal cards left-to-right (col = i % columns), stacking each at its
+    // column's running bottom. (row + col) parity gives a consistent
+    // checkerboard that holds at any column count.
+    function placeCards(g) {
+        var colY = new Array(g.columns).fill(0);
+        g.cards.forEach(function (card, i) {
+            var col = i % g.columns;
+            var row = Math.floor(i / g.columns);
+            card.style.left = (col * (g.colWidth + CARD_GAP)) + 'px';
             card.style.top = colY[col] + 'px';
-            colY[col] += h + CARD_GAP;
+            colY[col] += g.heights[i] + CARD_GAP;
             card.classList.toggle('card-alt', (row + col) % 2 === 1);
         });
         // Absolute cards don't contribute height; size the container so the
         // page and footer flow below the tallest column.
-        tbody.style.height = (Math.max.apply(null, colY) - CARD_GAP) + 'px';
+        g.tbody.style.height = (Math.max.apply(null, colY) - CARD_GAP) + 'px';
     }
 
     function scheduleCardMasonry() {
