@@ -144,7 +144,7 @@ class TestUpdateContact:
         }, follow_redirects=True)
         assert resp.status_code == 200
         assert b'Charlie Corp' in resp.data
-        assert b'company' in resp.data
+        assert b'<span class="badge badge-company">company</span>' in resp.data
 
 
 class TestDeleteContact:
@@ -277,18 +277,18 @@ class TestCSVExport:
 class TestSorting:
     def test_sort_by_type(self, client):
         token = _get_csrf(client)
-        client.post('/contacts', data={
-            '_csrf_token': token, 'type': 'company', 'name': 'Acme',
-        })
+        # Only the type order puts Zed first: Alice leads by name and was added first.
         client.post('/contacts', data={
             '_csrf_token': token, 'type': 'individual', 'name': 'Alice',
         })
+        client.post('/contacts', data={
+            '_csrf_token': token, 'type': 'company', 'name': 'Zed',
+        })
         resp = client.get('/contacts?sort=type&dir=asc')
         assert resp.status_code == 200
-        data = resp.data
-        acme_pos = data.find(b'Acme')
-        alice_pos = data.find(b'Alice')
-        assert acme_pos < alice_pos
+        rows = re.findall(r'class="row-select" aria-label="Select ([^"]*)"',
+                          resp.get_data(as_text=True))
+        assert rows == ['Zed', 'Alice']
 
     def test_sort_descending(self, client):
         token = _get_csrf(client)
@@ -544,10 +544,14 @@ class TestFriendlyDate:
         client.post('/contacts', data={
             '_csrf_token': token, 'type': 'individual', 'name': 'Alice',
         })
+        with client.application.app_context():
+            from db import get_db
+            db = get_db()
+            db.execute("UPDATE contacts SET created_at = '2026-03-01T14:05:00Z'")
+            db.commit()
         resp = client.get('/contacts/1')
         assert resp.status_code == 200
-        # Should have human-readable date, not raw ISO format with T
-        assert b'Created:' in resp.data
+        assert b'Created: 01 Mar 2026, 14:05' in resp.data
 
 
 class TestSecurityHeaders:
@@ -789,8 +793,14 @@ class TestUpcomingBirthdaysView:
 
 class TestEditedDisplay:
     def test_footer_shows_last_synced(self, client):
-        resp = client.get('/contacts')
-        assert b'Last synced' in resp.data  # "Never" when sync_state empty
+        assert b'Last synced: Never' in client.get('/contacts').data
+        with client.application.app_context():
+            from db import get_db
+            db = get_db()
+            db.execute('INSERT INTO sync_state (id, last_synced_at) '
+                       "VALUES (1, '2026-03-01T14:05:00Z')")
+            db.commit()
+        assert b'Last synced: 01 Mar 2026, 14:05' in client.get('/contacts').data
 
     def test_detail_hides_last_edited_for_pulled_contact(self, client):
         # A pull-imported contact has no contact_edits row -> no "Last edited".

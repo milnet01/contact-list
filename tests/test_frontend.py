@@ -26,13 +26,13 @@ def client(tmp_path):
     return app.test_client()
 
 
-def _add(client, names):
+def _add(client, names, tags=''):
     client.get('/contacts/new')
     with client.session_transaction() as sess:
         token = sess['_csrf_token']
     for name in names:
         client.post('/contacts', data={
-            '_csrf_token': token, 'type': 'individual', 'name': name,
+            '_csrf_token': token, 'type': 'individual', 'name': name, 'tags': tags,
         })
 
 
@@ -48,10 +48,12 @@ class TestListLinksKeepFilterState:
         assert nxt and 'sort=name' in nxt[0] and 'dir=desc' in nxt[0]
 
     def test_alphabet_and_tag_links_keep_sort_and_direction(self, client):
-        _add(client, ['Ann'])
+        _add(client, ['Ann'], tags='vip')
         page = client.get('/contacts?sort=name&dir=desc').get_data(as_text=True)
-        letter = [h for h in _hrefs(page) if 'letter=A' in h]
-        assert letter and 'dir=desc' in letter[0]
+        for wanted in ('letter=A', 'tag=vip'):
+            links = [h for h in _hrefs(page) if wanted in h]
+            assert links, f'no {wanted} link'
+            assert all('sort=name' in h and 'dir=desc' in h for h in links)
 
     def test_unsorted_url_stays_unsorted(self, client):
         """Without sort in the URL the saved default applies; links add none."""

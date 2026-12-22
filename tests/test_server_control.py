@@ -99,8 +99,10 @@ class TestServerControlRoute:
         resp = client.post('/settings/server',
                            data={'_csrf_token': token, 'action': 'shutdown'})
         assert resp.status_code == 200
-        assert b'stopped' in resp.data
-        assert b'icon' in resp.data
+        assert b'<h1>Server stopped</h1>' in resp.data
+        assert b'Contact&nbsp;List icon' in resp.data
+        # The restart page's reload would land on a dead server.
+        assert b'http-equiv="refresh"' not in resp.data
         assert calls == ['shutdown']
 
     def test_invalid_action_400_and_no_schedule(self, client, monkeypatch):

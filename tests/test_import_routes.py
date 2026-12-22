@@ -340,12 +340,15 @@ class TestVcardImportExport:
         data['_csrf_token'] = token
         resp = client.post('/contacts/import', data=data,
                            content_type='multipart/form-data', follow_redirects=True)
-        assert b'Skipped: 0' in resp.data or b'Skipped' not in resp.data
+        assert b'Created: 1<' in resp.data
+        assert b'Skipped' not in resp.data
         with app.app_context():
             db = get_db()
             cid = models.list_contacts(db)[0][0]['id']
-            names = [r['field_name'] for r in models.get_custom_fields(db, cid)]
-        assert len(names) == 2 and all(len(n) <= models.MAX_CF_NAME_LEN for n in names)
+            fields = {r['field_name']: r['field_value']
+                      for r in models.get_custom_fields(db, cid)}
+        # The second label is cut back to make room for its number.
+        assert fields == {label: 'one', label[:-2] + ' 2': 'two'}
 
     def test_import_vcf_over_the_field_cap_drops_extras_and_warns(self, client, app):
         token = _csrf(client)

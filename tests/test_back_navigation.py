@@ -128,3 +128,7 @@ class TestMergeReturnsWhereItStarted:
             'cf_count': '0', 'ref': '/contacts?page=2',
         })
         assert resp.headers['Location'] == '/contacts?page=2'
+        # Refused for the blank name, and nothing was merged.
+        assert 'Name is required.' in client.get('/contacts').get_data(as_text=True)
+        with app.app_context():
+            assert all(models.get_contact(get_db(), i) for i in (a, b))

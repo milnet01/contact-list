@@ -127,6 +127,14 @@ def _set_prev_sync(db, ts):
     db.commit()
 
 
+def _assert_baseline_advanced(db, before='2020-01-01T00:00:00Z'):
+    """last_synced_at moved past `before`. A plain != would accept NULL, which
+    empties the next sync's dirty set."""
+    after = _baseline(db)
+    assert after is not None, 'the sync wiped last_synced_at'
+    assert after > before
+
+
 def _link(db, cid, google_id, etag='old-etag'):
     db.execute('UPDATE contacts SET google_id=?, etag=? WHERE id=?',
                [google_id, etag, cid])
@@ -350,14 +358,27 @@ class TestMissingUpdateTime:
 
 class TestNoDeletions:
     def test_delete_is_never_called(self, app, db, monkeypatch):
-        cid = models.create_contact(db, 'individual', 'Keep Ken')
-        _link(db, cid, 'people/ken')
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
-        # Delete the contact locally after linking.
-        models.delete_contact(db, cid)
-        service = _FakeService()
-        _run_sync(app, db, service, monkeypatch)
+        # Deleted here, still on Google: its echo tells the sync which one it was.
+        gil = models.create_contact(db, 'individual', 'Gone Gil')
+        _link(db, gil, 'people/gil')
+        models.record_push_echo(db, 'people/gil')
+        models.delete_contact(db, gil)
+        # Deleted on Google, kept here because its edit is still pending.
+        ken = models.create_contact(db, 'individual', 'Keep Ken')
+        _link(db, ken, 'people/ken')
+        models.mark_sync_pending(db, ken, '2020-01-01T00:00:00Z')
+        db.commit()
+        service = _FakeService(pull_pages=[{'connections': [
+            _person('people/gil', None, 'Gone Gil'),
+            {'resourceName': 'people/ken', 'metadata': {'deleted': True}},
+        ], 'nextSyncToken': 'TOK'}])
+        result = _run_sync(app, db, service, monkeypatch)
+        assert result.error is None
         assert service.deleted == []
+        # Both cases were really met: Gil stayed gone, Ken went back to Google.
+        assert [r['name'] for r in db.execute('SELECT name FROM contacts')] == ['Keep Ken']
+        assert result.created == 1
 
 
 class TestFinalise:
@@ -366,8 +387,7 @@ class TestFinalise:
         # A pull page with NO nextSyncToken must still advance last_synced_at.
         service = _FakeService(pull_pages=[{'connections': []}])
         _run_sync(app, db, service, monkeypatch)
-        ts = db.execute('SELECT last_synced_at FROM sync_state WHERE id=1').fetchone()[0]
-        assert ts != '2020-01-01T00:00:00Z'
+        _assert_baseline_advanced(db)
 
 
 class TestFirstSyncNoUpdates:
@@ -613,9 +633,8 @@ class TestAFailedPushIsRetried:
         _make_dirty_edit(db, cid, '2021-01-01T00:00:00Z')
         result = _run_sync(app, db, self._failing_update_service(), monkeypatch)
         assert result.skipped == 1
-        ts, token = db.execute(
-            'SELECT last_synced_at, sync_token FROM sync_state WHERE id=1').fetchone()
-        assert ts != '2020-01-01T00:00:00Z'
+        _assert_baseline_advanced(db)
+        token = db.execute('SELECT sync_token FROM sync_state WHERE id=1').fetchone()[0]
         assert token == 'TOK'  # the pull committed, so its token still moves
         assert _pending(db) == {cid: '2020-01-01T00:00:00Z'}
 
@@ -675,7 +694,7 @@ class TestBaselineAlwaysAdvances:
         service = self._create_refusing_service(RuntimeError('refused'))
         result = _run_sync(app, db, service, monkeypatch)
         assert result.skipped == 1
-        assert _baseline(db) != '2020-01-01T00:00:00Z'
+        _assert_baseline_advanced(db)
 
     def test_scope_refusal_during_creates_marks_dirty_linked_pending(
             self, app, db, monkeypatch):
@@ -687,7 +706,7 @@ class TestBaselineAlwaysAdvances:
         service = self._create_refusing_service(_Denied())
         result = _run_sync(app, db, service, monkeypatch)
         assert result.error is not None
-        assert _baseline(db) != '2020-01-01T00:00:00Z'
+        _assert_baseline_advanced(db)
         assert _pending(db) == {cid: '2020-01-01T00:00:00Z'}
 
     def test_scope_refusal_with_nothing_dirty_linked_advances(
@@ -697,7 +716,7 @@ class TestBaselineAlwaysAdvances:
         service = self._create_refusing_service(_Denied())
         result = _run_sync(app, db, service, monkeypatch)
         assert result.error is not None
-        assert _baseline(db) != '2020-01-01T00:00:00Z'
+        _assert_baseline_advanced(db)
 
     def test_a_clean_run_advances(self, app, db, monkeypatch):
         cid = models.create_contact(db, 'individual', 'Lee', 'lee@x.com')
@@ -711,7 +730,7 @@ class TestBaselineAlwaysAdvances:
         }})
         result = _run_sync(app, db, service, monkeypatch)
         assert result.updated == 1
-        assert _baseline(db) != '2020-01-01T00:00:00Z'
+        _assert_baseline_advanced(db)
 
 
 def _person(rn: str, update_time: str | None, name: str = '') -> dict:

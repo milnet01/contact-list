@@ -622,8 +622,11 @@ class TestEditedAt:
 
     def test_update_sets_edited_at(self, db):
         cid = models.create_contact(db, 'individual', 'Alice')
+        # Back-dated, because create_contact has already set it.
+        db.execute("UPDATE contact_edits SET edited_at = '2020-01-01T00:00:00Z'")
+        db.commit()
         models.update_contact(db, cid, 'individual', 'Alice Updated')
-        assert models.get_edited_at(db, cid) is not None
+        assert models.get_edited_at(db, cid) > '2020-01-01T00:00:00Z'
 
     def test_merge_marks_survivor_edited(self, db):
         keep = models.create_contact(db, 'individual', 'Alice', 'a@x.com')
@@ -987,13 +990,15 @@ class TestLookupKeys:
             assert models.list_contacts(db, search='élod')[1] == 1
             assert models.get_letter_counts(db) == {'E': 1}
 
-    def test_unchanged_phone_region_does_not_rebuild(self, db):
-        cid = models.create_contact(db, 'individual', 'Alice', phone='0115550001')
-        before = self._keys(db, cid)['phone_key']
-        assert models.find_duplicates(db, 'Bob', '0115550001')
+    def test_unchanged_phone_region_does_not_rebuild(self, db, monkeypatch):
         import settings as settings_mod
+
+        # A rebuild would write the same keys back, so watch the call itself.
+        rebuilt = []
+        monkeypatch.setattr(models, 'rebuild_phone_keys',
+                            lambda _db, region: rebuilt.append(region))
         assert settings_mod.update_settings(db, {'phone_region': 'ZA'}) == []
-        assert self._keys(db, cid)['phone_key'] == before
+        assert rebuilt == []
 
 
 class TestListBounds:

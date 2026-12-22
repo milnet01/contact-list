@@ -131,7 +131,7 @@ def test_launcher_exits_nonzero_on_invalid_port(monkeypatch, capsys):
     monkeypatch.setenv('PORT', '[abc]')
     monkeypatch.setattr(launcher, '_port_is_serving',
                         lambda *a, **kw: pytest.fail('must not probe the port'))
-    assert launcher.main() != 0
+    assert launcher.main() == 2
     err = capsys.readouterr().err
     assert '[abc]' in err
 
@@ -142,7 +142,7 @@ def test_busy_port_with_explicit_port_fails_without_a_browser(monkeypatch, capsy
     monkeypatch.setattr(launcher, '_port_is_serving', lambda host, port, **kw: True)
     monkeypatch.setattr(launcher, 'open_url',
                         lambda url: pytest.fail('must not open a browser'))
-    assert launcher.main() != 0
+    assert launcher.main() == 1
     assert '5999' in capsys.readouterr().err
 
 

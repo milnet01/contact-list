@@ -726,6 +726,43 @@ class TestDisconnectRevokesAtGoogle:
         assert not os.path.isfile(path)
 
 
+class TestDisconnectRoute:
+    """The Disconnect button, end to end but for Google itself."""
+
+    @pytest.fixture()
+    def asked(self, app, monkeypatch):
+        import io
+        import urllib.request
+
+        _write_token(app.config['GOOGLE_TOKEN_FILE'], _WRITE)
+        urls = []
+
+        def fake_urlopen(req, timeout=None):
+            urls.append(req.full_url)
+            return io.BytesIO()
+
+        monkeypatch.setattr(urllib.request, 'urlopen', fake_urlopen)
+        return urls
+
+    def test_without_a_csrf_token_nothing_is_disconnected(self, app, asked):
+        resp = app.test_client().post('/sync/disconnect')
+        assert resp.status_code == 403
+        assert asked == []
+        assert os.path.isfile(app.config['GOOGLE_TOKEN_FILE'])
+
+    def test_disconnect_revokes_and_says_so(self, app, asked):
+        client = app.test_client()
+        client.get('/contacts/new')
+        with client.session_transaction() as sess:
+            token = sess['_csrf_token']
+        resp = client.post('/sync/disconnect', data={'_csrf_token': token})
+        assert resp.status_code == 302
+        assert resp.headers['Location'] == '/sync'
+        assert asked == ['https://oauth2.googleapis.com/revoke']
+        assert not os.path.isfile(app.config['GOOGLE_TOKEN_FILE'])
+        assert b'Disconnected from Google.' in client.get('/sync').data
+
+
 class TestReconsent:
     def test_no_token_neither_authenticated_nor_reconsent(self, app):
         import google_sync

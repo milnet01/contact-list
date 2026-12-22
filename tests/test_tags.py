@@ -7,6 +7,10 @@ no fan-out (INV-6), filter-view treatment (INV-7), and merge tag-union (INV-8).
 """
 from __future__ import annotations
 
+import html
+import re
+from urllib.parse import parse_qs, urlparse
+
 import pytest
 
 import models
@@ -248,10 +252,20 @@ class TestMergeTags:
     def _fields(self, name='Survivor', ctype='individual'):
         return {'type': ctype, 'name': name, 'email': None, 'phone': None, 'notes': None}
 
-    def test_union_default(self, db):
+    def test_union_default(self, client, db):
+        # The merge page pre-fills the union, and applying it unchanged keeps it.
         s = models.create_contact(db, 'individual', 'S', tags=['b'])
         loser = models.create_contact(db, 'individual', 'L', tags=['a'])
-        models.merge_contacts(db, s, [loser], self._fields(), tags=['a', 'b'])
+        token = _get_csrf(client)
+        page = client.post('/contacts/merge', data={
+            '_csrf_token': token, 'selected': [str(s), str(loser)],
+        }).get_data(as_text=True)
+        prefilled = re.search(r'<input id="merge-tags"[^>]* value="([^"]*)"', page).group(1)
+        client.post('/contacts/merge/apply', data={
+            '_csrf_token': token, 'survivor_id': str(s), 'loser_id': [str(loser)],
+            'field_type': 'individual', 'field_name': 'S', 'tags': prefilled,
+        })
+        assert models.get_contact(db, loser) is None
         assert models.get_contact_tags(db, s) == ['a', 'b']
 
     def test_prune_drops_and_gcs(self, db):
@@ -333,14 +347,19 @@ class TestTagRoutes:
 
     def test_sort_link_preserves_tag(self, client, db):
         models.create_contact(db, 'individual', 'A', tags=['keep'])
-        resp = client.get('/contacts?tag=keep')
-        # sort-header / pagination-style links must carry the tag param forward.
-        assert b'tag=keep' in resp.data
+        page = client.get('/contacts?tag=keep').get_data(as_text=True)
+        head = re.search(r'<thead.*?</thead>', page, re.S).group(0)
+        links = [parse_qs(urlparse(html.unescape(h)).query)
+                 for h in re.findall(r'href="([^"]*)"', head)]
+        assert [(q['sort'], q.get('tag')) for q in links] == [
+            (['name'], ['keep']), (['type'], ['keep'])]
 
     def test_pagination_preserves_tag(self, client, db):
         for i in range(3):
             models.create_contact(db, 'individual', f'C{i}', tags=['many'])
-        resp = client.get('/contacts?tag=many&per_page=2')
-        assert b'Next' in resp.data
-        # the Next link carries tag=many so paging doesn't drop the filter.
-        assert resp.data.count(b'tag=many') >= 1
+        page = client.get('/contacts?tag=many&per_page=2').get_data(as_text=True)
+        nxt = re.search(r'<a href="([^"]*)">Next', page)
+        assert nxt, 'no Next link'
+        query = parse_qs(urlparse(html.unescape(nxt.group(1))).query)
+        assert query['page'] == ['2']
+        assert query.get('tag') == ['many']

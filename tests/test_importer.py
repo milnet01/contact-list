@@ -87,13 +87,11 @@ class TestApplyMapping:
         assert fields['email'] == 'a@x.com'
         assert ('Email 2', 'b@x.com') in cfs
 
+    def test_row_with_only_a_custom_value_is_skipped(self):
+        built, skipped, _bad = self._apply(['Nickname'], [['hi']], {0: 'custom'})
+        assert (built, skipped) == ([], 1)
+
     def test_custom_column_label_sanitised(self):
-        built, *_ = self._apply(
-            ['Contact (work)'], [['hi']], {0: 'custom'}
-        )
-        # 'Contact (work)' -> sanitised 'Contact work'; but no name/email -> the
-        # row still counts as data because a custom value is present? No: a row
-        # with no name and no email is skipped. Give it a name column too.
         built, *_ = self._apply(
             ['Name', 'Contact (work)'], [['Zoe', 'hi']], {0: 'name', 1: 'custom'}
         )

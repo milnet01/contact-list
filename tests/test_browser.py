@@ -1,3 +1,5 @@
+import pytest
+
 import browser
 
 
@@ -35,6 +37,8 @@ def test_open_url_spawns_xdg_open_with_clean_env_when_frozen_linux(monkeypatch):
         calls['env'] = env
         return object()
     monkeypatch.setattr(browser.subprocess, 'Popen', fake_popen)
+    monkeypatch.setattr(browser.webbrowser, 'open',
+                        lambda u: pytest.fail('opened the page a second time'))
     browser.open_url('http://127.0.0.1:5002')
     assert calls['cmd'] == ['xdg-open', 'http://127.0.0.1:5002']
     assert 'LD_LIBRARY_PATH' not in calls['env']  # bundle removed for the child
