@@ -153,6 +153,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A blank `CONTACT_LIST_DB` setting uses the normal contacts file.** (CL-0170)
   Before, every contact you added vanished.
 
+- **Pressing Sync twice no longer copies contacts on Google.** (CL-0171)
+  A second sync is refused while one is running.
+
+- **A company you add stays a company after a sync.** (CL-0172)
+  It used to come back from Google as a person.
+
+- **Deleting a contact while a sync runs no longer brings it back.** (CL-0173)
+  It could also make the sync fail. One case remains: a contact deleted while
+  it is being sent to Google returns at the next sync.
+
+- **A very slow photo download no longer holds up a sync.** (CL-0174)
+
+- **The report after a very large sync always appears.** (CL-0175)
+  It now names the first ten affected contacts and counts the rest.
+
 ## [1.3.0] - 2026-12-12
 
 **Theme:** An About page, and steadier Google sync

@@ -586,12 +586,13 @@ def mark_edited_during_sync(db: sqlite3.Connection, started: str) -> None:
 
 def mark_sync_pending(db: sqlite3.Connection, contact_id: int, since: str | None) -> None:
     """Record that a sync left this contact's edit unpushed (CL-0121). An
-    existing row keeps its older `since`, the baseline the edit dates from.
-    Caller commits."""
+    existing row keeps its older `since`, the baseline the edit dates from. A
+    contact deleted meanwhile is ignored (CL-0173). Caller commits."""
     db.execute(
-        'INSERT INTO sync_pending (contact_id, since) VALUES (?, ?) '
+        'INSERT INTO sync_pending (contact_id, since) '
+        'SELECT id, ? FROM contacts WHERE id = ? '
         'ON CONFLICT(contact_id) DO NOTHING',
-        [contact_id, since],
+        [since, contact_id],
     )
 
 

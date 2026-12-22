@@ -90,7 +90,9 @@ def start_sync() -> ResponseReturnValue:
 
     r = google_sync.sync_contacts(config, db, g.settings['phone_region'])
     summary = ', '.join(_summary_parts(r)) + '.'
-    if not r.error:
+    if r.error == google_sync.SYNC_RUNNING_MESSAGE:
+        flash(r.error, 'warning')
+    elif not r.error:
         flash('Sync complete: ' + summary, 'success')
     elif _did_any_work(r):
         # CL-0116: work committed before the error stays done, so say what it was.
@@ -104,6 +106,22 @@ def start_sync() -> ResponseReturnValue:
 def _did_any_work(r: google_sync.SyncResult) -> bool:
     return any((r.pulled, r.created, r.updated, r.conflicts_local,
                 r.conflicts_google, r.push_no_time, r.skipped))
+
+
+# The report travels in the session cookie, which a browser drops, report and
+# all, past about 4 KB (CL-0175).
+_NAMES_SHOWN = 10
+_NAME_CHARS_SHOWN = 40
+
+
+def _names_text(names: list[str]) -> str:
+    text = ', '.join(
+        n if len(n) <= _NAME_CHARS_SHOWN else n[:_NAME_CHARS_SHOWN - 1] + '…'
+        for n in names[:_NAMES_SHOWN])
+    if len(names) > _NAMES_SHOWN:
+        log.info("Google's copy was kept for: %s", ', '.join(names))
+        text += f' and {len(names) - _NAMES_SHOWN} more (the log names them all)'
+    return text
 
 
 def _summary_parts(r: google_sync.SyncResult) -> list[str]:
@@ -126,7 +144,7 @@ def _summary_parts(r: google_sync.SyncResult) -> list[str]:
         # Spec §7, CL-0126: Google's copy won after repeated misses, so name
         # the contacts whose local edit was lost.
         parts.append(
-            f"Google's copy was kept for {', '.join(r.no_time_google)}, since "
+            f"Google's copy was kept for {_names_text(r.no_time_google)}, since "
             'Google gave no edit time; redo those edits')
     if r.skipped:
         parts.append(f'{r.skipped} skipped')

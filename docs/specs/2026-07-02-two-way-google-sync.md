@@ -349,7 +349,9 @@ fetch these sets and to read/format a contact's `edited_at` live in `models.py`
 ## 5. Sync algorithm
 
 `sync_contacts(config, db, region)` becomes a three-step orchestration inside the
-existing function (one DB connection, one user action):
+existing function (one DB connection, one user action). A second call while one
+runs is refused at once with `SYNC_RUNNING_MESSAGE`: two runs would each create
+the same local-only contacts on Google (CL-0171).
 
 **Step 0 — snapshot (§4).** Read `prev_sync` (the current `last_synced_at`) and
 compute the `dirty_linked` + `local_only` id sets **now**, before Step 1 or Step 3
@@ -378,7 +380,8 @@ why Step 0 built `dirty_google_ids`, not just the local-`id` set). The per-conta
 `_upsert_person(...)` call-sites (including `tests/test_hardening.py`) keep working
 because `skip_google_ids` defaults to empty. (CL-0070 later dropped `config`, which
 only the photo fetch used: the signature is now
-`_upsert_person(db, person, region, skip_google_ids=frozenset())`.)
+`_upsert_person(db, person, region, skip_google_ids=frozenset(),
+linked_before=frozenset())`.)
 
 **A delete tombstone is checked before the deferral (CL-0070).** A pulled person
 with `metadata.deleted` set is handled first:
@@ -419,7 +422,11 @@ For each id captured in Step 0:
   and leaves the update list, because a `get` on its old `resourceName` would
   fail. This re-routes contacts that are already in the Step 0 sets. It does not
   recompute dirtiness, and it adds no contact that Step 0 did not capture.
-- **`local_only` → `createContact`.** Build a full person body from the local row
+- **A contact deleted here since Step 0 is skipped**, both before the `get` and
+  after it, and gets no pending row (CL-0173). In Step 1, `linked_before` (the
+  `google_id`s linked at Step 0) stops an unedited one from being added again.
+- **`local_only` → `createContact`.** Skip one that has a `google_id` by now
+  (CL-0171). Build a full person body from the local row
   (§6), call `people().createContact(body=…)`, then store the returned
   `resourceName` into `contacts.google_id` and the returned `etag` into
   `contacts.etag`, and **`db.commit()` immediately** (per-contact, mirroring the
@@ -496,6 +503,10 @@ synthesised into an `organizations` entry — its org name already lives in `nam
 organization would duplicate it. So `organizations` is in the managed set for the
 custom-field case only; a contact with no `organization` custom field omits the
 `organizations` personField entirely from its `updatePersonFields`.
+Google splits the pushed name into given and family names, so the classifier would
+call a pushed company a person. A linked company therefore stays a company unless
+Google's record names an organization its `organization` field does not hold
+(CL-0172).
 
 `updatePersonFields` for an **update** lists **only** the fields being written,
 and the fields written are only those the app manages. It **never** includes a
@@ -670,7 +681,9 @@ miss in a `sync_no_time` row tied to its `sync_pending` row
 (`google_sync.NO_TIME_GIVE_UP` is the limit). On the third miss Google wins:
 apply Google→local as for a conflict, delete the pending row (which deletes the
 count), and add the contact's local name to `SyncResult.no_time_google`. The
-report names those contacts, so the user can redo the lost edit. A contact
+report names those contacts, so the user can redo the lost edit; past ten it
+names the first ten, long names cut short, and the log names them all, since the report travels in the
+session cookie (CL-0175). A contact
 reconciled any other way loses its count with its pending row. Settled by the
 user 2026-11-08.
 
@@ -1029,3 +1042,4 @@ older logs use.
 | impl | 2026-11-06 | 0 | — | — | — | — | — | — | Not a review loop; no reviewer was dispatched. CL-0125 amendment to §9: a 404 while pushing a linked contact is treated as a tombstone (unlink, delete its `sync_pending` row, re-created next sync); other errors stay pending. No invariant added or withdrawn. No gate: an amendment gets no automatic review (global rule 14). |
 | impl | 2026-11-08 | 0 | — | — | — | — | — | — | Not a review loop; no reviewer was dispatched. CL-0126 amendment to §7 (a pending contact with no `updateTime` on three syncs, counted in `sync_no_time`, takes Google's copy and is named in the report), §8.1 (`SyncResult.no_time_google`) and §9 Partial run. Decided by the user 2026-11-08. No invariant added or withdrawn. No gate: an amendment gets no automatic review (global rule 14). |
 | impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0167 amendment to §4: a migration and its `schema_version` row now commit together, so the crash-window reason is gone. No invariant added or withdrawn. |
+| impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0171, CL-0172, CL-0173 and CL-0175 amendments to §5, §6 and §7: one sync at a time, a linked company keeps its type, a contact deleted meanwhile is skipped, a long name list is cut. No invariant added or withdrawn. |

@@ -547,7 +547,7 @@ class TestPhotoFetchGuards:
             def __exit__(self, *exc):
                 return False
 
-            def read(self, n):
+            def read1(self, n):
                 return b'x'
 
         class _Opener:
@@ -646,12 +646,24 @@ class TestOutageIsNotALostGrant:
         assert b'Connect Google Account' not in resp.data
 
     def test_disconnect_during_an_outage_removes_the_token(self, app, monkeypatch):
+        import urllib.error
+        import urllib.request
+
         import google.auth.exceptions as gae
 
         import google_sync
         path = self._expired_token(app)
         self._refresh_raises(monkeypatch, gae.TransportError('network down'))
+        # Without this the revoke really contacts Google (CL-0176).
+        asked = []
+
+        def unreachable(req, timeout=None):
+            asked.append(req.full_url)
+            raise urllib.error.URLError('down')
+
+        monkeypatch.setattr(urllib.request, 'urlopen', unreachable)
         google_sync.revoke_credentials(app.config)
+        assert asked == ['https://oauth2.googleapis.com/revoke']
         assert not os.path.isfile(path)
 
 

@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import sqlite3
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -238,9 +239,24 @@ def _is_expired_sync_token(exc: Exception) -> bool:
     return status == 400 and 'EXPIRED_SYNC_TOKEN' in content
 
 
+SYNC_RUNNING_MESSAGE = 'A sync is already running. Wait for it to finish.'
+
+_sync_lock = threading.Lock()
+
+
 def sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncResult:
     """Bidirectional Google Contacts sync (CL-0033): pull changed Google contacts,
-    then push local creates + edits back. Returns a SyncResult."""
+    then push local creates + edits back. Returns a SyncResult. Refused while
+    another sync runs, which would create the same contacts twice (CL-0171)."""
+    if not _sync_lock.acquire(blocking=False):
+        return SyncResult(error=SYNC_RUNNING_MESSAGE)
+    try:
+        return _sync_contacts(config, db, region)
+    finally:
+        _sync_lock.release()
+
+
+def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncResult:
     try:
         creds = _load_credentials(config)
     except GoogleUnreachable:
@@ -273,6 +289,9 @@ def sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncResu
     dirty_google_ids = frozenset(
         r['google_id'] for r in dirty_linked if r['google_id']
     )
+    linked_before = frozenset(
+        r['google_id'] for r in db.execute(
+            'SELECT google_id FROM contacts WHERE google_id IS NOT NULL'))
     local_only = models.get_local_only_ids(db)
     db.commit()
 
@@ -344,7 +363,8 @@ def sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncResu
             # (<=3.11) sqlite3 a SAVEPOINT in autocommit can weaken the rollback.
             try:
                 db.execute('SAVEPOINT person')
-                imported = _upsert_person(db, person, region, dirty_google_ids)
+                imported = _upsert_person(
+                    db, person, region, dirty_google_ids, linked_before)
                 db.execute('RELEASE SAVEPOINT person')
             except Exception:
                 db.execute('ROLLBACK TO SAVEPOINT person')
@@ -638,7 +658,9 @@ def _push_local_changes(
     for row in dirty_linked:
         current = db.execute(
             'SELECT google_id FROM contacts WHERE id = ?', [row['id']]).fetchone()
-        if current is not None and current['google_id'] is None:
+        if current is None:
+            continue    # deleted here during the pull (CL-0173)
+        if current['google_id'] is None:
             creates.append(row['id'])
         else:
             updates.append(row)
@@ -651,8 +673,8 @@ def _push_local_changes(
     for contact_id in creates:
         try:
             contact = models.get_contact(db, contact_id)
-            if not contact:
-                continue
+            if not contact or contact['google_id']:
+                continue    # deleted, or linked since the snapshot (CL-0171)
             cfs = models.get_custom_fields(db, contact_id)
             body, _fields = _person_body_for_push(contact, cfs, None)
             created = service.people().createContact(body=body).execute(
@@ -679,6 +701,8 @@ def _push_local_changes(
             person = service.people().get(
                 resourceName=google_id, personFields=_MANAGED_FIELDS,
             ).execute(num_retries=_API_RETRIES)
+            if models.get_contact(db, contact_id) is None:
+                continue    # deleted here during the push (CL-0173)
             google_dt = _contact_update_time(person)
             if google_dt is None:
                 # Can't prove our edit is newer -> don't push. Counted so a
@@ -783,7 +807,9 @@ def _fetch_photo_bytes(url: str) -> bytes:
         while received < limit:
             if time.monotonic() > deadline:
                 raise TimeoutError('photo download exceeded its time budget')
-            chunk = resp.read(min(65536, limit - received))
+            # read1 returns after one socket read; read() waits for the whole
+            # block, past the deadline (CL-0174).
+            chunk = resp.read1(min(65536, limit - received))
             if not chunk:
                 break
             chunks.append(chunk)
@@ -829,6 +855,7 @@ def _store_person_photo(config: Mapping[str, Any], db: sqlite3.Connection, conta
 def _upsert_person(
     db: sqlite3.Connection, person: dict, region: str,
     skip_google_ids: frozenset[str] = frozenset(),
+    linked_before: frozenset[str] = frozenset(),
 ) -> int | None:
     """Import one Google person. Returns the contact's id if it was imported or
     updated, None for a delete tombstone, a record with no usable name, or a
@@ -836,7 +863,9 @@ def _upsert_person(
     ``_store_person_photo`` once its transaction has committed (CL-0070).
 
     A resourceName in skip_google_ids is a locally-edited contact whose pull we
-    DEFER so the local edit survives for the push phase to resolve (CL-0033)."""
+    DEFER so the local edit survives for the push phase to resolve (CL-0033).
+    One in linked_before had a local contact when the sync began: if that is gone
+    now, the user deleted it meanwhile, and it is not added again (CL-0173)."""
     metadata = person.get('metadata', {})
     google_id = person.get('resourceName')
 
@@ -881,11 +910,21 @@ def _upsert_person(
     notes = bios[0].get('value') if bios else None
 
     existing = db.execute(
-        'SELECT id FROM contacts WHERE google_id = ?', [google_id]
+        'SELECT id, type FROM contacts WHERE google_id = ?', [google_id]
     ).fetchone()
 
     if existing:
         contact_id = existing['id']
+        if existing['type'] == 'company':
+            # Google splits a pushed company name into a given and a family name,
+            # so its copy looks like a person's. Only an organization this app
+            # did not already hold says otherwise (CL-0172).
+            held = db.execute(
+                'SELECT 1 FROM custom_fields WHERE contact_id = ? '
+                "AND LOWER(field_name) = 'organization' AND field_value = ?",
+                [contact_id, org_name]).fetchone()
+            if not org_name or held:
+                contact_type = 'company'
         db.execute(
             """UPDATE contacts
                SET type=?, name=?, email=?, phone=?, notes=?, etag=?,
@@ -898,6 +937,8 @@ def _upsert_person(
             "AND LOWER(field_name) IN ('birthday', 'address', 'organization')",
             [contact_id],
         )
+    elif google_id in linked_before:
+        return None
     else:
         cursor = db.execute(
             'INSERT INTO contacts (type, name, email, phone, notes, google_id, etag) '
