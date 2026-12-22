@@ -397,7 +397,7 @@ efficiency / coding standards every item must comply with.
   Kind: fix.
   Source: review-2026-12-12 RC-26 (models.py:378).
 
-- 📋 [CL-0157] **Editing a contact whose synced custom value is over 500 characters gives an error page.**
+- ✅ [CL-0157] **Editing a contact whose synced custom value is over 500 characters gives an error page.**
   Review type: Codebase.
   models.py:872 refuses custom values over 500 chars and
   routes/contacts.py:472 does not catch the ValueError: saving such a
@@ -405,11 +405,14 @@ efficiency / coding standards every item must comply with.
   an unchanged stored value; other overruns become a form error. Proof test:
   unchanged POST gives 302; a new 600-char value gives 400.
   Severity: bug. Batch: BUG-3.
+  Resolved (2026-12-22): an unchanged over-long custom value saves; any
+  other overrun is a form error. Test:
+  tests/test_save_and_merge_limits.py TestLongCustomValue.
   **Layman:** Some contacts brought in from Google cannot be edited at all; saving shows an error page.
   Kind: fix.
   Source: review-2026-12-12 RC-15; extends CL-0115.
 
-- 📋 [CL-0158] **Line breaks are counted twice, so a note just under the limit is refused.**
+- ✅ [CL-0158] **Line breaks are counted twice, so a note just under the limit is refused.**
   Review type: Codebase.
   routes/contacts.py:144 validate_core_fields measures the browser's CRLF
   text: a 1999-char note with 19 breaks measured 2018 and was refused. Used
@@ -417,11 +420,14 @@ efficiency / coding standards every item must comply with.
   checks and before storing. Proof test: validate_core_fields with that note
   returns no error.
   Severity: bug. Batch: BUG-3.
+  Resolved (2026-12-22): notes are stored with single line breaks and
+  counted that way, in the form, merge and import. Test:
+  tests/test_save_and_merge_limits.py TestNotesLineBreaks.
   **Layman:** A long note that fits the limit on screen is rejected when you save it.
   Kind: fix.
   Source: review-2026-12-12 RC-18 (CRLF part).
 
-- 📋 [CL-0159] **Merge refuses a long Google-synced name or note that the edit form accepts.**
+- ✅ [CL-0159] **Merge refuses a long Google-synced name or note that the edit form accepts.**
   Review type: Codebase.
   routes/merge.py:149 calls validate_core_fields with no stored row, so
   CL-0115's exemption for stored uncapped values does not apply. Read, not
@@ -429,11 +435,14 @@ efficiency / coding standards every item must comply with.
   two contacts, one with a 2500-char note set by SQL; merging with that note
   succeeds.
   Severity: bug. Batch: BUG-3.
+  Resolved (2026-12-22): merge accepts an over-long core or custom value
+  that any merged contact holds. Test:
+  tests/test_save_and_merge_limits.py TestMergeLongValues.
   **Layman:** Merging two contacts fails if one has a very long note that came from Google.
   Kind: fix.
   Source: review-2026-12-12 RC-18 (routes/merge.py:149).
 
-- 📋 [CL-0160] **A zero-padded very long id still crashes bulk delete.**
+- ✅ [CL-0160] **A zero-padded very long id still crashes bulk delete.**
   Review type: Codebase.
   routes/contacts.py:116 selected_ids: int() of '0'*5000+'1' hits Python's
   4300-digit limit (leading zeros count); POST /contacts/bulk-delete
@@ -441,33 +450,40 @@ efficiency / coding standards every item must comply with.
   int(v.lstrip('0') or '0') after the guard. Proof test:
   selected_ids(['0'*5000+'1']) == [1] and the POST redirects.
   Severity: bug. Batch: BUG-3.
+  Resolved (2026-12-22): leading zeros are removed before the length
+  check. Test: tests/test_save_and_merge_limits.py TestTamperedIds.
   **Layman:** A tampered request can crash the delete action.
   Kind: fix.
   Source: review-2026-12-12 RC-21 (routes/contacts.py:116).
 
-- 📋 [CL-0161] **A huge contact id in a merge request gives an error page.**
+- ✅ [CL-0161] **A huge contact id in a merge request gives an error page.**
   Review type: Codebase.
   routes/merge.py:139: loser_id of 30 nines returned 500 (OverflowError
   converting to SQLite INTEGER). Fix: parse ids with selected_ids (bounded)
   and refuse the request when the count changes. Proof test: that POST
   redirects with "Invalid merge request".
   Severity: bug. Batch: BUG-3.
+  Resolved (2026-12-22): merge/apply refuses any impossible or repeated
+  id, and an address with one is a 404. Test:
+  tests/test_save_and_merge_limits.py TestTamperedIds.
   **Layman:** A tampered request can crash the merge page.
   Kind: fix.
   Source: review-2026-12-12 RC-24 (routes/merge.py:139).
 
-- 📋 [CL-0162] **Merging silently drops tags past 50.**
+- ✅ [CL-0162] **Merging silently drops tags past 50.**
   Review type: Codebase.
   routes/merge.py:121: _normalize_tags of 60 tags returns 50 and the preview
   says nothing, while too many custom fields refuse the merge (CL-0118).
   Fix: warn or refuse when the tag union exceeds MAX_TAGS. Proof test: two
   contacts with 30 distinct tags each; the merge preview shows a warning.
   Severity: bug. Batch: BUG-3.
+  Resolved (2026-12-22): the merge page names the tags past the limit.
+  Test: tests/test_save_and_merge_limits.py TestMergeTagLimit.
   **Layman:** Merging two contacts with many tags quietly loses some tags.
   Kind: fix.
   Source: review-2026-12-12 RC-24 (routes/merge.py:121).
 
-- 📋 [CL-0163] **The duplicate-name note after a successful save is shown in the red error style.**
+- ✅ [CL-0163] **The duplicate-name note after a successful save is shown in the red error style.**
   Review type: Codebase.
   routes/contacts.py:395 flashes the note as category error;
   style.css:311-320 has only .flash-success and .flash-error. Fix: add a
@@ -475,6 +491,8 @@ efficiency / coding standards every item must comply with.
   saving a contact with a duplicate name renders flash-warning, not
   flash-error.
   Severity: bug. Batch: BUG-3.
+  Resolved (2026-12-22): the note uses the new flash-warning style, with
+  colours in every theme. Test: tests/test_save_and_merge_limits.py.
   **Layman:** After saving, a harmless note appears in red as if something failed.
   Kind: review-fix.
   Source: review-2026-12-12 04/RR-24.
