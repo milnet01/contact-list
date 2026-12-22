@@ -49,6 +49,10 @@ ignore = "H023"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-v"
+# Temporary folders go in /tmp, which is memory on some machines: keep only the
+# last run's. Not retention_policy "failed": it deletes a folder during teardown,
+# when a test's patched os functions may still be in place.
+tmp_path_retention_count = 1
 
 [tool.mypy]
 python_version = "3.12"
