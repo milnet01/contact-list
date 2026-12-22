@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: CL=298 -->
+<!-- ants-roadmap-id-high-water: CL=315 -->
 
 # Contact List — Roadmap
 
@@ -1297,7 +1297,7 @@ efficiency / coding standards every item must comply with.
   Kind: perf.
   Source: review-2026-12-12 RC-32 (models.py:1134); lane P1.
 
-- 📋 [CL-0221] **Sync talks to Google one contact at a time.**
+- ✅ [CL-0221] **Sync talks to Google one contact at a time.**
   Review type: Codebase.
   google_sync.py:652-674 creates, :579/:679-682 gets and updates, :363-369
   downloads photos one by one; DESIGN §7 targets 1000 contacts in under 10
@@ -1305,6 +1305,12 @@ efficiency / coding standards every item must comply with.
   create/update, keeping per-contact errors. Proof test: a 200-contact first
   sync makes at most ceil(200/batch) create calls.
   Severity: other. Batch: PERF-1.
+  Resolved (2026-12-22): measured with a counting fake, 200 new contacts
+  took 200 create calls and 200 edits took 200 reads plus 200 updates;
+  each is now one call per 200 contacts. A refused batch is sent again
+  without the contact Google names. Not run against a real Google
+  account. Photos moved to CL-0315, a lost reply to CL-0314. Spec:
+  docs/specs/2026-07-02-two-way-google-sync.md section 5.
   **Layman:** A first sync with many contacts may be slow.
   Kind: perf.
   Source: review-2026-12-12 RC-29; lane P1.
@@ -1527,13 +1533,15 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 04/RR-10, 04/RR-39.
 
-- 📋 [CL-0242] **The "missing write permission" handling in sync is written twice.**
+- ✅ [CL-0242] **The "missing write permission" handling in sync is written twice.**
   Review type: Debt.
   google_sync.py:668-672 and :721-725 are the same four lines; only the
   leave_pending rows differ, with no comment why. Fix: one helper
   _stop_on_scope_denied(result, rows). Proof test: refactor; scope-denied
   tests in test_two_way_sync.py.
   Severity: other. Batch: RD-3.
+  Resolved (2026-12-22): the CL-0221 rewrite left one copy, in
+  _push_local_changes.
   **Layman:** Repeated code that could drift apart.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-34.
@@ -3222,12 +3230,18 @@ item sits here because placing it would be a guess, never because nobody looked.
 
 - 💭 [CL-0040] **Add a per-contact interaction log ('last spoke on ...').**
   New interactions table (contact_id, date, note). Timeline on the contact detail page. NOTE: this nudges the app from 'contact manager' toward 'personal CRM' — kept as considered pending a decision on whether that scope creep is wanted.
+  Survey 2026-12-22: Dex and Mesh sell keep-in-touch reminders as their
+  main feature, so if this is taken up, include "remind me if I have not
+  spoken to them for N weeks". Still a scope decision for the user.
   **Layman:** A simple running note of when you last talked to someone and what about.
   Kind: feature.
   Source: in-session-2026-07-02 (steal-from-Monica).
 
 - 💭 [CL-0041] **Link relationships between contacts (spouse-of, works-with).**
   New contact_relationships table (from_id, to_id, kind). Show linked people on the detail page. NOTE: niche; kept as considered until the higher-value tag/birthday features prove the appetite.
+  Survey 2026-12-22: Monica has relationships, and a request there to
+  draw them as a graph has 39 thumbs-up (monicahq/monica #357, seen that
+  day). Still a scope decision for the user.
   **Layman:** Connect two contacts so you can see family members or colleagues from a contact's page.
   Kind: feature.
   Source: in-session-2026-07-02 (steal-from-Monica).
@@ -3357,6 +3371,158 @@ item sits here because placing it would be a guess, never because nobody looked.
   **Layman:** An external tool can now tell the app which port to use and ask it to run without its taskbar icon, without anyone editing the code.
   Kind: feature.
   Source: user-request-2026-08-06.
+
+- 📋 [CL-0299] **Hold several phones and emails per contact, each with a label.**
+  A contact has one email and one phone column, and a merge puts extras in
+  custom fields such as "Phone 2". Google, vCard, Apple, Nextcloud and khard
+  hold labelled lists. Needs a spec: it changes the data model, search,
+  duplicate matching, import, export, merge and sync (spec §6 preserves but
+  hides the extras). It would also make the README claim in CL-0270 true.
+  Seen in: khard, Nextcloud Contacts, Apple Contacts.
+  **Layman:** Store a mobile, work and home number for one person, not just one number.
+  Kind: feature.
+  Source: user-request-2026-12-22 (similar-product survey).
+
+- 📋 [CL-0300] **Keep deleted contacts in a trash for 30 days, with Restore.**
+  Delete, bulk delete and merge are permanent today. Keep the contact, its
+  fields, tags and photo for 30 days, with Restore and Empty trash. Needs a
+  spec: a trashed contact must stay out of lists, search, duplicates, exports
+  and sync, and restoring one still on Google must not create a second copy.
+  Seen in: Google Contacts (30 days). Requested: nextcloud/contacts #296.
+  **Layman:** A contact deleted by mistake can be brought back.
+  Kind: feature.
+  Source: user-request-2026-12-22 (similar-product survey).
+
+- 📋 [CL-0301] **Back up the contacts and photos automatically, and restore from the app.**
+  Everything lives in one database and a photo folder on one computer. Once a
+  day at start, write a dated copy with sqlite3's backup API plus the photos,
+  keep the last few, and offer Back up now and Restore on Settings. Leave
+  credentials and the Google token out of the copy. README backup wording is
+  CL-0271. Seen in: Apple Contacts and Fossify Contacts (manual backups).
+  **Layman:** Your contacts are copied to a safe file regularly, and one click brings them back.
+  Kind: feature.
+  Source: user-request-2026-12-22 (own suggestion).
+
+- 📋 [CL-0302] **Export and import tags.**
+  The README says tags are not exported, so an export and re-import loses
+  them. vCard has a standard CATEGORIES property for this; CSV can carry one
+  Tags column. Import adds tags within the existing caps.
+  **Layman:** Moving your contacts to another computer keeps their tags.
+  Kind: enhancement.
+  Source: user-request-2026-12-22 (own suggestion).
+
+- 📋 [CL-0303] **Act on many ticked contacts at once: tag, untag, star, export.**
+  The bulk bar only offers Delete. Reuse its selection and server-side cap for
+  add tag, remove tag, favourite and export selected.
+  Seen in: Nextcloud Contacts and Google Contacts (labels).
+  **Layman:** Tick several contacts and tag them all in one go.
+  Kind: enhancement.
+  Source: user-request-2026-12-22 (similar-product survey).
+
+- 📋 [CL-0304] **Export one contact, or the filtered list, as a vCard.**
+  Export always covers the whole database. Add Download vCard on the contact
+  page, and let the list export follow the current search and tag filter.
+  Seen in: Apple Contacts. Requested: nextcloud/contacts #111.
+  **Layman:** Send one person's details to someone without exporting everybody.
+  Kind: enhancement.
+  Source: user-request-2026-12-22 (similar-product survey).
+
+- 📋 [CL-0305] **Show a contact as a QR code to scan with a phone.**
+  Encode a short vCard (no photo or notes) as an inline image made locally;
+  never call an online QR service. The runtime dependency budget is full
+  (DESIGN §3), so decide between a small vendored encoder and an exception.
+  Seen in: KAddressBook.
+  **Layman:** Point your phone at the screen to save a contact on it.
+  Kind: feature.
+  Source: user-request-2026-12-22 (similar-product survey).
+
+- 📋 [CL-0306] **Offer birthdays as a calendar file.**
+  Export the birthday fields as a standard .ics file of yearly all-day events.
+  A calendar app on the same computer could also subscribe to the address;
+  online calendars cannot reach it, as the app answers only locally.
+  Seen in: Apple Contacts, Nextcloud Contacts, KAddressBook.
+  **Layman:** Birthdays show up in your normal calendar app.
+  Kind: feature.
+  Source: user-request-2026-12-22 (similar-product survey).
+
+- 📋 [CL-0307] **Remind me of birthdays and other dates.**
+  The Birthdays page only helps if it is opened. Show a tray notification,
+  with a setting for how many days ahead, and cover other yearly dates such
+  as anniversaries. Check first which desktops pystray can notify on.
+  Seen in: Monica, Google Contacts.
+  **Layman:** The app tells you when a birthday is near, so you need not open the page to check.
+  Kind: feature.
+  Source: user-request-2026-12-22 (similar-product survey).
+
+- 📋 [CL-0308] **Open an address on a map.**
+  Link the address field to a map search. Load nothing until it is clicked:
+  the click sends that address to the map site, so say so beside the link.
+  Seen in: Apple Contacts.
+  **Layman:** Click an address to see where it is.
+  Kind: enhancement.
+  Source: user-request-2026-12-22 (similar-product survey).
+
+- 📋 [CL-0309] **Copy the email addresses of the ticked contacts.**
+  Put the ticked contacts' addresses on the clipboard as one list, and say how
+  many had none. A mailto link would break on a long list.
+  Seen in: Apple Contacts (email a list), Fossify Contacts (groups).
+  **Layman:** Email a whole group by pasting their addresses into your mail program.
+  Kind: enhancement.
+  Source: user-request-2026-12-22 (similar-product survey).
+
+- 💭 [CL-0310] **Save a search and tag filter under a name.**
+  Store the list page's current query under a name and list it by the tag bar.
+  Considered: tags already cover much of this.
+  Seen in: Apple Contacts (Smart Lists), KAddressBook.
+  **Layman:** Keep a filter you use often one click away.
+  Kind: feature.
+  Source: user-request-2026-12-22 (similar-product survey).
+
+- 💭 [CL-0311] **Print the contact list or address labels.**
+  A print stylesheet for the list is cheap; label sheets need page sizes and
+  one structured address per contact. Considered until someone needs it.
+  Seen in: Apple Contacts, KAddressBook.
+  **Layman:** Make a paper phone list or sticky labels for envelopes.
+  Kind: feature.
+  Source: user-request-2026-12-22 (similar-product survey).
+
+- 💭 [CL-0312] **Let phones and mail apps sync directly, through a CardDAV server.**
+  DESIGN §13 plans this as v3.0 with no roadmap item. It needs the app to
+  listen beyond this computer, with a login and encryption, which reverses its
+  localhost-only rule. Exporting to an existing server such as Radicale may be
+  the smaller route. Considered: the user's decision.
+  Seen in: Nextcloud, Radicale, Baikal. Requested: monicahq/monica #42.
+  **Layman:** Your phone could sync with this app without going through Google.
+  Kind: feature.
+  Source: user-request-2026-12-22 (similar-product survey).
+
+- 💭 [CL-0313] **Match tags with Google Contacts labels.**
+  Google calls these contact groups, with their own API calls and quota. Needs
+  a spec for renames, deletes and Google's built-in groups. Considered until
+  the batched push (CL-0221) has run against a real account.
+  **Layman:** Tags you set here would also appear in Google Contacts, and the other way round.
+  Kind: feature.
+  Source: user-request-2026-12-22 (own suggestion).
+
+- 📋 [CL-0314] **A lost reply from Google can make the next sync create the same contacts twice.**
+  If Google creates contacts but its reply never arrives, they stay unlinked
+  here and are created again by the next sync.
+  Google offers no repeat-safe key. The gap is older than CL-0221, but one
+  lost reply now covers up to 200 contacts, not one. Fix idea: after such a
+  failure, have the next pull link a new Google contact to an unlinked local
+  one with the same name, email and phone. Found while building CL-0221.
+  **Layman:** If the connection drops at the wrong moment, some contacts could appear twice in Google.
+  Kind: fix.
+  Source: in-session-2026-12-22 (CL-0221).
+
+- 📋 [CL-0315] **A first sync downloads contact photos one at a time.**
+  Measured with a counting fake: 1000 contacts with photos make 1000 downloads,
+  one after another. Later syncs skip unchanged photos (CL-0088). Google has no
+  batch call for photos, so the fix is a few downloads at once, keeping the
+  database writes and the CL-0294 checks on one thread. Split from CL-0221.
+  **Layman:** The first sync of many contacts with photos could finish sooner.
+  Kind: perf.
+  Source: in-session-2026-12-22 (CL-0221).
 
 ## Audit & Review Follow-ups
 
