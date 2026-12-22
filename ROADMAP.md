@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: CL=292 -->
+<!-- ants-roadmap-id-high-water: CL=293 -->
 
 # Contact List — Roadmap
 
@@ -328,7 +328,7 @@ efficiency / coding standards every item must comply with.
   Kind: fix.
   Source: review-2026-12-12 RC-18 (vcard.py:352).
 
-- 📋 [CL-0152] **A vCard with an unusual CHARSET crashes the import with an error page.**
+- ✅ [CL-0152] **A vCard with an unusual CHARSET crashes the import with an error page.**
   Review type: Codebase.
   vcard.py:241 decodes QUOTED-PRINTABLE with the named charset; CHARSET=idna
   raised UnicodeError and POST /contacts/import returned 500. Spec §6 says
@@ -336,21 +336,26 @@ efficiency / coding standards every item must comply with.
   back to UTF-8. Proof test: vcard.parse of that card returns one contact;
   the upload shows the summary.
   Severity: bug. Batch: BUG-2.
+  Resolved (2026-12-22): _decode_quoted_printable falls back to UTF-8 on
+  any charset that cannot decode the value. Test: tests/test_vcard.py
+  TestQuotedPrintable.
   **Layman:** Importing a slightly unusual contacts file can show an error page.
   Kind: fix.
   Source: review-2026-12-12 RC-21 (vcard.py:241).
 
-- 📋 [CL-0153] **A vCard organisation with a department keeps a stray semicolon.**
+- ✅ [CL-0153] **A vCard organisation with a department keeps a stray semicolon.**
   Review type: Codebase.
   vcard.py:339: ORG:Acme;Sales is stored as 'Acme;Sales'. Fix: split with
   _split_structured and join the non-empty parts with ', '. Proof test:
   parsing that card gives organization 'Acme, Sales'.
   Severity: bug. Batch: BUG-2.
+  Resolved (2026-12-22): vcard._join_structured joins the ORG parts, as
+  it does ADR. Test: tests/test_vcard.py TestStandardPropertyImport.
   **Layman:** Company names from some contact files show a stray semicolon.
   Kind: fix.
   Source: review-2026-12-12 RC-24 (vcard.py:339).
 
-- 📋 [CL-0154] **Searching for a phone number the way it was typed finds nothing.**
+- ✅ [CL-0154] **Searching for a phone number the way it was typed finds nothing.**
   Review type: Codebase.
   models.py:210 matches phone LIKE ?; a number saved as 082 123 4567 is
   stored +27 82 123 4567, so 0821234567, 082 123 4567 and +27821234567 all
@@ -358,21 +363,26 @@ efficiency / coding standards every item must comply with.
   parses as a phone, also match contact_lookup.phone_key. Proof test:
   searching 0821234567 returns the contact.
   Severity: bug. Batch: BUG-2.
+  Resolved (2026-12-22): search text without letters that reads as a
+  phone also matches contact_lookup.phone_key. Test:
+  tests/test_models.py TestLookupKeys.
   **Layman:** Typing a phone number into search does not find the person you saved with it.
   Kind: fix.
   Source: review-2026-12-12 VD-01.
 
-- 📋 [CL-0155] **A very long search makes the list page crash.**
+- ✅ [CL-0155] **A very long search makes the list page crash.**
   Review type: Codebase.
   models.py:204: GET /contacts?q=<60000 chars> returned 500 (LIKE pattern
   too complex). Fix: cut q to a set length (e.g. 200) in the route or
   _build_contact_query. Proof test: that GET returns 200.
   Severity: bug. Batch: BUG-2.
+  Resolved (2026-12-22): the route cuts the search text to
+  _MAX_SEARCH_LEN. Test: tests/test_routes.py.
   **Layman:** A very long search text crashes the contacts page.
   Kind: fix.
   Source: review-2026-12-12 RC-26 (models.py:204).
 
-- 📋 [CL-0156] **Accented names in a different case are not matched as duplicates or by search.**
+- ✅ [CL-0156] **Accented names in a different case are not matched as duplicates or by search.**
   Review type: Codebase.
   models.py:378 (find_duplicates), :1159 (import match) and :210 (search)
   rely on NOCASE/LIKE, which fold ASCII only: with Élodie stored,
@@ -380,6 +390,9 @@ efficiency / coding standards every item must comply with.
   casefold() name key in contact_lookup (migration) and compare on it. Proof
   test: find_duplicates(db, 'élodie') warns about Élodie.
   Severity: bug. Batch: BUG-2.
+  Resolved (2026-12-22): contact_lookup.name_key (migration 013) serves
+  search, both duplicate finders and the import match. Test:
+  tests/test_models.py TestLookupKeys.
   **Layman:** Names with accents are missed when typed in a different case.
   Kind: fix.
   Source: review-2026-12-12 RC-26 (models.py:378).
@@ -1901,7 +1914,7 @@ efficiency / coding standards every item must comply with.
   Kind: audit-fix.
   Source: review-2026-12-12 lane D open question (google_sync.py:176-209).
 
-- 📋 [CL-0291] **Import drops new fields past 50 even when the matched contact already has some of them.**
+- ✅ [CL-0291] **Import drops new fields past 50 even when the matched contact already has some of them.**
   Review type: Codebase.
   routes/import_export.py _import_rows cuts a row to MAX_CUSTOM_FIELDS
   before models._fill_existing removes names the contact already has, so a
@@ -1910,11 +1923,13 @@ efficiency / coding standards every item must comply with.
   51 fields, 50 already on the contact and one new with room, keeps the new
   one.
   Severity: bug. Batch: BUG-2.
+  Resolved (2026-12-22): import_contact applies the limit to the fields
+  it will write. Tests: tests/test_models.py TestFieldCaps.
   **Layman:** Importing a very wide row onto an existing contact can leave out a field that would have fitted.
   Kind: fix.
   Source: code-quality-review-2026-12-22 sibling review of BUG-1.
 
-- 📋 [CL-0292] **A vCard cut off before END:VCARD is reported as having no usable name.**
+- ✅ [CL-0292] **A vCard cut off before END:VCARD is reported as having no usable name.**
   Review type: Codebase.
   vcard.parse keeps a card only at END:VCARD, and _import_vcard_text calls
   every missing card "had no usable name". A truncated file loses its last
@@ -1922,9 +1937,23 @@ efficiency / coding standards every item must comply with.
   file and at the next BEGIN:VCARD, or word the warning for both cases. Proof
   test: a file with no END:VCARD imports the card or names the real reason.
   Severity: bug. Batch: BUG-2.
+  Resolved (2026-12-22): the card is still skipped, since its last value
+  may be half there; the summary now says "or were cut short". Tests:
+  tests/test_import_routes.py TestImportFixes.
   **Layman:** If a contacts file is cut short, the last person is skipped with a misleading message.
   Kind: fix.
   Source: code-quality-review-2026-12-22 sibling review of BUG-1.
+
+- 📋 [CL-0293] **Tags that differ only in the case of an accented letter become two tags.**
+  Review type: Codebase.
+  tags.name is unique under NOCASE, which folds A-Z only, so Élite and élite
+  are stored as two tags. Names had the same fault (CL-0156). Fix: compare
+  tags on a case-folded key. Proof test: tagging one contact Élite and
+  another élite leaves one tag.
+  Severity: bug.
+  **Layman:** Typing an accented tag in capitals creates a second copy of the tag.
+  Kind: review-fix.
+  Source: code-quality-review-2026-12-22 sibling review of BUG-2.
 
 ## 1.1.1 — Correctness and hardening
 
