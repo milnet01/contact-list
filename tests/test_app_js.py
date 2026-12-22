@@ -364,6 +364,20 @@ class TestKeyboard:
             return [!!$('#errors'), !!$('#notice')];''')
         assert got == [True, False]
 
+    def test_a_kept_message_does_not_vanish(self, run_js):
+        """CL-0319: page time runs 100 times faster, so 6 seconds is soon over."""
+        got = run_js('/sync', '''
+            await new Promise(function (done) { realTimeout(done, 1000); });
+            return [!!$('#kept'), !!$('#passing')];''', first='''
+            var realTimeout = window.setTimeout.bind(window);
+            window.setTimeout = function (fn, ms) { return realTimeout(fn, ms / 100); };
+            [['kept', ' data-keep'], ['passing', '']].forEach(function (m) {
+                document.querySelector('main').insertAdjacentHTML('afterbegin',
+                    '<div class="flash" id="' + m[0] + '"' + m[1] + '>Done.' +
+                    '<button class="flash-dismiss">x</button></div>');
+            });''')
+        assert got == [True, False]
+
     def test_moving_a_field_keeps_focus_on_the_button(self, run_js, app):
         """CL-0194."""
         cid = _contact(app, 'Ann', custom_fields=[('a', '1'), ('b', '2')])

@@ -238,7 +238,7 @@ def test_contacts_writing_different_fields_do_not_share_a_call(app, db, monkeypa
     service = _FakeService(get_responses=copies)
     assert _run_sync(app, db, service, monkeypatch).updated == 2
     for _name, mask, body in service.updated:
-        assert set(mask.split(',')) == set(body) - {'etag'}
+        assert set(mask.split(',')) == set(body) - {'etag', 'metadata'}
     assert len({mask for _name, mask, _body in service.updated}) == 2
 
 

@@ -80,6 +80,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Edits to contacts already on Google are sent to Google.** (CL-0318)
+  The app never asked Google when a contact last changed, so it held every such
+  edit back. Edits still waiting are sent on the next sync.
+
+- **The Google sync report stays on screen until you close it.** (CL-0319)
+  It used to fade after six seconds.
+
 - **A malformed form token now gives "Forbidden", not an error page.** (CL-0142)
 
 - **Google sign-in opens the browser in the Linux download.** (CL-0143)

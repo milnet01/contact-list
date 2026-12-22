@@ -1033,6 +1033,17 @@ def test_a_very_long_search_does_not_crash(client):
     assert client.get('/contacts?q=' + 'x' * 60_000).status_code == 200
 
 
+@pytest.mark.parametrize(('path', 'kept'), [('/sync', True), ('/settings', False)])
+def test_only_the_sync_page_keeps_its_messages(app, path, kept):
+    """CL-0319: the sync report stays until the user closes it."""
+    client = app.test_client()
+    with client.session_transaction() as sess:
+        sess['_flashes'] = [('success', 'Sync complete.')]
+    page = client.get(path).get_data(as_text=True)
+    assert 'Sync complete.' in page
+    assert ('data-keep' in page) is kept
+
+
 class TestSyncFailedMessageShowsWhatWasDone:
     """CL-0116: a sync that stops part-way still reports what it committed."""
 

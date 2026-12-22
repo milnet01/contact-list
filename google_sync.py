@@ -449,6 +449,10 @@ _MANAGED_FIELDS = (
 # pushes (photos spec).
 _PULL_FIELDS = f'{_MANAGED_FIELDS},photos'
 
+# The push reads Google's live copy with its metadata: the edit time that decides
+# a conflict, and the contact source every update must send back (CL-0318).
+_LIVE_FIELDS = f'{_MANAGED_FIELDS},metadata'
+
 
 def _parse_dt(value: str | None) -> datetime.datetime | None:
     """Parse an app timestamp ('...Z', second precision) or a Google RFC3339
@@ -469,8 +473,8 @@ def _parse_dt(value: str | None) -> datetime.datetime | None:
 
 
 def _contact_update_time(person: dict) -> datetime.datetime | None:
-    """Google's last-edit time for a contact — the CONTACT-source updateTime,
-    returned automatically on a get() (not a personFields value). None if absent."""
+    """Google's last-edit time for a contact — the CONTACT-source updateTime, which
+    needs `metadata` among the personFields read (_LIVE_FIELDS). None if absent."""
     for src in person.get('metadata', {}).get('sources', []):
         if src.get('type') == 'CONTACT' and src.get('updateTime'):
             return _parse_dt(src['updateTime'])
@@ -866,6 +870,9 @@ def _resolve_update(
         db.commit()
         return None
     body['etag'] = person.get('etag')
+    # Google refuses an update that does not name the contact's source (CL-0318).
+    body['metadata'] = {'sources': [
+        s for s in person['metadata']['sources'] if s.get('type') == 'CONTACT']}
     return _Update(row, body, tuple(fields), google_changed)
 
 
@@ -882,7 +889,7 @@ def _push_updates(
     def read(rows: list[sqlite3.Row]) -> list[tuple[sqlite3.Row, Exception]]:
         reply = service.people().getBatchGet(
             resourceNames=[row['google_id'] for row in rows],
-            personFields=_MANAGED_FIELDS,
+            personFields=_LIVE_FIELDS,
         ).execute(num_retries=_API_RETRIES)
         answers = {a.get('requestedResourceName'): a for a in reply.get('responses', [])}
         failed: list[tuple[sqlite3.Row, Exception]] = []

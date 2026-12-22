@@ -50,7 +50,8 @@ class _FakeService:
     return self. The app calls only the batch methods; each runs the matching
     one-contact method per contact, so a test overrides that to fail or watch
     one contact. As at Google, one contact's failure refuses a whole write
-    batch, naming it, and nothing is written."""
+    batch, naming it, and nothing is written. A read returns `metadata` only when
+    asked for it, and an update must send `metadata.sources` back (CL-0318)."""
 
     def __init__(self, pull_pages=None, get_responses=None):
         self.pull_pages = pull_pages or [{'connections': [], 'nextSyncToken': 'TOK'}]
@@ -86,12 +87,17 @@ class _FakeService:
     def get(self, resourceName=None, personFields=None):
         def run():
             self.got.append(resourceName)
-            return self.get_responses.get(
+            person = self.get_responses.get(
                 resourceName, {'resourceName': resourceName, 'etag': 'g-etag'})
+            if 'metadata' not in personFields.split(','):
+                person = {k: v for k, v in person.items() if k != 'metadata'}
+            return person
         return _Exec(run, self.retries_seen)
 
     def updateContact(self, resourceName=None, updatePersonFields=None, body=None):
         def run():
+            if not body.get('metadata', {}).get('sources'):
+                raise RuntimeError('person.metadata.sources is not specified')
             self.updated.append((resourceName, updatePersonFields, body))
             return {'resourceName': resourceName, 'etag': 'etag-upd'}
         return _Exec(run, self.retries_seen)
@@ -379,6 +385,27 @@ class TestConflictLWW:
         _cid, service = self._setup(db, '2021-01-01T00:00:00.500000Z', '2020-06-01T00:00:00Z')
         result = _run_sync(app, db, service, monkeypatch)
         assert result.conflicts_google == 1
+
+
+class TestUpdateMetadata:
+    """CL-0318: the edit time is asked for, and the contact source goes back."""
+
+    def test_an_edit_reaches_google(self, app, db, monkeypatch):
+        cid = models.create_contact(db, 'individual', 'Linked Lee', 'lee@x.com')
+        _link(db, cid, 'people/lee')
+        _set_prev_sync(db, '2020-01-01T00:00:00Z')
+        _make_dirty_edit(db, cid)
+        contact_source = {'type': 'CONTACT', 'id': 'c1', 'etag': 's-etag',
+                          'updateTime': '2019-06-01T00:00:00Z'}
+        service = _FakeService(get_responses={'people/lee': {
+            'resourceName': 'people/lee', 'etag': 'fresh-etag',
+            'metadata': {'sources': [{'type': 'PROFILE', 'id': 'p1'}, contact_source]},
+        }})
+        result = _run_sync(app, db, service, monkeypatch)
+        assert (result.updated, result.push_no_time, result.skipped) == (1, 0, 0)
+        [(_name, fields, body)] = service.updated
+        assert body['metadata'] == {'sources': [contact_source]}
+        assert 'metadata' not in fields.split(',')  # Google refuses it there
 
 
 class TestMissingUpdateTime:

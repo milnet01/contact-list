@@ -1,5 +1,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import google_disclaimer, icon, page_header %}
+{# The sync report can be long, so it stays until dismissed (CL-0319). #}
+{% set keep_messages = true %}
 {% block title %}Google Sync — Contacts{% endblock %}
 
 {% block content %}

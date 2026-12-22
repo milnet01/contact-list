@@ -7,8 +7,8 @@ reviews, zero Critical throughout; findings decayed from real contract bugs
 correctness details (loop 3: last_synced_at gating, RFC3339 parsing) → wording
 consistency (loop 4). Implemented test-first in 4 commits; 31 tests added, full
 suite 276 green. One external-API assumption (People `get` returns a CONTACT-source
-`updateTime` without requesting it) is confirmed at runtime with a safe Google-wins
-fallback.
+`updateTime` when `metadata` is requested) is confirmed at runtime with a safe
+Google-wins fallback.
 Date: 2026-07-02
 Target release: **v2.0** (DESIGN.md §13 already lists v2.0 as "Bidirectional
 Google sync").
@@ -117,7 +117,7 @@ user-triggered, no background threads (DESIGN.md §7.2 — sync adds no threads)
 > **Pre-implementation gate (one external-API assumption).** The conflict logic
 > (§7) reads each contact's Google-side last-edit time from
 > `metadata.sources[type==CONTACT].updateTime` on a `people().get()` — a field the
-> People API is expected to return *without* it being listed in `personFields`.
+> People API is expected to return when `personFields` lists `metadata` (CL-0318).
 > This is the single dependency not verifiable from this repo. Confirm it on the
 > live API before trusting §7's last-write-wins; if the field is ever absent, §7's
 > defined fallback is **Google-wins** (never overwrite Google when we can't prove
@@ -457,20 +457,21 @@ For each id captured in Step 0:
   double-creates them (People API `createContact` has no client idempotency key, so
   "persist the link at once" is the guard).
 - **`dirty_linked` → `updateContact` with conflict check (§7).** Read the live
-  Google contact first — `people().get(resourceName=…, personFields=<managed>)` —
+  Google contact first — `people().get(resourceName=…, personFields=<managed>,metadata)` —
   to obtain (a) its current field values for multi-value preservation (§6), (b) a
   **fresh etag**, and (c) its last-edit time. That time is
-  `metadata.sources[type==CONTACT].updateTime`, which the People API returns
-  **automatically** on a `get` — `metadata` is **not** a `personFields` value (do
-  not add it there; listing it would 400). Then either apply Google→local (Google
+  `metadata.sources[type==CONTACT].updateTime`, so the read lists `metadata` in
+  `personFields`. An update must send that contact source back in the body, or
+  Google answers 400; `metadata` is never in the update's own field list
+  (CL-0318). Then either apply Google→local (Google
   won), or overlay local values and `people().updateContact(resourceName,
   updatePersonFields=<the fields being written, §6 and §6.1>,
   body=person_with_fresh_etag)` (local won; a batch has one field list for all
   its contacts and clears a listed field that one leaves out, so only contacts
   writing the same fields share a batch), and
   `db.commit()` after a successful write. **Implementation-time check:** confirm on
-  the live API that `get` returns a `CONTACT`-source `updateTime` without requesting
-  it (unverifiable from the repo alone); §7's whole comparison rests on it.
+  the live API that this `get` returns a `CONTACT`-source `updateTime`
+  (unverifiable from the repo alone); §7's whole comparison rests on it.
 
 **Step 3 — finalise.** Advance `last_synced_at = strftime(now)`, and write the new
 `syncToken` when one was returned. **`last_synced_at` advances on every run that
@@ -762,7 +763,8 @@ tuple-unpackable, so the current `count, error = sync_contacts(...)` becomes
 `result = sync_contacts(...)` then attribute reads. It flashes a one-line summary
 ("Synced: 12 imported, 3 created on Google, 2 updated, 1 conflict kept your
 version.") and the page can list the skipped/conflict contacts by name for
-transparency. This replaces the current bare "N synced" message. Tests that call
+transparency. The Sync page's messages stay until dismissed; other pages' fade
+after a few seconds (CL-0319). This replaces the current bare "N synced" message. Tests that call
 `sync_contacts` must be updated for the new return type in the same commit (§13).
 
 ### 8.2 Honest "Last edited" on the contact detail page
@@ -1073,3 +1075,4 @@ older logs use.
 | impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0171, CL-0172, CL-0173 and CL-0175 amendments to §5, §6 and §7: one sync at a time, a linked company keeps its type, a contact deleted meanwhile is skipped, a long name list is cut. No invariant added or withdrawn. |
 | impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0295 amendment to §2 and §5: contacts written to Google are recorded in `push_echoes`, so one deleted here is not added again by its own echo. No invariant added or withdrawn. |
 | impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0221 amendment to §5, §7 and §13: contacts are read, created and updated in batches, and a refused batch is sent again without the contact at fault. No invariant added or withdrawn. |
+| impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0318 amendment to §1 and §5: the live read asks for `metadata`, and an update sends the contact source back. CL-0319 amendment to §8.1: the Sync page keeps its messages. No invariant added or withdrawn. |

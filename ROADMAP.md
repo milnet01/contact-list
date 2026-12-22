@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: CL=317 -->
+<!-- ants-roadmap-id-high-water: CL=321 -->
 
 # Contact List — Roadmap
 
@@ -3538,6 +3538,43 @@ item sits here because placing it would be a guess, never because nobody looked.
   **Layman:** The first sync of many contacts with photos could finish sooner.
   Kind: perf.
   Source: in-session-2026-12-22 (CL-0221).
+
+- 🚧 [CL-0318] **Edits to a contact already on Google are never sent.**
+  The push read Google's copy without asking for `metadata`, so it had no edit
+  time and held every edit back. Seen on 2026-12-23: two edits from
+  2026-07-05 were still pending after a real sync. The update also left out
+  `metadata.sources`, which Google's API description says is refused with a
+  400. Both are fixed. The test fake hid the first by returning `metadata`
+  unasked; it now follows both rules. In progress until a real sync sends the
+  two edits. Spec: docs/specs/2026-07-02-two-way-google-sync.md section 5.
+  **Layman:** Changes you made here to a contact that is also on Google never reached Google.
+  Kind: fix.
+  Source: user-report-2026-12-23.
+
+- ✅ [CL-0319] **The sync report vanishes before it can be read.**
+  Messages fade after 6 seconds. Those on the Google Sync page now stay until
+  closed (keep_messages in templates/base.html).
+  **Layman:** The message after a Google sync now stays until you close it.
+  Kind: fix.
+  Source: user-report-2026-12-23.
+
+- 📋 [CL-0320] **Contacts deleted on Google may not be deleted here.**
+  The pull reads `metadata.deleted` but does not list `metadata` in
+  _PULL_FIELDS; Google's own sync sample does. Not confirmed. Check with a
+  throwaway contact deleted on Google. Changing the pull's fields needs a new
+  sync token, because Google requires the same parameters as the call that
+  issued it. Found while fixing CL-0318.
+  **Layman:** If you delete a contact in Google, this app might keep it.
+  Kind: investigate.
+  Source: user-report-2026-12-23.
+
+- 📋 [CL-0321] **Error and warning messages on other pages fade after 6 seconds.**
+  CL-0319 fixed the Google Sync page only. An error or a warning, such as the
+  duplicate-name note, still fades on every other page (static/app.js). Fix:
+  fade success messages only.
+  **Layman:** Problem messages can disappear before you finish reading them.
+  Kind: accessibility.
+  Source: user-report-2026-12-23.
 
 ## Audit & Review Follow-ups
 
