@@ -994,18 +994,20 @@ efficiency / coding standards every item must comply with.
   Kind: audit-fix.
   Source: review-2026-12-12 RT 1.3 (no JS test runner); D method note.
 
-- 📋 [CL-0200] **Six sync tests would pass even if the "last synced" time were wiped.**
+- ✅ [CL-0200] **Six sync tests would pass even if the "last synced" time were wiped.**
   Review type: Test.
   tests/test_two_way_sync.py:370, 618, 678, 690, 700, 714 assert only !=
   '2020-01-01T00:00:00Z', which a NULL satisfies. Fix: one helper asserting
   the baseline is not None and later than before. Proof test: with Step 3
   mutated to write NULL the new tests fail.
   Severity: other. Batch: TST-1.
+  Resolved (2026-12-22): _assert_baseline_advanced refuses NULL at all six
+  places. Tests: tests/test_two_way_sync.py.
   **Layman:** Tests meant to prove sync remembers when it last ran would not notice if it forgot.
   Kind: audit-fix.
   Source: review-2026-12-12 RT-08.
 
-- 📋 [CL-0201] **The "sync never deletes on Google" test cannot fail.**
+- ✅ [CL-0201] **The "sync never deletes on Google" test cannot fail.**
   Review type: Test.
   tests/test_two_way_sync.py:352-365 TestNoDeletions deletes a contact whose
   link row cascades away, so no code has anything to delete. Fix: keep a
@@ -1013,11 +1015,14 @@ efficiency / coding standards every item must comply with.
   deleteContact is never called. Proof test: injecting a deleteContact call
   makes the new test fail.
   Severity: other. Batch: TST-1.
+  Resolved (2026-12-22): the sync now meets a contact deleted here with
+  its push echo, and a tombstone for a pending edit.
+  Tests: tests/test_two_way_sync.py.
   **Layman:** A test meant to prove sync never deletes from Google would pass even if it did.
   Kind: audit-fix.
   Source: review-2026-12-12 RT-09.
 
-- 📋 [CL-0202] **No test drives the Disconnect button's route.**
+- ✅ [CL-0202] **No test drives the Disconnect button's route.**
   Review type: Test.
   routes/sync.py:136-140: no test posts to /sync/disconnect;
   revoke_credentials is tested only directly. Fix: a route test: without a
@@ -1025,32 +1030,38 @@ efficiency / coding standards every item must comply with.
   /sync, flash "Disconnected from Google.", token removed. Proof test: the
   new test fails if the route stops revoking or drops the CSRF check.
   Severity: other. Batch: TST-1.
+  Resolved (2026-12-22): TestDisconnectRoute, with and without a CSRF
+  token. Tests: tests/test_hardening.py.
   **Layman:** The Disconnect-from-Google button has no automatic test.
   Kind: audit-fix.
   Source: review-2026-12-12 01 §1.3 (sync disconnect route).
 
-- 📋 [CL-0203] **The "update sets edited time" test cannot fail.**
+- ✅ [CL-0203] **The "update sets edited time" test cannot fail.**
   Review type: Test.
   tests/test_models.py:622: with update_contact not calling _mark_edited the
   test still passes, since create already set the value. Fix: back-date
   edited_at by SQL after create and assert update moves it. Proof test: red
   under that mutation.
   Severity: other. Batch: TST-1.
+  Resolved (2026-12-22): the edited time is back-dated before the update.
+  Tests: tests/test_models.py.
   **Layman:** A test meant to prove edits are time-stamped would not notice if they were not.
   Kind: audit-fix.
   Source: review-2026-12-12 RT-10.
 
-- 📋 [CL-0204] **The sort-by-type test would pass if sorting were ignored.**
+- ✅ [CL-0204] **The sort-by-type test would pass if sorting were ignored.**
   Review type: Test.
   tests/test_routes.py:266 uses Acme (company) and Alice (individual), so
   name, type and insert order agree. Fix: make the orders differ (company
   Zed, individual Alice). Proof test: red when sort=type is ignored.
   Severity: other. Batch: TST-1.
+  Resolved (2026-12-22): only the type order gives the expected rows.
+  Tests: tests/test_routes.py.
   **Layman:** A sorting test passes by coincidence.
   Kind: audit-fix.
   Source: review-2026-12-12 RT-12.
 
-- 📋 [CL-0205] **Tag-link tests accept any matching text on the page.**
+- ✅ [CL-0205] **Tag-link tests accept any matching text on the page.**
   Review type: Test.
   tests/test_tags.py:197, 284, 292 check b'tag=keep' in data or count >= 1;
   test_union_default passes tags already unioned. Fix: parse the sort-header
@@ -1058,11 +1069,14 @@ efficiency / coding standards every item must comply with.
   tags for the default. Proof test: red when the tag is dropped from those
   links or the union removed.
   Severity: other. Batch: TST-1.
+  Resolved (2026-12-22): the header and Next links are parsed. The tag
+  union is tested through the merge page, which makes it (tags spec
+  INV-8); merge_contacts has no default union. Tests: tests/test_tags.py.
   **Layman:** Some tag tests would pass even if the feature broke.
   Kind: audit-fix.
   Source: review-2026-12-12 RT-11.
 
-- 📋 [CL-0206] **Assorted test assertions are too loose to fail.**
+- ✅ [CL-0206] **Assorted test assertions are too loose to fail.**
   Review type: Test.
   test_routes.py:147, 530, 780; test_import_routes.py:210 (an or that is
   nearly always true); test_frontend.py:45; test_back_navigation.py:123;
@@ -1070,6 +1084,8 @@ efficiency / coding standards every item must comply with.
   test_models.py:919; test_importer.py:90-96. Fix: tighten each to the value
   its name claims. Proof test: each red under a targeted mutation.
   Severity: other. Batch: TST-1.
+  Resolved (2026-12-22): each listed test now checks the value its name
+  claims, and was seen failing on a deliberate break.
   **Layman:** Several tests check too little to catch a real fault.
   Kind: audit-fix.
   Source: review-2026-12-12 RT-13, RT-14, RT-15.
