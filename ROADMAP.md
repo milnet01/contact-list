@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: CL=293 -->
+<!-- ants-roadmap-id-high-water: CL=294 -->
 
 # Contact List — Roadmap
 
@@ -497,7 +497,7 @@ efficiency / coding standards every item must comply with.
   Kind: review-fix.
   Source: review-2026-12-12 04/RR-24.
 
-- 📋 [CL-0164] **A locked photo file turns a successful merge or delete into an error page.**
+- ✅ [CL-0164] **A locked photo file turns a successful merge or delete into an error page.**
   Review type: Codebase.
   routes/merge.py:206 and routes/contacts.py:496, 510 call
   photos.delete_photo after commit; it catches only FileNotFoundError, so a
@@ -505,11 +505,13 @@ efficiency / coding standards every item must comply with.
   OSError there. Proof test: with delete_photo raising PermissionError,
   merge/apply redirects with the success flash.
   Severity: bug. Batch: BUG-4.
+  Resolved (2026-12-22): a photo file that cannot be deleted is logged;
+  the page works. Tests: tests/test_storage_safety.py.
   **Layman:** After merging or deleting, an error page can appear even though the change worked.
   Kind: fix.
   Source: review-2026-12-12 RC-24 (routes/merge.py:206); missed case of closed-data.md row.
 
-- 📋 [CL-0165] **A failed thumbnail write keeps showing the old picture.**
+- ✅ [CL-0165] **A failed thumbnail write keeps showing the old picture.**
   Review type: Codebase.
   photos.py:187 _write_thumbnail: when the write fails, avatar_filename
   (:234) still prefers the old <id>_thumb file of the same extension (probe:
@@ -517,11 +519,13 @@ efficiency / coding standards every item must comply with.
   Fix: remove the existing thumbnail on failure. Proof test: after the
   failed write the avatar served is the new picture.
   Severity: bug. Batch: BUG-4.
+  Resolved (2026-12-22): the old thumbnail is removed on any failure, or
+  passed over by age. Tests: tests/test_storage_safety.py.
   **Layman:** If saving a small version of a photo fails, the old photo keeps showing.
   Kind: fix.
   Source: review-2026-12-12 RC-25 (photos.py:187).
 
-- 📋 [CL-0166] **The old photo file is deleted before the database records the new one.**
+- ✅ [CL-0166] **The old photo file is deleted before the database records the new one.**
   Review type: Codebase.
   photos.py:216 save_photo deletes the old-extension file before
   routes/contacts.py:328-339 runs set_contact_photo; if that fails, the row
@@ -529,11 +533,13 @@ efficiency / coding standards every item must comply with.
   database commit. Proof test: with set_contact_photo raising, the old photo
   still exists and still shows.
   Severity: bug. Batch: BUG-4.
+  Resolved (2026-12-22): the old photo is removed after the commit that
+  names the new one. Tests: tests/test_storage_safety.py.
   **Layman:** A failed photo change can leave a contact pointing at a picture that is gone.
   Kind: fix.
   Source: review-2026-12-12 RC-25 (photos.py:216).
 
-- 📋 [CL-0167] **Two copies starting together on a new database can crash on start-up.**
+- ✅ [CL-0167] **Two copies starting together on a new database can crash on start-up.**
   Review type: Codebase.
   db.py:63 and models.py:153: two processes running create_app on a fresh DB
   failed 3 of 8 trials (UNIQUE constraint on schema_version, database is
@@ -541,11 +547,13 @@ efficiency / coding standards every item must comply with.
   schema_version (or INSERT OR IGNORE). Proof test: a schema_version row
   inserted after applied is read still lets init_db finish.
   Severity: bug. Batch: BUG-4.
+  Resolved (2026-12-22): migrations run in one locked transaction; a
+  busy WAL switch is tolerated. Tests: tests/test_storage_safety.py.
   **Layman:** Starting the app twice at the same moment on a fresh install can make one copy crash.
   Kind: fix.
   Source: review-2026-12-12 RC-23 (db.py:63).
 
-- 📋 [CL-0168] **Changing the phone region can leave duplicate detection stale with no retry.**
+- ✅ [CL-0168] **Changing the phone region can leave duplicate detection stale with no retry.**
   Review type: Codebase.
   settings.py:147-156 commits the new region before
   models.rebuild_phone_keys runs; if the rebuild fails, re-saving the same
@@ -553,11 +561,13 @@ efficiency / coding standards every item must comply with.
   including its read, in one write transaction. Proof test: with
   rebuild_phone_keys raising, the region setting is unchanged.
   Severity: bug. Batch: BUG-4.
+  Resolved (2026-12-22): the region and the rebuilt keys share one
+  transaction. Tests: tests/test_storage_safety.py.
   **Layman:** After a failed region change, duplicate-number warnings can stay wrong until something else triggers a rebuild.
   Kind: fix.
   Source: review-2026-12-12 RC-17.
 
-- 📋 [CL-0169] **The Google sign-in file is rewritten in place, so a failed write wipes the sign-in.**
+- ✅ [CL-0169] **The Google sign-in file is rewritten in place, so a failed write wipes the sign-in.**
   Review type: Codebase.
   config.py:57 write_private_text opens with O_TRUNC then writes
   (token.json, via google_sync.py:156 and google_auth.py:36); a failing
@@ -565,17 +575,21 @@ efficiency / coding standards every item must comply with.
   temp file in the same folder, fsync, os.replace. Proof test: make the
   write fail after open; the old content is intact.
   Severity: bug. Batch: BUG-4.
+  Resolved (2026-12-22): the token goes to a temp file, then replaces
+  the old one. Tests: tests/test_storage_safety.py.
   **Layman:** A crash or full disk while saving can silently disconnect Google.
   Kind: fix.
   Source: review-2026-12-12 RC-04 (lanes A, D).
 
-- 📋 [CL-0170] **An empty CONTACT_LIST_DB setting silently uses a throwaway database.**
+- ✅ [CL-0170] **An empty CONTACT_LIST_DB setting silently uses a throwaway database.**
   Review type: Codebase.
   config.py:243: with CONTACT_LIST_DB set but empty, Config.DATABASE is ''
   and SQLite opens a new temporary database for each connection, so contacts
   vanish. Fix: os.environ.get('CONTACT_LIST_DB') or the default path. Proof
   test: with the variable empty, Config.DATABASE is the default path.
   Severity: bug. Batch: BUG-4.
+  Resolved (2026-12-22): an empty CONTACT_LIST_DB means the default
+  database. Tests: tests/test_storage_safety.py.
   **Layman:** A blank setting makes the app forget every contact you add.
   Kind: fix.
   Source: review-2026-12-12 RC-23 (config.py:243).
@@ -1972,6 +1986,20 @@ efficiency / coding standards every item must comply with.
   **Layman:** Typing an accented tag in capitals creates a second copy of the tag.
   Kind: review-fix.
   Source: code-quality-review-2026-12-22 sibling review of BUG-2.
+
+- 📋 [CL-0294] **Uploading a photo while a sync fetches the same contact's photo can lose the upload.**
+  Review type: Codebase.
+  _apply_photo (routes/contacts.py) and _store_person_photo (google_sync.py)
+  each read the stored type, write a file, commit, then remove the old type.
+  Interleaved, the upload removes the file the sync just wrote, or the row ends
+  up naming a missing file. The race predates BUG-4. Re-reading the row after
+  the commit does not close it. Fix: one lock per photo change, held from the
+  read to the removal, never across the download. Proof test: run the two in
+  that order; the row names a file that exists and the upload wins.
+  Severity: bug.
+  **Layman:** If you change a photo at the very moment a sync is updating the same person, your new photo can be lost.
+  Kind: review-fix.
+  Source: code-quality-review-2026-12-22 sibling review of BUG-4.
 
 ## 1.1.1 — Correctness and hardening
 
