@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: CL=295 -->
+<!-- ants-roadmap-id-high-water: CL=296 -->
 
 # Contact List — Roadmap
 
@@ -680,7 +680,7 @@ efficiency / coding standards every item must comply with.
   Kind: audit-fix.
   Source: review-2026-12-12 RT-01.
 
-- 📋 [CL-0177] **A tray that fails after it starts leaves the app running with no icon and no browser tab.**
+- ✅ [CL-0177] **A tray that fails after it starts leaves the app running with no icon and no browser tab.**
   Review type: Codebase.
   tray.py:80-83 _on_ready runs in pystray's setup thread; a raise there
   never reaches run_tray (:98), so launcher.py:204-223's fallback that opens
@@ -688,11 +688,14 @@ efficiency / coding standards every item must comply with.
   _on_ready, icon.stop(), re-raise from run_tray. Proof test: a fake Icon
   whose setup raises makes run_tray raise.
   Severity: bug. Batch: BUG-6.
+  Resolved (2026-12-22): an error in the setup callback is raised from
+  run_tray. The Linux backend drops it first: CL-0296. Tests:
+  tests/test_launch_failures.py.
   **Layman:** If the tray icon breaks while starting, the app runs invisibly with no way to reach it.
   Kind: fix.
   Source: review-2026-12-12 02 lane E (silent tray failure); related CL-0095.
 
-- 📋 [CL-0178] **A lost port race or a refused port ends the app silently.**
+- ✅ [CL-0178] **A lost port race or a refused port ends the app silently.**
   Review type: Codebase.
   launcher.py:141-151 wraps make_server in except Exception, but a taken
   port raises SystemExit(1); on a windowed frozen build nothing is logged,
@@ -700,11 +703,13 @@ efficiency / coding standards every item must comply with.
   SystemExit), log, return 1; fix the comment. Proof test: make_server
   raising SystemExit(1) makes main() return 1 and log.
   Severity: bug. Batch: BUG-6.
+  Resolved (2026-12-22): SystemExit is caught, logged and returns 1.
+  Tests: tests/test_launch_failures.py.
   **Layman:** If the port is taken at the wrong moment, the app quits without saying why.
   Kind: fix.
   Source: review-2026-12-12 RC-22; 02 lane E (launcher.py:149).
 
-- 📋 [CL-0179] **A managed start on a busy default port opens a browser, which the spec says managed starts never do.**
+- ✅ [CL-0179] **A managed start on a busy default port opens a browser, which the spec says managed starts never do.**
   Review type: Codebase.
   launcher.py:105-118 opens the page on hand-off even with LWSM_MANAGED=1;
   tray-delivery spec INV-9 says a managed start opens no browser, INV-5 says
@@ -712,11 +717,13 @@ efficiency / coding standards every item must comply with.
   note it in the spec. Proof test: LWSM_MANAGED=1, port busy, no PORT: no
   open_url call.
   Severity: bug. Batch: BUG-6.
+  Resolved (2026-12-22): a managed hand-off prints the address and opens
+  nothing; the spec says so. Tests: tests/test_launch_failures.py.
   **Layman:** When a process manager starts the app, a browser tab can pop up that should not.
   Kind: fix.
   Source: review-2026-12-12 02 lane E (launcher.py:117).
 
-- 📋 [CL-0180] **run.sh deletes a working venv before it knows the rebuild will work.**
+- ✅ [CL-0180] **run.sh deletes a working venv before it knows the rebuild will work.**
   Review type: Codebase.
   run.sh:14-20, :29: on the one-time rebuild (old-style venv or dead base
   Python) it removes venv/ first; with the package index down the install
@@ -724,11 +731,13 @@ efficiency / coding standards every item must comply with.
   dead-interpreter case. Fix: move to venv.old, restore on failure; reword
   :18. Proof test: stub-index shell test keeps a runnable venv/.
   Severity: bug. Batch: BUG-6.
+  Resolved (2026-12-22): the old venv is kept as venv.old until the
+  rebuild works. Tests: tests/test_launch_failures.py.
   **Layman:** A failed update while offline can leave the app unable to start from source.
   Kind: fix.
   Source: review-2026-12-12 RC-26; 02 lane E (run.sh:19); 04/RR-60.
 
-- 📋 [CL-0181] **Launcher tests break when PORT is set in the shell, and leak PYSTRAY_BACKEND to later tests.**
+- ✅ [CL-0181] **Launcher tests break when PORT is set in the shell, and leak PYSTRAY_BACKEND to later tests.**
   Review type: Test.
   tests/test_packaging.py:46, 61, 89, 102 fail under PORT=5555;
   launcher.main (launcher.py:136) leaves PYSTRAY_BACKEND set for later
@@ -736,11 +745,13 @@ efficiency / coding standards every item must comply with.
   conftest autouse fixture delenv-ing PORT, CONTACT_LIST_PORT, LWSM_MANAGED,
   PYSTRAY_BACKEND. Proof test: a PORT=5555 run.
   Severity: bug. Batch: BUG-6.
+  Resolved (2026-12-22): conftest clears the four variables. Proof: a
+  run with all four set. Tests: the launcher test files.
   **Layman:** Some tests fail or affect other tests depending on settings in the shell that runs them.
   Kind: audit-fix.
   Source: review-2026-12-12 RT-03, RT-04.
 
-- 📋 [CL-0182] **A leftover PYTEST_ADDOPTS can narrow the tests yet still record a full pass.**
+- ✅ [CL-0182] **A leftover PYTEST_ADDOPTS can narrow the tests yet still record a full pass.**
   Review type: Codebase.
   local-ci.sh:139 appends to an inherited PYTEST_ADDOPTS and :207-209 then
   record the tree as fully tested for pre-push; with -k vcard 44 ran and 561
@@ -748,22 +759,26 @@ efficiency / coding standards every item must comply with.
   record a pass when it was set. Proof test: run the leg with
   PYTEST_ADDOPTS=-k nothing; no pass is recorded.
   Severity: bug. Batch: BUG-7.
+  Resolved (2026-12-22): the inherited value is replaced. Tests:
+  tests/test_ci_scripts.py.
   **Layman:** The pre-push check could wave through code that was only partly tested.
   Kind: fix.
   Source: review-2026-12-12 RC-27; 02 lane G (local-ci.sh:139).
 
-- 📋 [CL-0183] **Moving a code file under docs/ or renaming it to .md counts as a documentation-only push.**
+- ✅ [CL-0183] **Moving a code file under docs/ or renaming it to .md counts as a documentation-only push.**
   Review type: Codebase.
   .githooks/pre-push:79 runs git diff --name-only with rename detection, so
   git mv code.py docs/code.md lists only docs/code.md and local CI is
   skipped. Fix: add --no-renames. Proof test: in a temp repo, renaming a .py
   to docs/x.md is classified as a code change.
   Severity: bug. Batch: BUG-7.
+  Resolved (2026-12-22): the hook uses --no-renames. Tests:
+  tests/test_ci_scripts.py.
   **Layman:** A code change disguised as a rename could skip the tests before pushing.
   Kind: fix.
   Source: review-2026-12-12 RC-27; 02 lane G (.githooks/pre-push:79).
 
-- 📋 [CL-0184] **Stopping local-ci.sh with TERM also kills the program that started it.**
+- ✅ [CL-0184] **Stopping local-ci.sh with TERM also kills the program that started it.**
   Review type: Codebase.
   local-ci.sh:145 runs kill -TERM 0, which reaches the caller's process
   group (pre-push, git push, a wrapper): the probe's caller exited 143. Fix:
@@ -771,11 +786,13 @@ efficiency / coding standards every item must comply with.
   signal those groups. Proof test: a caller script survives a TERM sent to
   local-ci.sh.
   Severity: bug. Batch: BUG-7.
+  Resolved (2026-12-22): each leg has its own process group, and only
+  those are stopped. Tests: tests/test_ci_scripts.py.
   **Layman:** Cancelling the local checks can also cancel whatever started them.
   Kind: fix.
   Source: review-2026-12-12 RC-27; 02 lane G (local-ci.sh:145).
 
-- 📋 [CL-0185] **A birthday test fails every May.**
+- ✅ [CL-0185] **A birthday test fails every May.**
   Review type: Test.
   tests/test_routes.py:755 test_date_follows_the_date_format_setting: for
   dmy the short and long month names are both 'May', so one assert needs it
@@ -783,6 +800,8 @@ efficiency / coding standards every item must comply with.
   check when %B equals %b, or freeze the date. Proof test: the test with a
   patched May date fails before and passes after.
   Severity: bug. Batch: BUG-7.
+  Resolved (2026-12-22): the long-name check is skipped when both names
+  are the same. Tests: tests/test_routes.py.
   **Layman:** One test will fail every May for no real reason.
   Kind: audit-fix.
   Source: review-2026-12-12 RT-02.
@@ -2027,6 +2046,20 @@ efficiency / coding standards every item must comply with.
   **Layman:** If you delete someone at the very moment a sync is sending them to Google, they reappear after the next sync.
   Kind: review-fix.
   Source: code-quality-review-2026-12-22 sibling review of BUG-5.
+
+- 📋 [CL-0296] **On Linux, a tray icon that cannot be drawn leaves the app running with no icon and no page.**
+  Review type: Codebase.
+  CL-0177 catches an error raised in pystray's setup callback. The GTK backend
+  queues the drawing on its own loop (pystray/_util/gtk.py mainloop) and drops
+  any exception there, so run_tray keeps blocking, for example when the temp
+  folder is full. Fix: from the setup callback, queue a check on the same loop
+  that the icon was drawn, and stop with an error if not; avoid pystray's
+  private names where possible. Proof test: with the real backend and an
+  unwritable temp folder, run_tray raises.
+  Severity: bug.
+  **Layman:** On Linux, if the tray icon fails while being drawn, the app runs with nothing on screen to reach it.
+  Kind: review-fix.
+  Source: code-quality-review-2026-12-22 sibling review of BUG-6.
 
 ## 1.1.1 — Correctness and hardening
 
