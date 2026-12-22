@@ -151,6 +151,7 @@ done
 
 # 4. The Python runtime itself — the CI matrix in ci.yml must include the
 #    current stable release, and local-ci.sh's CI_PYTHONS must match it.
+#    release.yml builds Windows and macOS on the newest matrix Python.
 gh api repos/python/cpython/tags -q '.[].name' | grep -E '^v3\.[0-9]+\.[0-9]+$' | head -3
 
 # 5. ADVISORIES. Every command above reports what is NEWEST; none of them

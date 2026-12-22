@@ -54,6 +54,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The short-lived helper that receives Google's reply now uses `127.0.0.1`
   instead of the name `localhost`, which another program could claim.
 
+### Changed
+
+- **The Windows and Mac downloads are built with Python 3.15.** (CL-0214)
+  They were built with 3.12. Python is built into the download, so there is
+  nothing for you to install.
+
 ### Fixed
 
 - **A malformed form token now gives "Forbidden", not an error page.** (CL-0142)

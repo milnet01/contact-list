@@ -264,7 +264,7 @@ libgtk-3-0                         # appindicator backend links GTK3 at runtime
 
 **Gotcha (the one the spike must nail):** `python3-gi` installs into the system
 Python (`/usr/bin/python3`), but the release workflow's `actions/setup-python`
-step (`release.yml`'s Python setup, pinned to 3.12) builds under a *different*, isolated
+step (`release.yml`'s Python setup) builds under a *different*, isolated
 interpreter that can't see it — and PyGObject has **no pip wheel** (a `pip install
 PyGObject` needs `libcairo2-dev`, `libgirepository1.0-dev`, `pkg-config` and a
 compiler). So this is **not** solved by an `apt-get install` alone; the *build

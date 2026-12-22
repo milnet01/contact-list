@@ -521,7 +521,7 @@ clearer than a matrix with heavy `if runner.os` branching) plus one release job:
 | `build-macos` | `macos-latest` | `Contact-List.dmg` |
 | `release` | `ubuntu-latest` | GitHub Release with all three attached (skipped on dry-run) |
 
-- Python **3.12** (the app's floor) via `actions/setup-python@v6`;
+- Python: the newest version in `ci.yml`'s matrix, via `actions/setup-python`;
   `actions/checkout@v7` — matching the versions already pinned in `ci.yml`. The
   `upload-artifact` / `download-artifact` / `action-gh-release` majors are pinned
   to whatever is current at implementation time — the workflow file carries the
