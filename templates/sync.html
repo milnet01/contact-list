@@ -8,14 +8,20 @@
 {% if not has_credentials %}
 <div class="card">
     <h2>Setup Required</h2>
-    <p>To sync with Google Contacts, you need to set up API credentials:</p>
+    <p>Google only lets an app read your contacts if the app is registered with Google.
+       You make your own registration, once:</p>
     <ol>
-        <li>Go to the <a href="https://console.cloud.google.com/apis/dashboard" rel="noopener">Google Cloud Console</a></li>
-        <li>Create a project (or select existing) and enable the <strong>People API</strong></li>
-        <li>Go to <strong>Credentials</strong> &rarr; <strong>Create Credentials</strong> &rarr; <strong>OAuth 2.0 Client ID</strong></li>
-        <li>Set application type to <strong>Desktop app</strong></li>
-        <li>Download the JSON and save it as:<br>
-            <code>~/.config/contact-list/credentials.json</code></li>
+        <li>In the <a href="https://console.cloud.google.com/apis/dashboard" rel="noopener">Google Cloud Console</a>,
+            create a project (or select an existing one) and enable the <strong>People API</strong>.</li>
+        <li>Open <strong>Google Auth platform</strong> and set up the app. When it asks who the app is for,
+            choose <strong>Personal</strong>. If you are not offered that, choose <strong>External</strong> and add
+            your own email address under <strong>Audience</strong> &rarr; <strong>Test users</strong>. Google ends a
+            test user's sign-in after seven days, so you would have to reconnect each week.</li>
+        <li>Under <strong>Clients</strong>, create a client of type <strong>Desktop app</strong> and download its
+            JSON file straight away. Google shows the full secret only once.</li>
+        <li>Rename that file and save it as:<br>
+            <code>{{ credentials_path }}</code></li>
+        <li>Reload this page and connect.</li>
     </ol>
 </div>
 

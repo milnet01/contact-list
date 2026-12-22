@@ -4,6 +4,7 @@ import os
 import re
 
 import pytest
+from markupsafe import escape
 
 import google_sync
 from config import APP_VERSION
@@ -174,6 +175,12 @@ class TestSyncPage:
         resp = client.get('/sync')
         assert resp.status_code == 200
         assert b'Setup Required' in resp.data
+
+    def test_setup_says_where_the_key_file_goes_here(self, client):
+        """CL-0317: '~' means nothing to a Windows user."""
+        page = client.get('/sync').get_data(as_text=True)
+        assert str(escape(client.application.config['GOOGLE_CREDENTIALS_FILE'])) in page
+        assert 'Personal' in page
 
 
 class TestAboutPage:

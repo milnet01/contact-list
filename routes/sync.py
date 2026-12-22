@@ -45,6 +45,7 @@ def sync_page() -> ResponseReturnValue:
     return render_template(
         'sync.html',
         has_credentials=google_sync.has_credentials(config),
+        credentials_path=config['GOOGLE_CREDENTIALS_FILE'],
         is_authenticated=google_sync.is_authenticated(config),
         needs_reconsent=google_sync.needs_reconsent(config),
         sync_state=sync_state,

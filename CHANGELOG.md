@@ -74,6 +74,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The browser worked out the whole page again for every card. It now measures
   all the cards first, then places them.
 
+- **The Google Sync page has the full setup steps.** (CL-0317)
+  It now says which kind of Google app to choose, and shows where the key file
+  goes on your own computer.
+
 ### Fixed
 
 - **A malformed form token now gives "Forbidden", not an error page.** (CL-0142)
