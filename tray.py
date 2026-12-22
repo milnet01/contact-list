@@ -8,6 +8,7 @@ Any tray-init failure raises so launcher.py can fall back to headless (INV-3).
 """
 from __future__ import annotations
 
+import sys
 import threading
 from typing import TYPE_CHECKING, Protocol
 
@@ -83,13 +84,32 @@ def _on_ready(icon: pystray.Icon, stopper: TrayStopper) -> None:
     stopper._attach(icon)
 
 
+def _check_drawn(icon: pystray.Icon, failures: list[Exception]) -> None:
+    """Stop the icon, adding to `failures`, if the Linux backend cannot draw it.
+
+    That backend queues the drawing on the GTK loop and drops any error there,
+    such as a full temp folder (CL-0296). This check joins the same queue, so it
+    runs after the drawing. pystray has no public sign that an icon was drawn;
+    if a later version drops `_icon_valid`, the check passes. The other backends
+    draw at once and raise."""
+    gtk_backend = sys.modules.get('pystray._util.gtk')
+    if gtk_backend is None:
+        return
+
+    def check() -> None:    # returning None runs it once
+        if not getattr(icon, '_icon_valid', True):
+            failures.append(RuntimeError('the tray icon could not be drawn'))
+            icon.stop()
+
+    gtk_backend.GLib.idle_add(check)
+
+
 def run_tray(server: _ServerHandle, port: int, stopper: TrayStopper) -> None:
     """Build the icon and run the pystray event loop ON THE CALLING (main)
     thread — blocks until Quit or stopper.stop(). Raises on any tray-init
     failure so the caller can fall back to headless, including one raised in the
-    setup callback, which pystray runs on a thread of its own (CL-0177). On Linux
-    pystray draws the icon later, on the GTK loop, and drops any error there, so
-    a failure to draw it is not seen (CL-0296)."""
+    setup callback, which pystray runs on a thread of its own (CL-0177), and an
+    icon the Linux backend could not draw (CL-0296)."""
     import pystray  # lazy: backend is chosen at import time, after launcher sets PYSTRAY_BACKEND
 
     menu = pystray.Menu(
@@ -106,6 +126,8 @@ def run_tray(server: _ServerHandle, port: int, stopper: TrayStopper) -> None:
         except Exception as exc:  # noqa: BLE001 -- re-raised below, on the main thread
             failures.append(exc)
             icon.stop()
+        else:
+            _check_drawn(icon, failures)
 
     icon.run(setup=setup)
     if failures:

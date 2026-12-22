@@ -87,9 +87,9 @@ def _first_letter(name: str | None) -> str:
     return base if base.isascii() and base.isalpha() else '#'
 
 
-def _name_key(name: str) -> str:
-    """The name as compared for search, duplicates and import matching: case
-    folded for every script, with an accent typed as a separate character
+def fold_key(name: str) -> str:
+    """A contact or tag name as compared for search, duplicates, import matching
+    and tags: case folded for every script, with an accent typed as a separate character
     joined to its letter. 'Élodie' and 'élodie' match; 'Elodie' does not."""
     return unicodedata.normalize('NFC', name.casefold())
 
@@ -136,7 +136,7 @@ def sync_lookup(
         'ON CONFLICT(contact_id) DO UPDATE SET letter = excluded.letter, '
         'phone_key = excluded.phone_key, name_key = excluded.name_key',
         [contact_id, _first_letter(name), _phone_key(phone, _stored_region(db)),
-         _name_key(name)],
+         fold_key(name)],
     )
 
 
@@ -164,7 +164,7 @@ def backfill_lookup(db: sqlite3.Connection) -> int:
             'VALUES (?, ?, ?, ?) ON CONFLICT(contact_id) DO NOTHING',
             [
                 (r['id'], _first_letter(r['name']), _phone_key(r['phone'], region),
-                 _name_key(r['name']))
+                 fold_key(r['name']))
                 for r in rows
             ],
         )
@@ -232,7 +232,7 @@ def _build_contact_query(
             "OR id IN (SELECT contact_id FROM custom_fields "
             "WHERE field_value LIKE ? ESCAPE '\\'))"
         )
-        name_term = f'%{_escape_like(_name_key(search))}%'
+        name_term = f'%{_escape_like(fold_key(search))}%'
         params.extend([name_term, phone_key, term, term, term, term])
 
     if contact_type in VALID_CONTACT_TYPES:
@@ -258,9 +258,9 @@ def _build_contact_query(
     for tag in (tags or []):
         conditions.append(
             'id IN (SELECT ct.contact_id FROM contact_tags ct '
-            'JOIN tags t ON t.id = ct.tag_id WHERE t.name = ? COLLATE NOCASE)'
+            'JOIN tag_keys k ON k.tag_id = ct.tag_id WHERE k.key = ?)'
         )
-        params.append(tag)
+        params.append(fold_key(tag))
 
     if conditions:
         query += ' WHERE ' + ' AND '.join(conditions)
@@ -400,7 +400,7 @@ def find_duplicates(
 
     rows = db.execute(
         f'SELECT 1 FROM contact_lookup l WHERE l.name_key = ? {id_filter} LIMIT 1',
-        [_name_key(name), *base_params],
+        [fold_key(name), *base_params],
     ).fetchall()
     if rows:
         warnings.append(f'A contact named "{name}" already exists.')
@@ -847,7 +847,7 @@ def _normalize_tags(raw: str, limit: int | None = MAX_TAGS) -> list[str]:
         if not name:
             continue
         name = name[:MAX_TAG_LEN]
-        key = name.lower()
+        key = fold_key(name)
         if key in seen:
             continue
         seen.add(key)
@@ -869,21 +869,52 @@ def set_contact_tags(
 ) -> None:
     """Replace a contact's tag set with `tag_names` (already normalized).
 
-    Upserts each name into `tags` (matched case-insensitively via the NOCASE
-    UNIQUE), replaces the contact's `contact_tags` rows, then GCs orphans. NO
+    Upserts each name into `tags` (matched on its `tag_keys` key, CL-0293), replaces the contact's `contact_tags` rows, then GCs orphans. NO
     transaction of its own — composes into the caller's `with db:` block, the same
     way _write_contact handles custom fields."""
     db.execute('DELETE FROM contact_tags WHERE contact_id = ?', [contact_id])
     for name in tag_names:
-        db.execute('INSERT OR IGNORE INTO tags (name) VALUES (?)', [name])
-        row = db.execute(
-            'SELECT id FROM tags WHERE name = ? COLLATE NOCASE', [name]
-        ).fetchone()
+        key = fold_key(name)
+        row = db.execute('SELECT tag_id FROM tag_keys WHERE key = ?', [key]).fetchone()
+        if row:
+            tag_id = row['tag_id']
+        else:
+            # The row may exist without its key: an older copy of the app added it.
+            tag_id = db.execute(
+                'INSERT INTO tags (name) VALUES (?) '
+                'ON CONFLICT(name) DO UPDATE SET name = name RETURNING id', [name],
+            ).fetchone()['id']
+            db.execute('INSERT INTO tag_keys (tag_id, key) VALUES (?, ?)', [tag_id, key])
         db.execute(
             'INSERT INTO contact_tags (contact_id, tag_id) VALUES (?, ?)',
-            [contact_id, row['id']],
+            [contact_id, tag_id],
         )
     _gc_orphan_tags(db)
+
+
+def backfill_tag_keys(db: sqlite3.Connection) -> None:
+    """Give every tag its key, joining tags that differ only in case (CL-0293).
+    The older spelling is kept, and its contacts gain the other's.
+
+    Run at startup. Covers the tags stored before migration 015, and any added by
+    something outside the app."""
+    unkeyed = ('SELECT id, name FROM tags '
+               'WHERE id NOT IN (SELECT tag_id FROM tag_keys) ORDER BY id')
+    if not db.execute(unkeyed).fetchone():
+        return
+    with db:
+        db.execute('BEGIN IMMEDIATE')   # another copy may be starting (CL-0167)
+        for tag in db.execute(unkeyed).fetchall():
+            key = fold_key(tag['name'])
+            kept = db.execute('SELECT tag_id FROM tag_keys WHERE key = ?', [key]).fetchone()
+            if kept is None:
+                db.execute('INSERT INTO tag_keys (tag_id, key) VALUES (?, ?)', [tag['id'], key])
+                continue
+            db.execute(
+                'INSERT OR IGNORE INTO contact_tags (contact_id, tag_id) '
+                'SELECT contact_id, ? FROM contact_tags WHERE tag_id = ?',
+                [kept['tag_id'], tag['id']])
+            db.execute('DELETE FROM tags WHERE id = ?', [tag['id']])
 
 
 def get_contact_tags(db: sqlite3.Connection, contact_id: int) -> list[str]:
@@ -900,8 +931,9 @@ def get_all_tags(db: sqlite3.Connection) -> list[sqlite3.Row]:
     """Every in-use tag with its contact count, for the list filter bar. The INNER
     JOIN excludes any orphan tag (0 contacts) independent of GC."""
     return db.execute(
-        'SELECT t.name, COUNT(ct.contact_id) AS cnt '
-        'FROM tags t JOIN contact_tags ct ON ct.tag_id = t.id '
+        'SELECT t.name, k.key, COUNT(ct.contact_id) AS cnt '
+        'FROM tags t JOIN tag_keys k ON k.tag_id = t.id '
+        'JOIN contact_tags ct ON ct.tag_id = t.id '
         'GROUP BY t.id ORDER BY t.name COLLATE NOCASE'
     ).fetchall()
 
@@ -1255,7 +1287,7 @@ def _find_import_match(
         row = db.execute(
             'SELECT contact_id FROM contact_lookup WHERE name_key = ? '
             'ORDER BY contact_id LIMIT 1',
-            [_name_key(name)],
+            [fold_key(name)],
         ).fetchone()
         if row:
             return row['contact_id']

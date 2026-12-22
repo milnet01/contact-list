@@ -142,6 +142,60 @@ class TestSetContactTags:
 
 # --- Transaction composition (INV-5) -----------------------------------------
 
+class TestAccentedCase:
+    """CL-0293: SQLite's NOCASE folds A-Z only."""
+
+    def _names(self, db) -> list[str]:
+        return [r['name'] for r in db.execute('SELECT name FROM tags ORDER BY id')]
+
+    @pytest.mark.parametrize('second', [
+        'élite', 'e\N{COMBINING ACUTE ACCENT}lite', 'E\N{COMBINING ACUTE ACCENT}LITE'])
+    def test_one_tag_however_it_is_typed(self, db, second):
+        models.create_contact(db, 'individual', 'A', tags=['Élite'])
+        b = models.create_contact(db, 'individual', 'B', tags=[second])
+        assert self._names(db) == ['Élite']
+        assert models.get_contact_tags(db, b) == ['Élite']
+        assert models._normalize_tags(f'Élite, {second}') == ['Élite']
+
+    def test_an_unaccented_tag_stays_its_own(self, db):
+        models.create_contact(db, 'individual', 'A', tags=['Élite', 'Elite'])
+        assert self._names(db) == ['Élite', 'Elite']
+
+    def test_the_filter_and_its_chip_match(self, client, db):
+        models.create_contact(db, 'individual', 'Ann', tags=['Straße'])
+        models.create_contact(db, 'individual', 'Bob', tags=['other'])
+        html = client.get('/contacts?tag=STRASSE').get_data(as_text=True)
+        assert 'Ann' in html and 'Bob' not in html
+        chip = html.split('<nav class="tag-filter')[1].split('Straße')[0].rsplit('<a ', 1)[1]
+        assert 'tag-chip active' in chip
+        assert 'tag=' not in chip   # the chip takes the filter off again
+
+    def test_a_tag_stored_without_its_key_is_found(self, db):
+        """An older copy of the app may add one while this one runs."""
+        with db:
+            db.execute("INSERT INTO tags (name) VALUES ('Work')")
+        cid = models.create_contact(db, 'individual', 'Ann', tags=['work'])
+        assert models.get_contact_tags(db, cid) == ['Work']
+        assert models.list_contacts(db, tags=['work'])[1] == 1
+
+    def test_tags_stored_twice_are_joined_at_the_next_start(self, app, db):
+        ann = models.create_contact(db, 'individual', 'Ann', tags=['x'])
+        bob = models.create_contact(db, 'individual', 'Bob', tags=['y'])
+        both = models.create_contact(db, 'individual', 'Cat', tags=['z'])
+        # A database from before this fix: two spellings, and no keys.
+        with db:
+            db.execute('DELETE FROM tags')
+            db.execute("INSERT INTO tags (id, name) VALUES (1, 'Élite'), (2, 'élite'), (3, 'Work')")
+            db.executemany('INSERT INTO contact_tags VALUES (?, ?)',
+                           [(ann, 1), (bob, 2), (both, 1), (both, 2), (bob, 3)])
+        create_app(dict(app.config))
+        assert self._names(db) == ['Élite', 'Work']
+        assert models.get_contact_tags(db, ann) == ['Élite']
+        assert models.get_contact_tags(db, bob) == ['Work', 'Élite']
+        assert models.get_contact_tags(db, both) == ['Élite']
+        assert {r['name']: r['cnt'] for r in models.get_all_tags(db)} == {'Élite': 3, 'Work': 1}
+
+
 class TestTransactionComposition:
     def test_failed_write_rolls_back_tags(self, db, monkeypatch):
         # Force a failure after set_contact_tags inside create_contact's `with db:`

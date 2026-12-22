@@ -330,6 +330,9 @@ regardless.
   `INFO`, not a warning: nobody is worse off), and fall back to **joining the
   server thread** — i.e. behave exactly as
   today. The app is fully functional without the icon.
+- **Icon not drawn (Linux).** pystray's GTK backend queues the drawing on its own
+  loop and drops any error there. `tray._check_drawn` queues a check behind it,
+  and an icon that was not drawn counts as unavailable (CL-0296).
 - **Robust availability detection.** The research settled the right primitive:
   rather than hardcoding desktop-environment names (fragile — Electron's approach,
   criticised in the sources), query the **session DBus** for whether

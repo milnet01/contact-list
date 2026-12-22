@@ -60,6 +60,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         import models
 
         models.backfill_lookup(get_db())
+        models.backfill_tag_keys(get_db())
 
     # The credentials dir holds credentials.json and the OAuth token. Lock it
     # before the photos dir is made inside it; otherwise it is left at the

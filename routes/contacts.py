@@ -42,6 +42,7 @@ from models import (
     field_over_cap,
     find_all_duplicates,
     find_duplicates,
+    fold_key,
     get_all_tags,
     get_contact,
     get_contact_names,
@@ -276,7 +277,7 @@ def contact_list() -> ResponseReturnValue:
         type_counts=type_counts,
         all_tags=get_all_tags(db),
         active_tags=tags,
-        active_tags_lc={t.lower() for t in tags},
+        active_by_key={fold_key(t): t for t in tags},
     )
 
 

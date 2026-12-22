@@ -3,7 +3,9 @@ CL-0180). The run.sh tests use stand-ins for python3, pip and the venv's python,
 so nothing is installed."""
 from __future__ import annotations
 
+import contextlib
 import os
+import queue
 import shutil
 import subprocess
 import sys
@@ -52,6 +54,57 @@ def test_a_tray_that_fails_once_up_is_reported(monkeypatch):
         Icon=_Icon, Menu=lambda *a: None, MenuItem=lambda *a: None))
     monkeypatch.setattr(tray, '_load_icon_image', lambda: None)
     with pytest.raises(RuntimeError, match='no tray host'):
+        tray.run_tray(SimpleNamespace(shutdown=lambda: None), 5002, tray.TrayStopper())
+
+
+@pytest.mark.parametrize('drawn', [True, False])
+def test_a_linux_icon_that_cannot_be_drawn_is_reported(monkeypatch, drawn):
+    """CL-0296: pystray's GTK backend draws later, on its own loop, and drops any
+    error there. This stand-in does the same; _icon_valid is what pystray sets
+    once an icon is drawn."""
+    loop: queue.Queue = queue.Queue()
+
+    class _Icon:
+        _icon_valid = False
+
+        def __init__(self, *args):
+            pass
+
+        def _draw(self):
+            if not drawn:
+                raise OSError('no space left on device')
+            self._icon_valid = True
+
+        @property
+        def visible(self):
+            return False
+
+        @visible.setter
+        def visible(self, value):
+            loop.put(self._draw)
+
+        def run(self, setup):
+            threading.Thread(target=setup, args=(self,)).start()
+            for _ in range(2):      # the drawing, then the check on it
+                job = loop.get(timeout=2)
+                if job is None:
+                    return
+                with contextlib.suppress(OSError):
+                    job()
+            if not drawn:
+                assert loop.get(timeout=2) is None, 'the icon loop was left running'
+            assert loop.empty()
+
+        def stop(self):
+            loop.put(None)
+
+    monkeypatch.setitem(sys.modules, 'pystray', SimpleNamespace(
+        Icon=_Icon, Menu=lambda *a: None, MenuItem=lambda *a: None))
+    monkeypatch.setitem(sys.modules, 'pystray._util.gtk', SimpleNamespace(
+        GLib=SimpleNamespace(idle_add=loop.put)))
+    monkeypatch.setattr(tray, '_load_icon_image', lambda: None)
+    expected = contextlib.nullcontext() if drawn else pytest.raises(RuntimeError, match='drawn')
+    with expected:
         tray.run_tray(SimpleNamespace(shutdown=lambda: None), 5002, tray.TrayStopper())
 
 

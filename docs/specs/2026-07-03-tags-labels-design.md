@@ -99,10 +99,12 @@ CREATE TABLE IF NOT EXISTS contact_tags (
 CREATE INDEX IF NOT EXISTS idx_contact_tags_tag ON contact_tags(tag_id);
 ```
 
-`COLLATE NOCASE` folds ASCII case only — consistent with the app's existing
-ASCII-oriented `first_letter()` bucketing. Non-ASCII case folding is out of
-scope (a "Café"/"café" pair would be two tags; acceptable for a single-user
-label set).
+`COLLATE NOCASE` folds ASCII case only, so tags are matched on a second table,
+`tag_keys` (migration `015_tag_keys.sql`, CL-0293): one row per tag, holding
+`models.fold_key(name)`, which folds every script. "Café" and "café" are one
+tag; "Cafe" is another. `models.backfill_tag_keys` runs at every start, gives a
+key to any tag without one, and joins tags whose keys are equal, keeping the
+older spelling.
 
 ### 2.2 Data-access helpers (`models.py`)
 
@@ -122,7 +124,7 @@ def set_contact_tags(
 ) -> None:
     """Replace a contact's tag set with `tag_names` (already normalized).
 
-    Upserts each name into `tags` (INSERT OR IGNORE, matched case-insensitively),
+    Upserts each name into `tags` (matched on its `tag_keys` key),
     replaces the contact's rows in `contact_tags`, then garbage-collects any tag
     left with no contacts. NO transaction of its own — the caller
     (create/update/merge) composes it into their existing `with db:` block, the
@@ -135,8 +137,8 @@ def get_contact_tags(db: sqlite3.Connection, contact_id: int) -> list[str]:
 def get_all_tags(db: sqlite3.Connection) -> list[sqlite3.Row]:
     """Every in-use tag with its contact count, for the list filter bar.
 
-    `SELECT t.name, COUNT(ct.contact_id) AS cnt FROM tags t
-     JOIN contact_tags ct ON ct.tag_id = t.id GROUP BY t.id
+    `SELECT t.name, k.key, COUNT(ct.contact_id) AS cnt FROM tags t
+     JOIN tag_keys k ON k.tag_id = t.id JOIN contact_tags ct ON ct.tag_id = t.id GROUP BY t.id
      ORDER BY t.name COLLATE NOCASE`.
     The INNER JOIN means a hypothetical orphan tag (0 contacts) never appears,
     independent of GC. The `COLLATE NOCASE` order matches `get_contact_tags`'s
@@ -152,8 +154,8 @@ def _gc_orphan_tags(db: sqlite3.Connection) -> None:
 `set_contact_tags` is set-to-state (the caller passes the desired final tag
 list), so a double-submit is idempotent. Internally:
 
-1. For each name: `INSERT OR IGNORE INTO tags (name) VALUES (?)`, then resolve
-   its id with `SELECT id FROM tags WHERE name = ? COLLATE NOCASE`.
+1. For each name: find its id in `tag_keys` by key. With none, insert the
+   `tags` row and its `tag_keys` row.
 2. `DELETE FROM contact_tags WHERE contact_id = ?`.
 3. `executemany('INSERT INTO contact_tags (contact_id, tag_id) VALUES (?, ?)', …)`.
 4. `_gc_orphan_tags(db)` — `DELETE FROM tags WHERE id NOT IN
@@ -366,16 +368,16 @@ conditions) by the function's existing `' AND '.join(conditions)`:
 for name in (tags or []):
     conditions.append(
         'id IN (SELECT ct.contact_id FROM contact_tags ct '
-        'JOIN tags t ON t.id = ct.tag_id WHERE t.name = ? COLLATE NOCASE)'
+        'JOIN tag_keys k ON k.tag_id = ct.tag_id WHERE k.key = ?)'
     )
-    params.append(name)
+    params.append(fold_key(name))
 ```
 
 This reuses the exact `id IN (…)` idiom already used for custom-field search, so
 it needs no new join on the outer query and — being a scalar membership test —
 does **not** fan out rows or inflate the `COUNT(*)`-over-subquery total (the
 CL-0025 / CL-0039 non-fan-out constraint, INV-6). Each condition is one bound
-param (the tag name); N tags → N conditions → "has all N tags".
+param (the tag's key); N tags → N conditions → "has all N tags".
 
 `list_contacts` gains a matching `tags` param and forwards it to
 `_build_contact_query` (the tag conditions are part of the shared `query`, so the
@@ -441,19 +443,18 @@ survives every other navigation (INV-7):
   tag `t` in `all_tags`, the template computes a target tag-list: active tags
   **minus** `t.name` if `t.name` is currently active (a de-select link), else
   active tags **plus** `t.name` (an add link). Both the "is it active?" test and
-  the "minus" subtraction compare **case-insensitively** (against `active_tags_lc`,
-  by `t.name | lower`), so a hand-typed `?tag=WORK` still de-selects a stored
+  the "minus" subtraction compare **case-insensitively** (`t.key` against
+  `active_by_key`), so a hand-typed `?tag=WORK` still de-selects a stored
   `Work` chip. The chip then links to
   `url_for('contacts.contact_list', tag=target, q=search, type=contact_type, letter=letter)`,
   forwarding the active `q`/`type`/`letter` so toggling a tag preserves those
   filters (§5). (It does **not** carry `sort`/`dir`/`per_page` — consistent with
   the existing alpha-nav links, which also reset the sort; a conscious match, not
   an oversight.) Active chips get an `.active` class. `contact_list` passes
-  `all_tags=get_all_tags(db)`, `active_tags=tags`, and `active_tags_lc`
-  (a lower-cased set of the active names) for the membership test. **Per-row tag
+  `all_tags=get_all_tags(db)`, `active_tags=tags`, and `active_by_key`
+  (the active names by their `fold_key`) for the membership test. **Per-row tag
   chips are intentionally omitted** — keeping them off the table preserves the
-  `<thead>`/column alignment, as favourites did (CL-0039 §5). Case-insensitive
-  membership test in Jinja: `t.name | lower in active_tags_lc` is exact.
+  `<thead>`/column alignment, as favourites did (CL-0039 §5).
 - **Filtered-empty guards (`contacts.html`).** AND-filtering two tags can
   legitimately return zero rows, so the two existing "is this a filtered view?"
   guards must also test tags, or a zero-result tag filter renders the wrong empty
@@ -573,8 +574,8 @@ New tests mirror the existing `tests/` structure (`test_models.py`,
 
 | ID | Invariant | Test surface |
 |----|-----------|--------------|
-| INV-1 | `_normalize_tags` is the single normalization choke-point for tag **writes**: create, update, and merge all pass tag text through it, so casing/whitespace/dedup/count rules are identical on every write path. (The list **filter**'s case-insensitive matching is provided separately by `COLLATE NOCASE` in the filter subquery, not by normalization.) | `test_models.py` normalize + create/update/merge round-trips |
-| INV-2 | Tag-name uniqueness is case-insensitive: at most one `tags` row per name under `COLLATE NOCASE`; re-adding a differently-cased spelling reuses the existing row. | `test_models.py` case-insensitive reuse |
+| INV-1 | `_normalize_tags` is the single normalization choke-point for tag **writes**: create, update, and merge all pass tag text through it, so casing/whitespace/dedup/count rules are identical on every write path. (The list **filter**'s case-insensitive matching is provided separately by the `tag_keys` key in the filter subquery, not by normalization.) | `test_models.py` normalize + create/update/merge round-trips |
+| INV-2 | Tag-name uniqueness is case-insensitive: at most one `tags` row per `models.fold_key` value, for every script; re-adding a differently-cased spelling reuses the existing row. | `test_models.py` case-insensitive reuse |
 | INV-3 | No orphan tag ever **surfaces**: `get_all_tags` inner-joins, so a tag with zero `contact_tags` rows never appears. The write path and all three *user-facing* delete paths (single, bulk, **merge**) GC eagerly; because `_gc_orphan_tags` is global, any later tag write also sweeps stragglers (e.g. a tag transiently orphaned by the Google-sync tombstone delete, which does not GC inline — §4.3). | `test_models.py` GC after retag, after delete, and after a merge that prunes a loser-only tag |
 | INV-4 | Deleting a contact (single or bulk) removes its `contact_tags` rows (cascade) and GCs any tag it was the last user of. | `test_models.py`/`test_routes.py` cascade + GC |
 | INV-5 | Tag writes are atomic with the contact write: `set_contact_tags` runs inside the caller's `with db:`; a failed tag write rolls back the contact write. | `test_models.py` transaction composition |

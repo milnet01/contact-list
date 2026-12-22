@@ -370,10 +370,15 @@ CREATE TABLE contact_tags (
     PRIMARY KEY (contact_id, tag_id)
 );
 CREATE INDEX idx_contact_tags_tag ON contact_tags(tag_id);
+CREATE TABLE tag_keys (                              -- CL-0293
+    tag_id  INTEGER PRIMARY KEY REFERENCES tags(id) ON DELETE CASCADE,
+    key     TEXT NOT NULL UNIQUE                     -- models.fold_key(name)
+);
 ```
 
-A many-to-many label store. `tags.name` is case-insensitively unique (NOCASE), so
-"Family"/"family" collapse to one row (stored casing = first typed). A tag is
+A many-to-many label store. Tags are matched on `tag_keys.key`, case-folded for
+every script, so "Family"/"family" and "Élite"/"élite" are each one row (stored
+casing = first typed). A tag is
 created on first use and garbage-collected when its last contact drops it, so the
 in-use set is always exactly what `get_all_tags` (an INNER JOIN) surfaces. The list
 filter is an AND of scalar `id IN (subquery)` membership tests (one per selected
@@ -420,7 +425,7 @@ filter, search, import's name match and both duplicate finders read this table.
   depends on the `phone_region` setting, so `models.rebuild_phone_keys`
   recomputes the column whenever that setting changes. Search text that reads as
   a whole phone number is matched on it too (CL-0154).
-- **`name_key`** comes from `models._name_key`, because SQLite's `NOCASE` and
+- **`name_key`** comes from `models.fold_key`, because SQLite's `NOCASE` and
   `LIKE` fold A-Z only: "élodie" matches "Élodie", "Elodie" does not (CL-0156).
 - **Maintenance.** `models.sync_lookup` runs inside the same transaction as
   every write to `contacts.name` or `contacts.phone` -- including the Google

@@ -76,9 +76,9 @@
    AND-filtering means the list shows contacts carrying ALL selected tags. #}
 <nav class="tag-filter tag-list" aria-label="Filter by tag">
     {% for t in all_tags %}
-        {% set is_active = t.name|lower in active_tags_lc %}
+        {% set is_active = t.key in active_by_key %}
         {% set ns = namespace(target=[]) %}
-        {% for a in active_tags %}{% if a|lower != t.name|lower %}{% set ns.target = ns.target + [a] %}{% endif %}{% endfor %}
+        {% for key, a in active_by_key.items() %}{% if key != t.key %}{% set ns.target = ns.target + [a] %}{% endif %}{% endfor %}
         {% if not is_active %}{% set ns.target = ns.target + [t.name] %}{% endif %}
         <a href="{{ list_link({'tag': ns.target}) }}"
            class="tag-chip {{ 'active' if is_active }}">{{ t.name }} <span class="tag-count">{{ t.cnt }}</span></a>

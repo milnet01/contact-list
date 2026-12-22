@@ -188,6 +188,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A failed update no longer stops the app starting from source.** (CL-0180)
   `run.sh` keeps the old Python environment until the new one is ready.
 
+- **"Élite" and "élite" are one tag.** (CL-0293)
+  Tags that differed only in the case of an accented letter were kept apart.
+  Any you already have are joined the next time the app starts, under the older
+  spelling.
+
+- **On Linux, the page opens if the tray icon cannot be drawn.** (CL-0296)
+  Before, for example with a full temporary folder, the app ran with nothing on
+  screen to reach it.
+
 - **Editing a contact no longer squashes a multi-line address.** (CL-0186)
   Custom fields lost their line breaks when a contact was saved, and the next
   Google sync sent the squashed version. The value box now keeps them.
