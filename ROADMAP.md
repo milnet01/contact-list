@@ -3411,6 +3411,10 @@ item sits here because placing it would be a guess, never because nobody looked.
   spec: a trashed contact must stay out of lists, search, duplicates, exports
   and sync, and restoring one still on Google must not create a second copy.
   Seen in: Google Contacts (30 days). Requested: nextcloud/contacts #296.
+  Spec: docs/specs/CL-0300-trash.md, accepted 2026-12-23, not built.
+  Waiting-on: user (when a contact deleted on Google is restored here, should
+  it go back to Google too?, 2026-12-23). Does not block building.
+  Recommended: yes, so both address books stay the same.
   **Layman:** A contact deleted by mistake can be brought back.
   Kind: feature.
   Source: user-request-2026-12-22 (similar-product survey).
@@ -3427,11 +3431,13 @@ item sits here because placing it would be a guess, never because nobody looked.
   a contact, and should copies also go to a USB stick or cloud folder?,
   2026-12-23). Neither blocks building. Recommended: Google wins, as in every
   sync; and no second place for now.
+  Built 2026-12-23. Still open: try backup and restore by hand in the
+  packaged app (spec section 7), and a cold review of the code.
   **Layman:** Your contacts are copied to a safe file regularly, and one click brings them back.
   Kind: feature.
   Source: user-request-2026-12-22 (own suggestion).
 
-- 📋 [CL-0302] **Export and import tags.**
+- ✅ [CL-0302] **Export and import tags.**
   The README says tags are not exported, so an export and re-import loses
   them. vCard has a standard CATEGORIES property for this; CSV can carry one
   Tags column. Import adds tags within the existing caps.
@@ -3447,7 +3453,7 @@ item sits here because placing it would be a guess, never because nobody looked.
   Kind: enhancement.
   Source: user-request-2026-12-22 (similar-product survey).
 
-- 📋 [CL-0304] **Export one contact, or the filtered list, as a vCard.**
+- ✅ [CL-0304] **Export one contact, or the filtered list, as a vCard.**
   Export always covers the whole database. Add Download vCard on the contact
   page, and let the list export follow the current search and tag filter.
   Seen in: Apple Contacts. Requested: nextcloud/contacts #111.
@@ -3467,7 +3473,7 @@ item sits here because placing it would be a guess, never because nobody looked.
   Kind: feature.
   Source: user-request-2026-12-22 (similar-product survey).
 
-- 📋 [CL-0306] **Offer birthdays as a calendar file.**
+- ✅ [CL-0306] **Offer birthdays as a calendar file.**
   Export the birthday fields as a standard .ics file of yearly all-day events.
   A calendar app on the same computer could also subscribe to the address;
   online calendars cannot reach it, as the app answers only locally.
