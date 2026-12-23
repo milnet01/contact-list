@@ -368,6 +368,8 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
         # Look again for edits saved since Step 0, holding the write lock so that
         # none lands before this page commits (CL-0322).
         db.execute('BEGIN IMMEDIATE')
+        dirty_google_ids |= _link_lost_creates(
+            db, results.get('connections', []), started)
         for old, new in _listed_renames(results.get('connections', [])):
             if _relink_renamed(db, old, new, here_before):
                 if old in held:
@@ -444,7 +446,7 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
     gone |= missing
 
     # --- Step 2: push local changes back to Google (per-contact commits inside).
-    _push_local_changes(service, db, region, dirty_linked, local_only, result)
+    _push_local_changes(service, db, region, dirty_linked, local_only, started, result)
 
     # --- Step 3: finalise. The pull has committed, so its sync token is saved
     # whatever the push did. last_synced_at is the dirty-set baseline, and it
@@ -823,6 +825,10 @@ _BATCH_SIZE = 200
 _BATCH_REFUSED = (400, 403, 404, 409, 413)
 
 _RPC_NOT_FOUND = 5      # google.rpc.Code.NOT_FOUND
+# google.rpc.Code values that say the contact was not created: INVALID_ARGUMENT,
+# NOT_FOUND, ALREADY_EXISTS, PERMISSION_DENIED, RESOURCE_EXHAUSTED,
+# FAILED_PRECONDITION, OUT_OF_RANGE, UNAUTHENTICATED.
+_RPC_REFUSED = (3, _RPC_NOT_FOUND, 6, 7, 8, 9, 11, 16)
 
 
 def _is_limit_reached(exc: Exception) -> bool:
@@ -855,6 +861,7 @@ class _ContactRefused(Exception):
     def __init__(self, status: Mapping[str, Any], http_status: int | None = None) -> None:
         super().__init__(status.get('message') or 'Google gave no usable answer')
         self.status_code = 404 if status.get('code') == _RPC_NOT_FOUND else http_status
+        self.rpc_code = status.get('code')
 
 
 def _batch_contact_errors(exc: Exception) -> dict[str, dict]:
@@ -924,6 +931,46 @@ _CREATED_KEYS: tuple[tuple[tuple[str, str], ...], ...] = (
 )
 
 
+def _identity(person: dict, keys: tuple[tuple[str, str], ...]) -> list:
+    return [(person.get(field) or [{}])[0].get(key) for field, key in keys]
+
+
+def _sent_identity(person: dict) -> str:
+    """What to know a contact again by: the name, first email and first phone, or
+    all that is sent when it has neither email nor phone."""
+    brief = _identity(person, _CREATED_KEYS[1])
+    return json.dumps(brief if any(brief[1:]) else _identity(person, _CREATED_KEYS[0]))
+
+
+def _link_lost_creates(
+    db: sqlite3.Connection, people: list[dict], started: str,
+) -> set[str]:
+    """Link the contacts Google created although its answer never arrived
+    (CL-0314). Returns the resourceNames of those edited here since they were sent.
+    They are marked pending from this sync's start: Google's copy is still what was
+    sent, so only a later change there can beat the edit. Caller commits."""
+    waiting: dict[str, list[sqlite3.Row]] = {}
+    for row in models.get_creates_sent(db).values():
+        waiting.setdefault(row['identity'], []).append(row)
+    edited: set[str] = set()
+    if not waiting:
+        return edited
+    for person in people:
+        google_id = person.get('resourceName')
+        rows = waiting.get(_sent_identity(person))
+        if not google_id or not rows or db.execute(
+                'SELECT 1 FROM contacts WHERE google_id = ?', [google_id]).fetchone():
+            continue
+        contact_id, sent_at = rows[0]['contact_id'], rows[0]['sent_at']
+        del rows[0]
+        models.link_google_contact(db, contact_id, google_id, person.get('etag'))
+        models.forget_creates_sent(db, [contact_id])
+        if (models.get_edited_at(db, contact_id) or '') >= sent_at:
+            models.mark_sync_pending(db, contact_id, started)
+            edited.add(google_id)
+    return edited
+
+
 def _match_created(bodies: list[dict], answers: list[dict]) -> list[dict | None]:
     """Google's answer for each body sent, in the order sent; None where unknown.
 
@@ -931,17 +978,14 @@ def _match_created(bodies: list[dict], answers: list[dict]) -> list[dict | None]
     push later edits onto another contact. So answers are matched on what was
     sent (_CREATED_KEYS). Order settles only ties, and what is left at the end
     when the numbers agree."""
-    def identity(person: dict, keys: tuple[tuple[str, str], ...]) -> list:
-        return [(person.get(field) or [{}])[0].get(key) for field, key in keys]
-
     matched: list[dict | None] = [None] * len(bodies)
     open_slots = list(range(len(bodies)))
     left = answers
     for keys in _CREATED_KEYS:
-        sent = [identity(body, keys) for body in bodies]
+        sent = [_identity(body, keys) for body in bodies]
         unknown: list[dict] = []
         for answer in left:
-            got = identity(answer.get('person') or {}, keys)
+            got = _identity(answer.get('person') or {}, keys)
             slot = next((i for i in open_slots if sent[i] == got), None)
             if slot is None:
                 unknown.append(answer)
@@ -955,17 +999,36 @@ def _match_created(bodies: list[dict], answers: list[dict]) -> list[dict | None]
     return matched
 
 
+def _surely_refused(exc: Exception) -> bool:
+    """True when Google answered that it did not create the contact. After a lost
+    connection or a server error it may have."""
+    status = _api_error_parts(exc)[0]
+    return (getattr(exc, 'rpc_code', None) in _RPC_REFUSED
+            or (status is not None and 400 <= status < 500 and status != 408))
+
+
 def _push_creates(
-    service: Any, db: sqlite3.Connection, contact_ids: list[int], result: SyncResult,
+    service: Any, db: sqlite3.Connection, contact_ids: list[int], started: str,
+    result: SyncResult,
 ) -> None:
-    """Create local-only contacts on Google, a batch at a time. Raises only when
-    the write scope is gone."""
+    """Create local-only contacts on Google, a batch at a time. One sent before
+    without an answer waits until Google has had time to list it (CL-0314).
+    Raises only when the write scope is gone."""
+    unanswered = models.get_creates_sent(db)
+    refused: set[int] = set()   # Google said it did not create these
 
     def send(items: list[tuple[int, dict]]) -> list[tuple[tuple[int, dict], Exception]]:
-        reply = _execute_create(service.people().batchCreateContacts(body={
-            'contacts': [{'contactPerson': body} for _id, body in items],
-            'readMask': _MANAGED_FIELDS,    # what _match_created compares
-        }))
+        ids = [contact_id for contact_id, _body in items]
+        refused.difference_update(ids)      # a refused batch comes here again, split
+        try:
+            reply = _execute_create(service.people().batchCreateContacts(body={
+                'contacts': [{'contactPerson': body} for _id, body in items],
+                'readMask': _MANAGED_FIELDS,    # what _match_created compares
+            }))
+        except Exception as exc:
+            if _surely_refused(exc):
+                refused.update(ids)
+            raise
         answers = _match_created([body for _id, body in items],
                                  reply.get('createdPeople', []))
         failed: list[tuple[tuple[int, dict], Exception]] = []
@@ -976,6 +1039,7 @@ def _push_creates(
                     db, item[0], created['resourceName'], created.get('etag'))
                 models.record_push_echo(db, created['resourceName'])
                 models.clear_sync_pending(db, item[0])  # an unlinked dirty contact
+                models.forget_creates_sent(db, [item[0]])
                 db.commit()  # persist the link at once so a re-run never re-creates
                 result.created += 1
             except Exception as exc:  # noqa: BLE001 -- returned, and logged by the caller
@@ -985,21 +1049,36 @@ def _push_creates(
 
     for chunk in itertools.batched(contact_ids, _BATCH_SIZE):
         items: list[tuple[int, dict]] = []
+        db.execute('BEGIN IMMEDIATE')   # no edit or delete until all are noted
         for contact_id in chunk:
             try:
                 contact = models.get_contact(db, contact_id)
                 if not contact or contact['google_id']:
                     continue    # deleted, or linked since the snapshot (CL-0171)
+                sent = unanswered.get(contact_id)
+                if sent and not _is_before(sent['sent_at'], started, _GOOGLE_LAG):
+                    log.info('Contact %s waits: Google may have created it', contact_id)
+                    result.skipped += 1
+                    continue
                 cfs = models.get_custom_fields(db, contact_id)
                 items.append((contact_id, _person_body_for_push(contact, cfs, None)[0]))
             except Exception:
                 log.exception('Failed to prepare contact %s for Google', contact_id)
                 result.skipped += 1
+        models.record_creates_sent(
+            db, {contact_id: _sent_identity(body) for contact_id, body in items})
+        db.commit()
         if not items:
             continue
-        for (contact_id, _body), exc in _run_batch(items, send, lambda i, _item: str(i)):
-            log.error('Failed to create Google contact for %s', contact_id, exc_info=exc)
-            result.skipped += 1
+        try:
+            for (contact_id, _body), exc in _run_batch(items, send, lambda i, _item: str(i)):
+                log.error('Failed to create Google contact for %s', contact_id, exc_info=exc)
+                result.skipped += 1
+                if _surely_refused(exc):
+                    refused.add(contact_id)
+        finally:
+            models.forget_creates_sent(db, refused)
+            db.commit()
 
 
 @dataclass
@@ -1173,7 +1252,8 @@ def _push_updates(
 
 def _push_local_changes(
     service: Any, db: sqlite3.Connection, region: str,
-    dirty_linked: list[sqlite3.Row], local_only: list[int], result: SyncResult,
+    dirty_linked: list[sqlite3.Row], local_only: list[int], started: str,
+    result: SyncResult,
 ) -> None:
     """Step 2: create local-only contacts on Google, and push locally-edited
     linked contacts with per-contact conflict resolution (§7). Contacts travel in
@@ -1212,7 +1292,7 @@ def _push_local_changes(
             unsettled[row['id']] = row
 
     try:
-        _push_creates(service, db, creates, result)
+        _push_creates(service, db, creates, started, result)
         _push_updates(service, db, region, unsettled, result)
     except Exception as exc:
         if not _is_write_scope_denied(exc):

@@ -38,7 +38,8 @@ class TestTwoSyncsAtOnce:
         stale = models.get_local_only_ids(db)
         _link(db, cid, 'people/other-sync')
         service = _FakeService()
-        google_sync._push_local_changes(service, db, 'US', [], stale, SyncResult())
+        google_sync._push_local_changes(
+            service, db, 'US', [], stale, '2026-01-01T00:00:00Z', SyncResult())
         assert service.created == []
         assert models.get_contact(db, cid)['google_id'] == 'people/other-sync'
 

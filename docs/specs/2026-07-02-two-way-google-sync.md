@@ -495,13 +495,22 @@ For each id captured in Step 0:
   batch then goes again without it, or in halves when Google names none. That
   rests on Google's wording that the others "would have been successful", so
   nothing was written. A rate limit, an outage or a lost connection is not split:
-  every contact of that batch is skipped until the next sync.
+  every contact of that batch is skipped until a later sync.
 - **`local_only` → `createContact`.** Skip one that has a `google_id` by now
   (CL-0171). Build a full person body from the local row (§6) and send the batch.
   Google does not document the order of its answers, so match each to its contact
   by the values sent, and by order only for ties and for answers it reworded
   beyond recognition (`_match_created`). Repeat a create only after a rate limit:
   after an outage or a lost reply Google may have done it (`_execute_create`).
+  So each contact's name, email and phone (all that is sent, when it has neither
+  email nor phone) are saved in `creates_sent` before it is sent, under the write
+  lock its row was read under. They are removed once Google has clearly created or
+  refused it (CL-0314); an unclear answer keeps them. For a contact left there, the
+  next pull that lists an unlinked Google contact with the same values links the two,
+  before that page's other work. An edit made here since is marked pending from that
+  sync's start, so Google's own creation time does not beat it. Until `_GOOGLE_LAG`
+  has passed the contact is not sent again, and counts as skipped.
+  Connecting to Google clears the table.
   Then store the returned
   `resourceName` into `contacts.google_id` and the returned `etag` into
   `contacts.etag`, and **`db.commit()` immediately** (per-contact, mirroring the
@@ -1045,6 +1054,9 @@ Test-first (TDD), mocking the Google API client at the external boundary (DESIGN
 - **An edit saved during the sync (§5 Step 1, CL-0322)** —
   `tests/test_deleted_on_google.py`: it survives whether Google lists the contact as
   deleted or as changed, and the next sync sends it.
+- **A lost reply to a create (§5 Step 2, CL-0314)** — `tests/test_lost_create_replies.py`:
+  Google's copy is linked, an edit made since is kept, another contact is not taken for
+  it, and a refused contact is sent again at once.
 - **A renamed contact (§5 Step 1, CL-0323)** — `tests/test_deleted_on_google.py`,
   for both kinds of list: the row keeps its favourite mark under the new name, no second
   copy or photo file is left, and an edit made here waits for the next sync.
@@ -1145,3 +1157,4 @@ older logs use.
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0320 amendment to §5 Step 1, §8.1 and §13: a linked contact the pull should have returned is read by name, and a 404 is treated as a tombstone; the pull asks for `metadata`. No invariant added or withdrawn. |
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0322 amendment to §5 Step 1, §13 and INV-9: a contact edited since Step 0 is deferred, or unlinked by a tombstone, like one edited before it. No invariant added or withdrawn. |
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0323 amendment to §5 Step 1 and §13: a contact Google renamed is relinked, not added again. No invariant added or withdrawn. |
+| impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0314 amendment to §5 Step 2 and §13: contacts sent without an answer are linked by the next pull, not created again. No invariant added or withdrawn. |

@@ -89,6 +89,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Google's version replaced your edit. Your edit is now kept, and the next
   sync sends it to Google.
 
+- **A dropped connection no longer creates contacts twice.** (CL-0314)
+  If Google's reply was lost while the app was adding your new contacts there,
+  the next sync added them again. It now finds and links the copies Google made.
+  Those contacts may wait ten minutes before they are sent again.
+
 - **A contact that Google renames internally keeps its tags and star.** (CL-0323)
   Google can give a contact a new internal ID. The app then added it a second
   time, without its tags and star, and could delete the first one.

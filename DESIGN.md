@@ -348,6 +348,17 @@ CREATE TABLE google_seen (
 );
 ```
 
+`creates_sent` (CL-0314) holds the new contacts sent to Google whose answer has not
+arrived. Google may have created them. The rule is in the same spec, §5 Step 2.
+
+```sql
+CREATE TABLE creates_sent (
+    contact_id INTEGER PRIMARY KEY REFERENCES contacts(id) ON DELETE CASCADE,
+    identity   TEXT NOT NULL,
+    sent_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+```
+
 ### 4.4 `contact_edits` Table (CL-0033)
 
 ```sql

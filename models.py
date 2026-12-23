@@ -678,12 +678,32 @@ def get_google_seen(db: sqlite3.Connection) -> set[str]:
     return {r['google_id'] for r in db.execute('SELECT google_id FROM google_seen')}
 
 
+def record_creates_sent(db: sqlite3.Connection, identities: dict[int, str]) -> None:
+    """Note, before sending them, the contacts Google is asked to create, each with
+    what identifies it (CL-0314). Caller commits."""
+    db.executemany('INSERT OR REPLACE INTO creates_sent (contact_id, identity) VALUES (?, ?)',
+                   list(identities.items()))
+
+
+def get_creates_sent(db: sqlite3.Connection) -> dict[int, sqlite3.Row]:
+    """The contacts sent to Google and still unlinked, by id (CL-0314)."""
+    return {r['contact_id']: r for r in db.execute(
+        'SELECT s.contact_id, s.identity, s.sent_at FROM creates_sent s '
+        'JOIN contacts c ON c.id = s.contact_id WHERE c.google_id IS NULL')}
+
+
+def forget_creates_sent(db: sqlite3.Connection, contact_ids: Iterable[int]) -> None:
+    """Google has answered for these contacts. Caller commits."""
+    db.executemany('DELETE FROM creates_sent WHERE contact_id = ?', [(i,) for i in contact_ids])
+
+
 def forget_google_account(db: sqlite3.Connection) -> None:
     """Before connecting, perhaps to another Google account: forget which contacts
     this one is known to hold, so none is taken for deleted (CL-0320)."""
     with db:
         db.execute('DELETE FROM google_seen')
         db.execute('DELETE FROM push_echoes')
+        db.execute('DELETE FROM creates_sent')
 
 
 def get_edited_google_ids(db: sqlite3.Connection, since: str) -> set[str]:
