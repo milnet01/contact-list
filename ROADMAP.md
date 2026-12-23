@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: CL=324 -->
+<!-- ants-roadmap-id-high-water: CL=325 -->
 
 # Contact List — Roadmap
 
@@ -3651,6 +3651,14 @@ item sits here because placing it would be a guess, never because nobody looked.
   **Layman:** Other programs could read and change your contacts through this app.
   Kind: feature.
   Source: design-doc-2026-03-30 (version plan, v2.2).
+
+- ✅ [CL-0325] **A push can send commits made while its checks were running.**
+  Git reads the branch again after the pre-push hook ends. Commits landed on
+  main during the 2026-12-23 run went out with it (aeeab89, where the checks
+  had started on 9d2d817). The hook now refuses when a pushed branch moved.
+  **Layman:** Code could reach GitHub without the checks having run on it.
+  Kind: fix.
+  Source: in-session-2026-12-23.
 
 ## Audit & Review Follow-ups
 
