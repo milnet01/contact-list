@@ -114,7 +114,7 @@
     <tbody>
         {% for c in contacts %}
         <tr>
-            <td data-label="" class="td-check"><input type="checkbox" name="selected" value="{{ c.id }}" class="row-select" aria-label="Select {{ c.name }}"></td>
+            <td data-label="" class="td-check"><input type="checkbox" name="selected" value="{{ c.id }}" data-email="{{ c.email or '' }}" class="row-select" aria-label="Select {{ c.name }}"></td>
             <td data-label="Name">
                 {{ name_cell(c, url_for('contacts.detail', contact_id=c.id, ref=request.full_path.rstrip('?')),
                              photo_url=url_for('contacts.photo', contact_id=c.id) if c.has_photo,

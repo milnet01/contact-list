@@ -81,8 +81,10 @@
     <button type="submit" class="btn btn-small btn-secondary" formaction="{{ url_for('contacts.bulk_favourite') }}" name="favourite" value="1">Star</button>
     <button type="submit" class="btn btn-small btn-secondary" formaction="{{ url_for('contacts.bulk_favourite') }}" name="favourite" value="0">Unstar</button>
     <button type="submit" class="btn btn-small btn-secondary" formaction="{{ url_for('contacts.export_selected') }}">Export vCard</button>
+    <button type="button" class="btn btn-small btn-secondary" id="bulk-copy-emails">Copy emails</button>
     <button type="button" class="btn btn-small btn-danger" id="bulk-delete-btn">Delete selected</button>
     <button type="button" class="btn btn-small btn-secondary" id="bulk-clear">Clear</button>
+    <span id="bulk-note"></span>
 </div>
 {%- endmacro %}
 
@@ -103,7 +105,7 @@
     <tbody>
         {% for c in group %}
         <tr>
-            <td data-label="" class="td-check"><input type="checkbox" name="selected" value="{{ c.id }}" class="row-select" aria-label="Select {{ c.name }}"></td>
+            <td data-label="" class="td-check"><input type="checkbox" name="selected" value="{{ c.id }}" data-email="{{ c.email or '' }}" class="row-select" aria-label="Select {{ c.name }}"></td>
             <td data-label="Name">{{ name_cell(c, url_for('contacts.detail', contact_id=c.id, ref=url_for('contacts.duplicates'))) }}</td>
             <td data-label="Type"><span class="badge badge-{{ c.type }}">{{ c.type }}</span></td>
             <td data-label="Email">{% if matched_on == 'email' %}<strong>{{ c.email }}</strong>{% else %}{{ c.email or '' }}{% endif %}</td>

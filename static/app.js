@@ -153,6 +153,7 @@ startFeature(function () {
     var bulkCount = document.getElementById('bulk-count');
     var bulkClear = document.getElementById('bulk-clear');
     var bulkStatus = document.getElementById('bulk-status');
+    var bulkNote = document.getElementById('bulk-note');
     var rowSelects = document.querySelectorAll('.row-select');
     var lastCount = 0;
 
@@ -191,6 +192,7 @@ startFeature(function () {
 
     function updateBulkBar() {
         if (!bulkBar) return;
+        bulkNote.textContent = '';
         var count = selectedCount();
         if (count > 0) {
             bulkBar.hidden = false;
@@ -223,6 +225,38 @@ startFeature(function () {
     if (bulkClear) {
         bulkClear.addEventListener('click', function () { setSelected(rowSelects, false); });
     }
+
+    // Shown in the bar and read out, until the selection changes.
+    function say(text) {
+        bulkNote.textContent = text;
+        bulkStatus.textContent = text;
+    }
+
+    // Copy the ticked contacts' email addresses as one list for a mail program's
+    // "To" box (CL-0309). An address two contacts share is copied once.
+    function copyEmails() {
+        var contacts = {}, emails = {}, none = 0;
+        document.querySelectorAll('.row-select:checked').forEach(function (cb) {
+            contacts[cb.value] = cb.dataset.email;
+        });
+        Object.keys(contacts).forEach(function (id) {
+            var email = contacts[id];
+            if (email) emails[email.toLowerCase()] = email;
+            else none += 1;
+        });
+        var list = Object.keys(emails).map(function (key) { return emails[key]; });
+        if (!list.length) {
+            say('No email addresses to copy.');
+            return;
+        }
+        navigator.clipboard.writeText(list.join(', ')).then(function () {
+            say('Copied ' + list.length + ' email address' + (list.length !== 1 ? 'es' : '') + '.' +
+                (none ? ' ' + none + (none !== 1 ? ' contacts have' : ' contact has') + ' none.' : ''));
+        }, function () { say('Could not copy the email addresses.'); });
+    }
+
+    var bulkCopy = document.getElementById('bulk-copy-emails');
+    if (bulkCopy) bulkCopy.addEventListener('click', copyEmails);
     var bulkDeleteBtn = document.getElementById('bulk-delete-btn');
     var bulkForm = document.getElementById('bulk-form');
     // Enter in a checkbox would submit the form (merge); only the buttons do

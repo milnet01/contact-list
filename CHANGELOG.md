@@ -63,6 +63,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Tick some contacts and the bar at the bottom can now add or remove a tag,
   star or unstar them, and save just those contacts as a vCard file.
 
+- **Copy the email addresses of the contacts you ticked.** (CL-0309)
+  Paste them into your mail program to write to a whole group. The app says
+  how many of the contacts have no email address.
+
 ### Changed
 
 - **The Windows and Mac downloads are built with Python 3.15.** (CL-0214)

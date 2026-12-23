@@ -283,6 +283,63 @@ def test_enter_in_the_tag_box_adds_the_tag(run_js, app):
     assert got == ['/contacts/bulk-tag add']
 
 
+class TestCopyEmails:
+    """CL-0309. The clipboard is replaced, since headless Chrome has none to give."""
+
+    CLIPBOARD = '''
+        window.copied = [];
+        Object.defineProperty(navigator, 'clipboard', { value: {
+            writeText: function (text) {
+                window.copied.push(text);
+                return window.refuse ? Promise.reject(new Error('no')) : Promise.resolve();
+            } } });'''
+    COPY = '''
+        $('#bulk-copy-emails').click();
+        await new Promise(function (done) { setTimeout(done, 50); });
+        var said = $('#bulk-note').textContent;
+        if ($('#bulk-status').textContent !== said) said += ' (not announced)';
+    '''
+
+    def test_copies_one_list_and_says_how_many_had_none(self, run_js, app):
+        _contact(app, 'Ann', email='ann@example.com')
+        _contact(app, 'Ben', email='ben@example.com')
+        _contact(app, 'Bea', email='BEN@example.com')     # shares Ben's address
+        _contact(app, 'Cal')
+        got = run_js('/contacts', f'''
+            tick($('#select-all'), true);
+            {self.COPY}
+            tick($('.row-select'), false);
+            return [copied, said, $('#bulk-note').textContent];''', first=self.CLIPBOARD)
+        assert len(got[0]) == 1
+        assert sorted(got[0][0].lower().split(', ')) == ['ann@example.com', 'ben@example.com']
+        assert got[1:] == ['Copied 2 email addresses. 1 contact has none.', '']
+
+    def test_nothing_to_copy_leaves_the_clipboard_alone(self, run_js, app):
+        _contact(app, 'Cal')
+        got = run_js('/contacts', f'''
+            tick($('#select-all'), true);
+            {self.COPY}
+            return [copied, said];''', first=self.CLIPBOARD)
+        assert got == [[], 'No email addresses to copy.']
+
+    def test_a_refused_copy_says_so(self, run_js, app):
+        _contact(app, 'Ann', email='ann@example.com')
+        got = run_js('/contacts', f'''
+            tick($('#select-all'), true);
+            {self.COPY}
+            return said;''', first=self.CLIPBOARD + 'window.refuse = true;')
+        assert got == 'Could not copy the email addresses.'
+
+    def test_a_contact_ticked_twice_on_duplicates_is_copied_once(self, run_js, app):
+        for _ in range(2):
+            _contact(app, 'Ann', email='ann@example.com')
+        got = run_js('/contacts/duplicates', f'''
+            tick($('.group-select'), true);
+            {self.COPY}
+            return [copied, said];''', first=self.CLIPBOARD)
+        assert got == [['ann@example.com'], 'Copied 1 email address.']
+
+
 # Whether each control can be seen, and whether any plain heading still shows.
 _HEADINGS = '''
     var seen = function (sel) {
