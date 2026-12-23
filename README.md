@@ -39,7 +39,8 @@ your system tray (the small icons near the clock). Click its icon and choose
   which details to keep.
 - **Upcoming birthdays** — a page listing whose birthday is coming up (and the age
   they'll turn). The tray icon can also remind you when the app starts; choose how
-  many days ahead under Settings, Dates & Time.
+  many days ahead under Settings, Dates & Time. Download them all as a calendar file
+  (.ics), or let a calendar app on the same computer subscribe to that button's address.
 
 **Import / export**
 - **Export what you see** — the export buttons on the contact list follow your search and
@@ -263,6 +264,7 @@ google_sync.py    Google People API integration
 google_auth.py    Standalone OAuth helper
 importer.py       Shared helpers for CSV and vCard import
 vcard.py          vCard reader and writer
+ics.py            Birthday calendar file writer
 photos.py         Contact photo storage, checks and thumbnails
 backup.py         Backups of the contacts and photos, and restoring one
 phoneutil.py      Phone number formatting

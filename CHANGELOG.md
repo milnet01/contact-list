@@ -88,6 +88,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   vCard button beside Export CSV, and both now follow your search and filters.
   Clear the filters to export everyone.
 
+- **Birthdays in your calendar app.** (CL-0306)
+  The Birthdays page can download every birthday as a calendar file (.ics) of
+  yearly all-day events. A calendar app on the same computer can also subscribe
+  to the address of that button. Online calendars cannot, because the app
+  answers only on your own computer.
+
 ### Changed
 
 - **The Windows and Mac downloads are built with Python 3.15.** (CL-0214)

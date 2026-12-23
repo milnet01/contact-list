@@ -794,6 +794,38 @@ def _next_birthday(month: int, day: int, today: datetime.date) -> datetime.date:
     return candidate
 
 
+def _stored_birthdays(
+    db: sqlite3.Connection,
+) -> Iterator[tuple[sqlite3.Row, str | None, int, int]]:
+    """(contact row, year or None, month, day) for each 'birthday' field written as
+    a date. The date itself may still be impossible, such as 13-40."""
+    for row in db.execute(
+        "SELECT c.id, c.name, c.type, cf.field_value AS bday "
+        "FROM custom_fields cf JOIN contacts c ON c.id = cf.contact_id "
+        "WHERE cf.field_name = 'birthday' COLLATE NOCASE"
+    ):
+        match = _BIRTHDAY_RE.match((row['bday'] or '').strip())
+        if match:
+            yield row, match.group(1), int(match.group(2)), int(match.group(3))
+
+
+# Stands in for a birth year that is not known. A leap year, so it has a 29 February.
+_NO_YEAR = 1972
+
+
+def export_birthdays(db: sqlite3.Connection) -> Iterator[dict]:
+    """Yield id, name and date for each birthday, for the calendar file (CL-0306).
+    The date falls back to _NO_YEAR when the year is missing or lacks that day."""
+    for row, year, month, day in _stored_birthdays(db):
+        for candidate in (int(year or _NO_YEAR), _NO_YEAR):
+            try:
+                date = datetime.date(candidate, month, day)
+            except ValueError:
+                continue
+            yield {'id': row['id'], 'name': row['name'], 'date': date}
+            break
+
+
 def upcoming_birthdays(
     db: sqlite3.Connection,
     within_days: int = 30,
@@ -811,18 +843,8 @@ def upcoming_birthdays(
     if today is None:
         # The machine's local date on purpose: a desktop app's clock is its user's.
         today = datetime.date.today()  # noqa: DTZ011
-    rows = db.execute(
-        "SELECT c.id, c.name, c.type, cf.field_value AS bday "
-        "FROM custom_fields cf JOIN contacts c ON c.id = cf.contact_id "
-        "WHERE cf.field_name = 'birthday' COLLATE NOCASE"
-    ).fetchall()
-
     result: list[dict] = []
-    for row in rows:
-        match = _BIRTHDAY_RE.match((row['bday'] or '').strip())
-        if not match:
-            continue
-        year, month, day = match.group(1), int(match.group(2)), int(match.group(3))
+    for row, year, month, day in _stored_birthdays(db):
         try:
             next_date = _next_birthday(month, day, today)
         except ValueError:

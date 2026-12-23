@@ -518,6 +518,7 @@ is escaped for the format it is written into, at the point it is written.
 | HTML | Jinja2 autoescaping (§6.1's XSS row). |
 | CSV export | Every contact-data field passes `_csv_safe` (`routes/import_export.py`): a leading `=`, `@`, tab or CR gets a `'` prefix, and so does a leading `+` or `-` unless the rest is number- or phone-shaped. This stops a spreadsheet running the field as a formula. Every field is also quoted, so a spreadsheet that splits on `;` still sees one cell per field. |
 | vCard export | Every text property value passes `vcard._escape` (backslash, comma, semicolon and line breaks, CR included, so a value cannot start a new property or card). A `BDAY` value is written only when it matches the app's birthday format, which is digits and hyphens. Parameter values come only from names that passed `valid_field_name`, a whole-string match, so a name cannot carry a line break. |
+| Calendar export | The name, the only contact text in it, passes `vcard._escape`: iCalendar text has the same rules (`ics.py`). |
 | A new export format | Its escaping ships in the same change as the format, with a test that writes a hostile value and reads it back as data. |
 | HTTP headers | No contact data in a header. Download filenames are fixed strings. |
 
@@ -545,7 +546,7 @@ onefile every-launch extraction, ~1–2 s — is exempt.
 - **Pagination.** All list endpoints paginate (default 50, max 200 per page).
 - **No eager loading of custom fields on list view.** Load custom fields only on detail/edit views.
 - **Single SQLite connection per request.** Opened on first query, closed on teardown. No connection pooling needed for SQLite.
-- **Streaming responses** for CSV and vCard export (use generators, not full in-memory buffers; CL-0067).
+- **Streaming responses** for CSV, vCard and calendar export (use generators, not full in-memory buffers; CL-0067).
 - **Google sync is batched.** Use `people.connections.list` with `pageSize=1000` and `syncToken` for incremental sync. Never fetch all contacts on every sync. The push reads, creates and updates contacts in batches too (CL-0221).
 - **No background threads or task queues** for application work in v1. Sync is user-triggered. *Exception (CL-0046):* a single short-lived daemon thread may defer a server restart/shutdown until the HTTP response has flushed — it does no application work and the process respawns a fresh child then exits milliseconds later. See `docs/specs/2026-07-05-server-restart-control.md`. This carve-out extends to the launcher's (CL-0049, §15) one-shot browser-open daemon thread — it opens the browser once after the socket is up, then does no further application work. *Exception (CL-0052):* the system-tray icon owns the main thread, so the HTTP server runs on **one dedicated long-lived background thread** for the whole app lifetime — a materially stronger carve-out than the one-shot threads above (serving HTTP *is* application work). No shared mutable app state crosses threads beyond the server socket; Quit calls `server.shutdown()` then `join()`s the thread. See `docs/specs/2026-07-12-system-tray-icon.md` §5. The daily backup (CL-0301) adds no thread: it runs at the end of the day's first page request, once the page is sent.
 - **Indexes** on the columns queries filter, join or sort on, where an index can serve the query. §4.1 records the deliberate gaps. Sorting by `created` or `updated` is unindexed: at 10k contacts that sort measured about 1 ms a page.
@@ -641,6 +642,7 @@ one JSON route, `/contacts/names`, is a helper for `static/app.js`.
 | POST | `/contacts/merge` | Merge preview for the selected contacts (CL-0024) |
 | POST | `/contacts/merge/apply` | Perform the merge |
 | GET | `/contacts/birthdays` | Upcoming birthdays (CL-0038) |
+| GET | `/contacts/birthdays.ics` | Every birthday as a calendar file (CL-0306) |
 | GET | `/sync` | Google sync status page |
 | POST | `/sync/start` | Trigger Google sync (import and export) |
 | POST | `/sync/authorize` | Start OAuth flow (Desktop client) |

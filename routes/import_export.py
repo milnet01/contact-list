@@ -28,6 +28,7 @@ from flask import (
 )
 from flask.typing import ResponseReturnValue
 
+import ics
 import importer
 import vcard
 from config import VALID_CONTACT_TYPES, Config, megabytes_text
@@ -37,6 +38,7 @@ from models import (
     MAX_CUSTOM_FIELDS,
     MAX_TAGS,
     add_imported_tags,
+    export_birthdays,
     export_contacts,
     export_contacts_with_fields,
     get_custom_fields,
@@ -425,4 +427,19 @@ def contact_vcard(contact_id: int) -> ResponseReturnValue:
         mimetype='text/vcard',
         # A fixed name: no contact data in a header (DESIGN.md §6).
         headers={'Content-Disposition': 'attachment; filename=contact.vcf'},
+    )
+
+
+@bp.route('/contacts/birthdays.ics')
+def birthdays_calendar() -> ResponseReturnValue:
+    """Every birthday as a calendar file, streamed (CL-0306). A calendar app on
+    this computer can also subscribe to the address."""
+    def events() -> Iterator[str]:
+        # Opened in here for the same reason as the CSV export's rows().
+        yield from ics.iter_calendar(export_birthdays(get_db()))
+
+    return Response(
+        stream_with_context(events()),
+        mimetype='text/calendar',
+        headers={'Content-Disposition': 'attachment; filename=birthdays.ics'},
     )

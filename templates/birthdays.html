@@ -11,7 +11,9 @@
 {% endblock %}
 
 {% block content %}
-{{ page_header('Upcoming Birthdays') }}
+{% call page_header('Upcoming Birthdays') %}
+    <a class="btn btn-secondary" href="{{ url_for('contacts.birthdays_calendar') }}">Download calendar file</a>
+{% endcall %}
 
 {% if not upcoming %}
 <div class="empty-state">
