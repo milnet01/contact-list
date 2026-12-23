@@ -47,6 +47,7 @@ SETTINGS_DEFAULTS: dict[str, str] = {
     'sort': 'name',
     'sort_dir': 'asc',
     'default_type': 'individual',
+    'birthday_reminder': '1',
 }
 
 # The other enum-like choices: stored value -> label, in the order the
@@ -59,6 +60,11 @@ SORTS: dict[str, str] = {
     'name': 'name', 'type': 'type', 'created': 'created', 'updated': 'updated',
 }
 SORT_DIRS: dict[str, str] = {'asc': 'Ascending', 'desc': 'Descending'}
+# How many days ahead the tray names a birthday at start, or 'off' (CL-0307).
+BIRTHDAY_REMINDERS: dict[str, str] = {
+    'off': 'Off', '0': 'On the day', '1': 'From the day before',
+    '3': 'From 3 days before', '7': 'From a week before',
+}
 
 # Allowed-value sets for the enum-like keys.
 _ALLOWED: dict[str, set[str]] = {
@@ -68,6 +74,7 @@ _ALLOWED: dict[str, set[str]] = {
     'sort': set(SORTS),
     'sort_dir': set(SORT_DIRS),
     'default_type': set(VALID_CONTACT_TYPES),
+    'birthday_reminder': set(BIRTHDAY_REMINDERS),
 }
 
 
@@ -102,6 +109,7 @@ SETTINGS_VALIDATORS: dict[str, Callable[[str], bool]] = {
     'sort': lambda v: v in _ALLOWED['sort'],
     'sort_dir': lambda v: v in _ALLOWED['sort_dir'],
     'default_type': lambda v: v in _ALLOWED['default_type'],
+    'birthday_reminder': lambda v: v in _ALLOWED['birthday_reminder'],
 }
 
 

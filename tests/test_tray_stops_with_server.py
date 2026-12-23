@@ -54,7 +54,7 @@ class _BlockingTray:
         self.stopped = False
 
     def __call__(self, server: Any, port: int,
-                 stopper: tray.TrayStopper | None = None) -> None:
+                 stopper: tray.TrayStopper | None = None, *_args: Any) -> None:
         icon = _FakeIcon()
         if stopper is not None:
             tray._on_ready(icon, stopper)
@@ -132,7 +132,7 @@ def test_a_crash_without_a_tray_fails(
         monkeypatch.setenv('LWSM_MANAGED', '1')
     tray_starts: list[int] = []
 
-    def no_tray(server: Any, port: int, stopper: tray.TrayStopper) -> None:
+    def no_tray(server: Any, port: int, *_args: Any) -> None:
         tray_starts.append(port)
         raise ImportError("No module named 'gi'")
     monkeypatch.setattr(tray, 'run_tray', no_tray)

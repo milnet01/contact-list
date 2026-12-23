@@ -54,6 +54,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The short-lived helper that receives Google's reply now uses `127.0.0.1`
   instead of the name `localhost`, which another program could claim.
 
+### Added
+
+- **A birthday reminder when the app starts.** (CL-0307)
+  The tray icon shows whose birthday is today or tomorrow. Choose how many
+  days ahead, or turn it off, under Settings, Dates & Time.
+
 ### Changed
 
 - **The Windows and Mac downloads are built with Python 3.15.** (CL-0214)

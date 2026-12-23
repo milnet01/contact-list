@@ -135,7 +135,7 @@ class TestChoicesHaveOneHome:
     def test_page_offers_exactly_the_allowed_values(self, app, key):
         html = app.test_client().get('/settings').get_data(as_text=True)
         select = re.search(
-            rf'<select id="{key}" name="{key}">(.*?)</select>', html, re.S,
+            rf'<select id="{key}" name="{key}"[^>]*>(.*?)</select>', html, re.S,
         )
         assert select is not None
         offered = re.findall(r'<option value="([^"]*)"', select.group(1))

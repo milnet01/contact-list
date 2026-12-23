@@ -12,7 +12,7 @@ from contextlib import contextmanager
 
 import phoneutil
 from config import VALID_CONTACT_TYPES, Config
-from settings import stored_region
+from settings import get_settings, stored_region
 
 # The specs cited here by short name, all in docs/specs/:
 #   two-way sync   2026-07-02-two-way-google-sync.md
@@ -793,6 +793,24 @@ def upcoming_birthdays(
     # soonest birthdays rather than an arbitrary prefix. A caller that needs to
     # tell a full result from a truncated one asks for one more than it shows.
     return result[:max(1, limit)]
+
+
+def birthday_reminder(
+    db: sqlite3.Connection, *, today: datetime.date | None = None,
+) -> str | None:
+    """The tray's message about near birthdays, a line each, or None when there is
+    nothing to say or the setting is off (CL-0307)."""
+    ahead = get_settings(db)['birthday_reminder']
+    if ahead == 'off':
+        return None
+    near = upcoming_birthdays(db, int(ahead), today=today)
+    shown = 5   # what a desktop notification has room for
+    when = {0: 'today', 1: 'tomorrow'}
+    lines = [f"{b['name']}: {when.get(b['days_until'], f'in {b["days_until"]} days')}"
+             for b in near[:shown]]
+    if len(near) > shown:
+        lines.append(f'and {len(near) - shown} more')
+    return '\n'.join(lines) or None
 
 
 def set_contact_photo(db: sqlite3.Connection, contact_id: int, ext: str) -> None:

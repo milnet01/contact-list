@@ -136,7 +136,7 @@ def test_tray_runs_unless_lwsm_managed_is_1(monkeypatch, fake_start, value):
         monkeypatch.setenv('LWSM_MANAGED', value)
     ran = {}
     monkeypatch.setattr(tray, 'run_tray',
-                        lambda server, port, stopper: ran.setdefault('port', port))
+                        lambda server, port, *args: ran.setdefault('port', port))
 
     assert launcher.main() == 0
     assert ran['port'] == fake_start.bound['port']

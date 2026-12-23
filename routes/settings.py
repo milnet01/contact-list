@@ -35,6 +35,7 @@ def _choices() -> dict:
         'sorts': settings_mod.SORTS,
         'sort_dirs': settings_mod.SORT_DIRS,
         'regions': sorted(phonenumbers.SUPPORTED_REGIONS),
+        'birthday_reminders': settings_mod.BIRTHDAY_REMINDERS,
         'max_per_page': Config.MAX_CONTACTS_PER_PAGE,
     }
 

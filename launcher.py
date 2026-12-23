@@ -179,6 +179,13 @@ def main() -> int:
     _emit(f'Listening on http://127.0.0.1:{port}')
 
     import tray
+    from db import get_db
+    from models import birthday_reminder
+
+    def _reminder() -> str | None:
+        with app.app_context():
+            return birthday_reminder(get_db())
+
     stopper = tray.TrayStopper()
     crashed = threading.Event()
 
@@ -215,7 +222,7 @@ def main() -> int:
 
     try:
         # Blocks on the main thread until Quit, or until the server stops.
-        tray.run_tray(server, port, stopper)
+        tray.run_tray(server, port, stopper, _reminder)
     except Exception:
         # Graceful fallback: no tray → still serve. INFO, not a warning: nobody is
         # worse off (2026-07-12-system-tray-icon.md INV-3).

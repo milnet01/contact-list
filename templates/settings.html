@@ -75,6 +75,16 @@
                         {% endfor %}
                     </select>
                 </div>
+                <div class="form-group">
+                    <label for="birthday_reminder">Birthday reminder</label>
+                    <select id="birthday_reminder" name="birthday_reminder" aria-describedby="birthday-reminder-hint">
+                        {% for value, label in birthday_reminders.items() %}
+                        <option value="{{ value }}" {{ 'selected' if settings.birthday_reminder == value }}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                    <small class="form-hint" id="birthday-reminder-hint">A message near your clock each time
+                        the app starts. It needs the tray icon.</small>
+                </div>
             </fieldset>
         </section>
 

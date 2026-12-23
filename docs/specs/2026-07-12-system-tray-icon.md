@@ -182,7 +182,7 @@ try/except at the call site:
 
 ```python
 # tray.py
-def run_tray(server, port: int, stopper: TrayStopper) -> None:
+def run_tray(server, port: int, stopper: TrayStopper, reminder=lambda: None) -> None:
     """Build the icon from packaging/icon.png (§6.2) and run the pystray event
     loop ON THE CALLING (main) thread. Wires the three menu
     actions (Open/Restart/Quit) as below. Raises on any tray-init failure so the
@@ -190,11 +190,14 @@ def run_tray(server, port: int, stopper: TrayStopper) -> None:
 ```
 
 `launcher.main()` calls it as: build the server handle + start its thread, then
-`try: run_tray(server, port, stopper)` / `except Exception: <log INFO + join server thread>`
+`try: run_tray(server, port, stopper, reminder)` / `except Exception: <log INFO + join server thread>`
 (§7). `run_tray` takes the stoppable `server` handle (for Quit's
 `shutdown()`), the `port` (for Open's URL) and the `stopper`, which takes the icon
 down when the server stops (CL-0108). Restart goes through `server_control`. Keeping the surface this small is what lets
 INV-3 (tray failure ⇒ headless) be a single except-clause.
+
+`reminder` returns the birthday message to show once the icon is up, or None
+(CL-0307). It runs on pystray's setup thread, and its failure is only logged.
 
 ### Menu action semantics
 

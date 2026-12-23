@@ -120,5 +120,5 @@ def fake_start(monkeypatch) -> SimpleNamespace:
     monkeypatch.setattr(launcher, 'open_url', start.opened.append)
     monkeypatch.setattr(app_module, 'create_app', lambda: object())
     monkeypatch.setattr(werkzeug.serving, 'make_server', make_server)
-    monkeypatch.setattr(tray, 'run_tray', lambda server, port, stopper: None)
+    monkeypatch.setattr(tray, 'run_tray', lambda *args: None)
     return start

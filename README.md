@@ -35,7 +35,8 @@ your system tray (the small icons near the clock). Click its icon and choose
 - **Duplicate detection & merge** — find likely duplicates and combine them, choosing
   which details to keep.
 - **Upcoming birthdays** — a page listing whose birthday is coming up (and the age
-  they'll turn).
+  they'll turn). The tray icon can also remind you when the app starts; choose how
+  many days ahead under Settings, Dates & Time.
 
 **Import / export**
 - **CSV** — import with a column-matching screen that remembers your choices, and export

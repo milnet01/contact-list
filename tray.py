@@ -8,8 +8,10 @@ Any tray-init failure raises so launcher.py can fall back to headless (INV-3).
 """
 from __future__ import annotations
 
+import logging
 import sys
 import threading
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Protocol
 
 import server_control
@@ -19,6 +21,8 @@ from resources import resource_path
 if TYPE_CHECKING:
     import pystray
     from PIL.Image import Image
+
+log = logging.getLogger(__name__)
 
 
 class _ServerHandle(Protocol):
@@ -105,7 +109,21 @@ def _check_drawn(icon: pystray.Icon, failures: list[Exception]) -> None:
     gtk_backend.GLib.idle_add(check)
 
 
-def run_tray(server: _ServerHandle, port: int, stopper: TrayStopper) -> None:
+def _show_reminder(icon: pystray.Icon, reminder: Callable[[], str | None]) -> None:
+    """Show the birthday message, if there is one (CL-0307). Never raises: a missed
+    reminder must not cost the user the tray icon."""
+    try:
+        message = reminder()
+        if message and icon.HAS_NOTIFICATION:
+            icon.notify(message, 'Upcoming birthdays')
+    except Exception:
+        log.exception('The birthday reminder failed')
+
+
+def run_tray(
+    server: _ServerHandle, port: int, stopper: TrayStopper,
+    reminder: Callable[[], str | None] = lambda: None,
+) -> None:
     """Build the icon and run the pystray event loop ON THE CALLING (main)
     thread — blocks until Quit or stopper.stop(). Raises on any tray-init
     failure so the caller can fall back to headless, including one raised in the
@@ -129,6 +147,8 @@ def run_tray(server: _ServerHandle, port: int, stopper: TrayStopper) -> None:
             icon.stop()
         else:
             _check_drawn(icon, failures)
+            # On pystray's own setup thread, so the app adds none (DESIGN 7.2).
+            _show_reminder(icon, reminder)
 
     icon.run(setup=setup)
     if failures:
