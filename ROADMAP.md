@@ -3405,7 +3405,7 @@ item sits here because placing it would be a guess, never because nobody looked.
   Kind: feature.
   Source: user-request-2026-12-22 (similar-product survey).
 
-- 📋 [CL-0300] **Keep deleted contacts in a trash for 30 days, with Restore.**
+- ✅ [CL-0300] **Keep deleted contacts in a trash for 30 days, with Restore.**
   Delete, bulk delete and merge are permanent today. Keep the contact, its
   fields, tags and photo for 30 days, with Restore and Empty trash. Needs a
   spec: a trashed contact must stay out of lists, search, duplicates, exports
@@ -3415,6 +3415,7 @@ item sits here because placing it would be a guess, never because nobody looked.
   Waiting-on: user (when a contact deleted on Google is restored here, should
   it go back to Google too?, 2026-12-23). Does not block building.
   Recommended: yes, so both address books stay the same.
+  Built 2026-12-24. The question above stays open; built as recommended.
   **Layman:** A contact deleted by mistake can be brought back.
   Kind: feature.
   Source: user-request-2026-12-22 (similar-product survey).
