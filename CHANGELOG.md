@@ -84,6 +84,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The app never asked Google when a contact last changed, so it held every such
   edit back. Edits still waiting are sent on the next sync.
 
+- **Contacts you delete in Google are deleted here too.** (CL-0320)
+  Google's list of changes can leave a deletion out. The app now asks Google
+  about a contact that should have been listed, and deletes it here only if
+  Google says it does not exist. The report says how many were deleted. The
+  first sync after updating reads your whole Google list once. A contact you
+  deleted only here, and still have in Google, comes back.
+
 - **The Google sync report stays on screen until you close it.** (CL-0319)
   It used to fade after six seconds.
 

@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: CL=321 -->
+<!-- ants-roadmap-id-high-water: CL=323 -->
 
 # Contact List — Roadmap
 
@@ -3568,12 +3568,18 @@ item sits here because placing it would be a guess, never because nobody looked.
   Kind: fix.
   Source: user-report-2026-12-23.
 
-- 📋 [CL-0320] **Contacts deleted on Google may not be deleted here.**
+- 🚧 [CL-0320] **Contacts deleted on Google may not be deleted here.**
   The pull reads `metadata.deleted` but does not list `metadata` in
   _PULL_FIELDS; Google's own sync sample does. Not confirmed. Check with a
   throwaway contact deleted on Google. Changing the pull's fields needs a new
   sync token, because Google requires the same parameters as the call that
   issued it. Found while fixing CL-0318.
+  Confirmed 2026-12-23 with a contact added here and deleted on Google:
+  over an hour later Google's list of changes still left it out, with or
+  without metadata, while a read by name gave 404. Fixed: a linked
+  contact the pull should have listed is read by name, and a 404 deletes
+  it here. In progress until a real sync deletes it. Spec:
+  docs/specs/2026-07-02-two-way-google-sync.md section 5.
   **Layman:** If you delete a contact in Google, this app might keep it.
   Kind: investigate.
   Source: user-report-2026-12-23.
@@ -3587,6 +3593,27 @@ item sits here because placing it would be a guess, never because nobody looked.
   **Layman:** Problem messages can disappear before you finish reading them.
   Kind: accessibility.
   Source: user-report-2026-12-23.
+
+- 📋 [CL-0322] **An edit saved while a sync runs is lost if Google lists that contact as deleted.**
+  The pull treats a listed deletion as unedited unless the edit was in the
+  snapshot taken when the sync began (_upsert_person, google_sync.py). The
+  CL-0320 check by name already looks again just before it deletes. Fix: do the
+  same for a listed deletion, and unlink the contact instead.
+  Priority: 3 — needs an edit within seconds of a sync, but loses it silently
+  **Layman:** If you edit a contact during a sync that is deleting it, your edit could vanish with it.
+  Kind: fix.
+  Source: review-lane-2026-12-23.
+
+- 📋 [CL-0323] **A contact Google gives a new name could be added twice, and the old copy deleted.**
+  Google can change a contact's resourceName. The pull matches on that name only,
+  so the renamed contact is added as new. After a full list the old one is read by
+  name, and a 404 would delete it with its tags and favourite mark. A name in
+  previousResourceNames is already spared (CL-0320). Check whether Google fills
+  that in on a full list, and whether the old name still resolves; then relink.
+  Priority: 3 — could lose tags and favourites, but not seen on a real account
+  **Layman:** If Google changes its internal ID for a contact, its tags and star here could be lost.
+  Kind: investigate.
+  Source: review-lane-2026-12-23.
 
 ## Audit & Review Follow-ups
 

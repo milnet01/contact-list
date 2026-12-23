@@ -405,6 +405,39 @@ resource. The unlink runs inside the same per-contact `SAVEPOINT`. It writes
 neither `contacts.name` nor `contacts.phone`, so the `contact_lookup` keys
 (DESIGN.md §4.7) stay valid.
 
+**A deletion Google did not list is looked for (CL-0320).** After the last page,
+`_unlisted_contacts` works out which linked contacts the pull should have
+returned and did not:
+
+- **After a full list:** every contact linked at Step 0 that is not in it and
+  that this Google account is known to have. Those are the ones Google has listed
+  (`google_seen`) and the ones this app wrote there (`push_echoes`). A full list
+  holds live contacts only.
+- **After a list of changes:** each linked contact in `push_echoes` that is not in
+  it. A contact added and then deleted between two syncs was not in the list at
+  all (seen on a real account, 2026-12-23).
+
+Each is then read by name. Only a 404 counts as a tombstone, and is handled as
+above. Any other answer changes nothing, and Step 3 adds the contact to
+`push_echoes` so the next sync asks again. These limits guard against a wrong
+deletion:
+
+- Connecting to Google clears `google_seen` and `push_echoes`, because the user
+  may choose another account. Contacts from an earlier account are never looked for.
+- If a full list holds none of the linked contacts, nothing is looked for. So if
+  Google no longer has any of them, they all stay here.
+- A contact in `push_echoes` waits until the last sync is `_GOOGLE_LAG` old.
+  Google says a write can take minutes to reach its lists.
+- A contact edited here since Step 0 counts as edited: it is unlinked, not deleted.
+- A name in a listed contact's `previousResourceNames` counts as listed.
+
+The pull lists `metadata` in `personFields`, as Google's own sync sample does.
+Google wants a token used with the fields it was issued for. So migration 016
+clears the token once. The next sync then reads the full list, which also fills
+`google_seen`.
+
+A deleted contact's photo file goes with it (photos spec INV-7).
+
 **Step 2 — Push.** Runs **after** Step 1's final `db.commit()` (the pull commits
 each page and the sync-token/`last_synced_at` write is deferred to Step 3), so the
 push never interleaves with an uncommitted pull page. Each pushed contact is its
@@ -747,6 +780,7 @@ None)`:
 @dataclass
 class SyncResult:
     pulled: int          # contacts imported/updated from Google (as today's count)
+    deleted: int         # contacts deleted here because Google no longer has them (§5 Step 1)
     created: int         # local-only contacts created on Google
     updated: int         # linked contacts updated on Google
     conflicts_google: int  # conflicts resolved Google-wins
@@ -983,6 +1017,10 @@ Test-first (TDD), mocking the Google API client at the external boundary (DESIGN
   no `get` or `updateContact` for its old `resourceName`), and ends linked to
   the new `resourceName`. A tombstone for a contact not edited here still
   deletes it.
+- **A deletion Google did not list (§5 Step 1)** — `tests/test_deleted_on_google.py`:
+  a 404 deletes the contact and its photo file, and is counted. Another error, a
+  list with none of our contacts, a contact from another account, one just sent and
+  one edited during the sync each delete nothing.
 - **Outage vs lost grant (§3)** — a refresh raising `TransportError`, or
   `RefreshError` with `retryable=True`, makes `sync_contacts` return the
   unreachable message, leaves the token file in place, and makes
@@ -1076,3 +1114,4 @@ older logs use.
 | impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0295 amendment to §2 and §5: contacts written to Google are recorded in `push_echoes`, so one deleted here is not added again by its own echo. No invariant added or withdrawn. |
 | impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0221 amendment to §5, §7 and §13: contacts are read, created and updated in batches, and a refused batch is sent again without the contact at fault. No invariant added or withdrawn. |
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0318 amendment to §1 and §5: the live read asks for `metadata`, and an update sends the contact source back. CL-0319 amendment to §8.1: the Sync page keeps its messages. No invariant added or withdrawn. |
+| impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0320 amendment to §5 Step 1, §8.1 and §13: a linked contact the pull should have returned is read by name, and a 404 is treated as a tombstone; the pull asks for `metadata`. No invariant added or withdrawn. |

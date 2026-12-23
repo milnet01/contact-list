@@ -7,7 +7,7 @@ import operator
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Iterator, Sequence, Set
+from collections.abc import Iterable, Iterator, Sequence, Set
 from contextlib import contextmanager
 
 import phoneutil
@@ -664,6 +664,31 @@ def get_push_echoes(db: sqlite3.Connection) -> dict[str, int]:
 def clear_push_echoes(db: sqlite3.Connection, echo_ids: list[int]) -> None:
     """Forget the echoes a completed pull returned. Caller commits."""
     db.executemany('DELETE FROM push_echoes WHERE id = ?', [(i,) for i in echo_ids])
+
+
+def record_google_seen(db: sqlite3.Connection, google_ids: Iterable[str]) -> None:
+    """Remember the contacts Google listed (CL-0320). Caller commits."""
+    db.executemany('INSERT OR IGNORE INTO google_seen (google_id) VALUES (?)',
+                   [(g,) for g in google_ids])
+
+
+def get_google_seen(db: sqlite3.Connection) -> set[str]:
+    return {r['google_id'] for r in db.execute('SELECT google_id FROM google_seen')}
+
+
+def forget_google_account(db: sqlite3.Connection) -> None:
+    """Before connecting, perhaps to another Google account: forget which contacts
+    this one is known to hold, so none is taken for deleted (CL-0320)."""
+    with db:
+        db.execute('DELETE FROM google_seen')
+        db.execute('DELETE FROM push_echoes')
+
+
+def get_edited_google_ids(db: sqlite3.Connection, since: str) -> set[str]:
+    """The linked contacts edited here at or after `since`."""
+    return {r['google_id'] for r in db.execute(
+        'SELECT c.google_id FROM contacts c JOIN contact_edits e ON e.contact_id = c.id '
+        'WHERE c.google_id IS NOT NULL AND e.edited_at >= ?', [since])}
 
 
 # Birthdays are stored as a 'birthday' custom field, either 'YYYY-MM-DD' or the

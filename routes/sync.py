@@ -17,6 +17,7 @@ from flask import (
 from flask.typing import ResponseReturnValue
 
 import google_sync
+import models
 from db import get_db
 
 log = logging.getLogger(__name__)
@@ -59,6 +60,9 @@ def authorize() -> ResponseReturnValue:
     if not google_sync.has_credentials(config):
         flash('Google credentials file not found. See setup instructions.', 'error')
         return redirect(url_for('sync.sync_page'))
+
+    # The user may choose another account. First, so a failure here changes nothing.
+    models.forget_google_account(get_db())
 
     # Use InstalledAppFlow via the standalone auth script (or this binary, frozen)
     cmd = _auth_command(getattr(sys, 'frozen', False))
@@ -105,7 +109,7 @@ def start_sync() -> ResponseReturnValue:
 
 
 def _did_any_work(r: google_sync.SyncResult) -> bool:
-    return any((r.pulled, r.created, r.updated, r.conflicts_local,
+    return any((r.pulled, r.deleted, r.created, r.updated, r.conflicts_local,
                 r.conflicts_google, r.push_no_time, r.skipped))
 
 
@@ -128,6 +132,8 @@ def _names_text(names: list[str]) -> str:
 def _summary_parts(r: google_sync.SyncResult) -> list[str]:
     """The counts of one sync run, as phrases for the flash message."""
     parts = [f'{r.pulled} imported from Google']
+    if r.deleted:
+        parts.append(f'{r.deleted} deleted here (no longer on Google)')
     if r.created:
         parts.append(f'{r.created} created on Google')
     if r.updated:

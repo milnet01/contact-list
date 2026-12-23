@@ -34,6 +34,7 @@ class SyncResult:
     """Outcome of one bidirectional sync (CL-0033). Replaces the old
     (count, error) tuple; the /sync route reads it by attribute."""
     pulled: int = 0            # contacts imported/updated from Google
+    deleted: int = 0           # contacts deleted here because Google no longer has them
     created: int = 0           # local-only contacts created on Google
     updated: int = 0           # linked contacts updated on Google
     conflicts_google: int = 0  # conflicts resolved Google-wins
@@ -292,9 +293,13 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
     dirty_google_ids = frozenset(
         r['google_id'] for r in dirty_linked if r['google_id']
     )
-    linked_before = frozenset(
-        r['google_id'] for r in db.execute(
-            'SELECT google_id FROM contacts WHERE google_id IS NOT NULL'))
+    # resourceName -> (contact id, its photo's file extension)
+    held: dict[str, tuple[int, str | None]] = {
+        r['google_id']: (r['id'], r['ext']) for r in db.execute(
+            'SELECT c.google_id, c.id, p.ext FROM contacts c '
+            'LEFT JOIN contact_photos p ON p.contact_id = c.id '
+            'WHERE c.google_id IS NOT NULL')}
+    linked_before = frozenset(held)
     local_only = models.get_local_only_ids(db)
     echoes = models.get_push_echoes(db)
     db.commit()
@@ -309,7 +314,8 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
     # the earlier pages), each contact in its own savepoint, and photos are
     # fetched only after their page commits.
     synced = 0
-    echoed: list[int] = []      # the echoes this pull returned
+    listed: set[str] = set()    # every resourceName this pull returned
+    gone: set[str] = set()      # those it marked deleted
     next_page_token: str | None = None
     new_sync_token: str | None = None
 
@@ -362,9 +368,14 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
         # Photos are fetched after the page commits (CL-0070): a download inside
         # the page's transaction held SQLite's write lock across the network.
         photo_jobs: list[tuple[int, dict]] = []
+        page_gone: set[str] = set()
         for person in results.get('connections', []):
-            if person.get('resourceName') in echoes:
-                echoed.append(echoes[person['resourceName']])
+            if google_id := person.get('resourceName'):
+                metadata = person.get('metadata', {})
+                # Google can rename a contact; one it renamed is not missing.
+                listed.update([google_id], metadata.get('previousResourceNames', []))
+                if metadata.get('deleted'):
+                    page_gone.add(google_id)
             # Isolate each contact in its own SAVEPOINT: a malformed record must
             # not abort the run, nor leave a half-applied upsert behind (the
             # upsert does UPDATE + DELETE custom_fields + INSERT, which has to be
@@ -391,6 +402,8 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
         # upsert is idempotent on google_id — a re-run re-applies cleanly (CL-0020).
         db.commit()
 
+        gone |= page_gone
+        result.deleted += _settle_deleted(config, db, held, page_gone)
         for contact_id, person in photo_jobs:
             try:
                 _store_person_photo(config, db, contact_id, person)
@@ -406,6 +419,17 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
             break
 
     result.pulled = synced
+
+    # A deletion Google did not list (CL-0320). Before the push, which creates
+    # an edited contact again once it is unlinked here (INV-9).
+    unlisted = _unlisted_contacts(
+        linked_before, listed, frozenset(echoes), models.get_google_seen(db),
+        full_list=sync_token is None,
+        echoes_settled=_is_before(prev_sync, started, _GOOGLE_LAG))
+    missing, unanswered = _delete_gone_contacts(
+        service, db, region, unlisted, dirty_google_ids, started)
+    result.deleted += _settle_deleted(config, db, held, missing)
+    gone |= missing
 
     # --- Step 2: push local changes back to Google (per-contact commits inside).
     _push_local_changes(service, db, region, dirty_linked, local_only, result)
@@ -428,11 +452,99 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
     # its contact as it was before the edit: mark it pending (CL-0124).
     models.mark_edited_during_sync(db, started)
     # Only now: a pull that failed part-way returns the same echoes again.
-    models.clear_push_echoes(db, echoed)
+    models.clear_push_echoes(
+        db, [echoes[google_id] for google_id in echoes.keys() & (listed | gone)])
+    models.record_google_seen(db, listed - gone)
+    for google_id in unanswered - echoes.keys():
+        models.record_push_echo(db, google_id)  # so the next sync asks again
     db.commit()
-    log.info('Sync complete: pulled=%d created=%d updated=%d',
-             result.pulled, result.created, result.updated)
+    log.info('Sync complete: pulled=%d deleted=%d created=%d updated=%d',
+             result.pulled, result.deleted, result.created, result.updated)
     return result
+
+
+# How long a write may take to reach Google's lists: "several minutes", it says.
+_GOOGLE_LAG = datetime.timedelta(minutes=10)
+
+
+def _is_before(earlier: str | None, now: str, gap: datetime.timedelta) -> bool:
+    """True when `earlier` is at least `gap` before `now`. False without a time."""
+    then, current = _parse_dt(earlier), _parse_dt(now)
+    return then is not None and current is not None and current - then >= gap
+
+
+def _unlisted_contacts(
+    linked: frozenset[str], listed: set[str], echoes: frozenset[str], seen: set[str],
+    *, full_list: bool, echoes_settled: bool,
+) -> set[str]:
+    """The linked contacts a finished pull should have listed and did not.
+
+    A full list should hold every contact this Google account is known to have:
+    one it listed before (`seen`) or this app wrote there (`echoes`). A list of
+    changes should hold the echoes, but can leave out a contact both added and
+    deleted since the last one. Echoes wait until Google has had time to list them."""
+    if not full_list:
+        return set(linked & echoes) - listed if echoes_settled else set()
+    if linked and not linked & listed:
+        # Probably another account's sign-in, put in place by hand.
+        log.warning('Google listed none of the %d linked contacts; '
+                    'not looking for deleted ones', len(linked))
+        return set()
+    known = linked & (seen | echoes)
+    return set(known) - listed - (frozenset() if echoes_settled else echoes)
+
+
+def _delete_gone_contacts(
+    service: Any, db: sqlite3.Connection, region: str, google_ids: set[str],
+    edited: frozenset[str], started: str,
+) -> tuple[set[str], set[str]]:
+    """Ask Google for each contact by name, and treat a "not found" as a delete
+    tombstone. Any other answer changes nothing. One edited here since `started`
+    counts as edited too. Returns the ones gone, and those left unanswered."""
+    gone: set[str] = set()
+    unanswered: set[str] = set()
+    for chunk in itertools.batched(sorted(google_ids), _BATCH_SIZE):
+        try:
+            missing = _run_batch(
+                list(chunk), lambda ids: _read_live(service, ids, {}),
+                lambda _i, google_id: google_id)
+        except Exception:
+            log.exception('Could not ask Google which contacts are gone')
+            unanswered.update(chunk)
+            continue
+        for google_id, exc in missing:
+            if _api_error_parts(exc)[0] != 404:
+                log.warning('Google did not say whether a contact is gone', exc_info=exc)
+                unanswered.add(google_id)
+                continue
+            try:
+                db.execute('BEGIN IMMEDIATE')   # no edit lands between check and delete
+                _upsert_person(
+                    db, {'resourceName': google_id, 'metadata': {'deleted': True}}, region,
+                    edited | models.get_edited_google_ids(db, started))
+                db.commit()
+            except Exception:
+                db.rollback()
+                log.exception('Could not delete a contact that is gone from Google')
+                unanswered.add(google_id)
+            else:
+                gone.add(google_id)
+    return gone, unanswered
+
+
+def _settle_deleted(
+    config: dict, db: sqlite3.Connection, held: dict[str, tuple[int, str | None]],
+    google_ids: set[str],
+) -> int:
+    """Remove the photo files of the contacts really deleted here (photos spec
+    INV-7), and return how many there are. An edited one was only unlinked."""
+    deleted = 0
+    for google_id in google_ids & held.keys():
+        contact_id, ext = held[google_id]
+        if models.get_contact(db, contact_id) is None:
+            photos.discard_photo(config, contact_id, ext)
+            deleted += 1
+    return deleted
 
 
 # ---------------------------------------------------------------------------
@@ -446,8 +558,10 @@ _MANAGED_FIELDS = (
 )
 
 # The pull reads the managed fields plus photos, which it downloads but never
-# pushes (photos spec).
-_PULL_FIELDS = f'{_MANAGED_FIELDS},photos'
+# pushes (photos spec), and the metadata that marks a deletion (CL-0320). Google
+# wants a sync token used with the fields it was issued for, so a change here
+# needs a migration that clears the token, as 016 does.
+_PULL_FIELDS = f'{_MANAGED_FIELDS},photos,metadata'
 
 # The push reads Google's live copy with its metadata: the edit time that decides
 # a conflict, and the contact source every update must send back (CL-0318).
@@ -876,6 +990,24 @@ def _resolve_update(
     return _Update(row, body, tuple(fields), google_changed)
 
 
+def _read_live(
+    service: Any, google_ids: list[str], people: dict[str, dict],
+) -> list[tuple[str, Exception]]:
+    """Read one batch of Google's live copies into `people`, by resourceName.
+    Returns the ones Google gave no copy of, each with its reason."""
+    reply = service.people().getBatchGet(
+        resourceNames=google_ids, personFields=_LIVE_FIELDS,
+    ).execute(num_retries=_API_RETRIES)
+    answers = {a.get('requestedResourceName'): a for a in reply.get('responses', [])}
+    failed: list[tuple[str, Exception]] = []
+    for google_id in google_ids:
+        try:
+            people[google_id] = _answered_person(answers.get(google_id))
+        except _ContactRefused as exc:
+            failed.append((google_id, exc))
+    return failed
+
+
 def _push_updates(
     service: Any, db: sqlite3.Connection, region: str, unsettled: dict[int, sqlite3.Row],
     result: SyncResult,
@@ -887,18 +1019,9 @@ def _push_updates(
     people: dict[str, dict] = {}    # Google's live copies, by resourceName
 
     def read(rows: list[sqlite3.Row]) -> list[tuple[sqlite3.Row, Exception]]:
-        reply = service.people().getBatchGet(
-            resourceNames=[row['google_id'] for row in rows],
-            personFields=_LIVE_FIELDS,
-        ).execute(num_retries=_API_RETRIES)
-        answers = {a.get('requestedResourceName'): a for a in reply.get('responses', [])}
-        failed: list[tuple[sqlite3.Row, Exception]] = []
-        for row in rows:
-            try:
-                people[row['google_id']] = _answered_person(answers.get(row['google_id']))
-            except _ContactRefused as exc:
-                failed.append((row, exc))
-        return failed
+        by_google_id = {row['google_id']: row for row in rows}
+        return [(by_google_id[google_id], exc) for google_id, exc
+                in _read_live(service, list(by_google_id), people)]
 
     def write(updates: list[_Update]) -> list[tuple[_Update, Exception]]:
         reply = service.people().batchUpdateContacts(body={

@@ -344,6 +344,16 @@ CREATE TABLE push_echoes (
 );
 ```
 
+`google_seen` (CL-0320) holds the contacts Google has listed since it was last
+connected. Only these and the `push_echoes` are ever looked for as deleted on
+Google. The rule is in the same section of that spec.
+
+```sql
+CREATE TABLE google_seen (
+    google_id   TEXT PRIMARY KEY
+);
+```
+
 ### 4.4 `contact_edits` Table (CL-0033)
 
 ```sql
