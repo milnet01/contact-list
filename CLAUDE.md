@@ -18,7 +18,7 @@ JS. No ORM. Google import is in `google_sync.py` / `google_auth.py`.
 
 ## Non-negotiable conventions (full detail in DESIGN.md)
 
-- **SQL:** parameterized queries only. Never f-strings/`.format()` in SQL.
+- **SQL:** parameterized queries only. Never put a value into SQL text.
 - **XSS:** rely on Jinja2 autoescaping; `| e` on any manual `Markup()`.
 - **CSRF:** signed token validated on every method except GET/HEAD/OPTIONS/TRACE.
 - **Secrets:** Google credentials/tokens live in `~/.config/contact-list/`, never

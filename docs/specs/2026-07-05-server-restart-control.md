@@ -202,9 +202,8 @@ comfortably inside the DESIGN.md §7.1 "Cold start" < 500 ms target, because the
 heavy Google API libraries are **lazy-imported** inside `sync_contacts`, not at
 startup (only Flask + Pillow + phonenumbers load on boot). So the end-to-end
 window is **~0.55 s**, and the socket-unavailable gap is only the ~150 ms
-cold-start part. The result page's meta-refresh (§4.2) is set to **3 s** — a >5×
-margin over the measured window — so the single refresh lands well after the
-socket is back, not during the gap.
+cold-start part. A packaged Windows start also unpacks itself, which takes longer,
+so the result page (§4.2) waits for an answer and not for a fixed time.
 
 ## 3. Route
 
@@ -297,7 +296,7 @@ local tool; the action is still CSRF-gated and reversible by relaunch.
 `<head>` exposes only `{% block title %}` (no `{% block head %}`), and a
 `<meta http-equiv="refresh">` is only honoured inside `<head>`. So
 `server_action.html` is a **full standalone document** with its own
-`<!DOCTYPE html>` / `<head>` (carrying the meta-refresh and a
+`<!DOCTYPE html>` / `<head>` (carrying the script, the no-script refresh and a
 `<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">`
 for basic styling) and a minimal `<body>`. Set `data-theme` on its `<html>` from
 the `settings` global (as the `<html>` tag in `templates/base.html` does) so a forced theme is respected;
@@ -309,13 +308,11 @@ other page's `<head>`.)
 
 - **Restart:** an `<h1>Restarting…</h1>` (the `Restarting` substring the route
   test asserts on) plus body copy like "The server is reloading. This page will
-  reconnect automatically in a few seconds." Include
-  `<meta http-equiv="refresh" content="3; url={{ url_for('contacts.contact_list') }}">`.
-  This fires **once** at t=3 s — it is a one-shot navigation, not a retry loop —
-  which is why 3 s comfortably clears the measured restart window (see §2.3 for
-  the budget — do not re-derive it here): by the time it fires the socket is
-  already back. If the restart somehow overruns 3 s the user sees a connection
-  error and reloads manually; this is a rare degraded case, not the expected path.
+  reconnect automatically in a few seconds." `static/restart.js` asks for the
+  contact list from 1.5 s on, when the old server has gone (§2.3), every half
+  second until it answers, and then opens it. After a minute it says to start the
+  app from its icon (CL-0345). Without JavaScript, a `<noscript>`
+  `<meta http-equiv="refresh">` opens the list once, after 8 s.
 - **Shutdown:** "Server stopped. You can close this tab; relaunch from the
   Contact List icon." **No** meta-refresh (nothing to reconnect to).
 

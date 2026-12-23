@@ -441,9 +441,8 @@ survives every other navigation (INV-7):
   `Work` chip. The chip then links to
   `url_for('contacts.contact_list', tag=target, q=search, type=contact_type, letter=letter)`,
   forwarding the active `q`/`type`/`letter` so toggling a tag preserves those
-  filters (§5). (It does **not** carry `sort`/`dir`/`per_page` — consistent with
-  the existing alpha-nav links, which also reset the sort; a conscious match, not
-  an oversight.) Active chips get an `.active` class. `contact_list` passes
+  filters (§5). It carries `sort`, `dir` and `per_page` too when the URL gave
+  them, as every link of the list does. Active chips get an `.active` class. `contact_list` passes
   `all_tags=get_all_tags(db)`, `active_tags=tags`, and `active_by_key`
   (the active names by their `fold_key`) for the membership test. **Per-row tag
   chips are intentionally omitted** — keeping them off the table preserves the

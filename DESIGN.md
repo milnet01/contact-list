@@ -498,7 +498,7 @@ These are **mandatory** for all current and future code.
 
 | Rule | Implementation |
 |------|---------------|
-| SQL injection prevention | **Parameterized queries only.** Never use f-strings or `.format()` in SQL. |
+| SQL injection prevention | **Parameterized queries only.** Never put a value into SQL with an f-string or `.format()`. An f-string may add only `?` marks, or a table, column or direction that the code itself chose from a fixed list. |
 | XSS prevention | Jinja2 autoescaping enabled globally (`autoescape=True`, Flask default). Manual `\| e` filter on any `Markup()` usage. |
 | CSRF protection | Signed token in every state-changing form. Validate on every method except GET/HEAD/OPTIONS/TRACE. |
 | Input validation | Whitelist validation: `type` must be `individual` or `company`. `field_name` must match `[a-zA-Z0-9_ ]{1,64}` as a whole string (`re.fullmatch`; a `$` anchor lets a trailing newline through). Phone/email validated with regex, not sanitized. |
@@ -570,7 +570,7 @@ onefile every-launch extraction, ~1–2 s — is exempt.
 - **Single SQLite connection per request.** Opened on first query, closed on teardown. No connection pooling needed for SQLite.
 - **Streaming responses** for CSV, vCard and calendar export (use generators, not full in-memory buffers; CL-0067).
 - **Google sync is batched.** Use `people.connections.list` with `pageSize=1000` and `syncToken` for incremental sync. Never fetch all contacts on every sync. The push reads, creates and updates contacts in batches too (CL-0221).
-- **No background threads or task queues** for application work in v1. Sync is user-triggered. *Exception (CL-0046):* a single short-lived daemon thread may defer a server restart/shutdown until the HTTP response has flushed — it does no application work and the process respawns a fresh child then exits milliseconds later. See `docs/specs/2026-07-05-server-restart-control.md`. This carve-out extends to the launcher's (CL-0049, §15) one-shot browser-open daemon thread — it opens the browser once after the socket is up, then does no further application work. *Exception (CL-0052):* the system-tray icon owns the main thread, so the HTTP server runs on **one dedicated long-lived background thread** for the whole app lifetime — a materially stronger carve-out than the one-shot threads above (serving HTTP *is* application work). No shared mutable app state crosses threads beyond the server socket; Quit calls `server.shutdown()` then `join()`s the thread. See `docs/specs/2026-07-12-system-tray-icon.md` §5. The daily backup (CL-0301) adds no thread: it runs at the end of the day's first page request, once the page is sent.
+- **No background threads or task queues** for application work in v1. Sync is user-triggered. *Exception (CL-0046):* a single short-lived daemon thread may defer a server restart/shutdown until the HTTP response has flushed — it does no application work and the process respawns a fresh child then exits milliseconds later. See `docs/specs/2026-07-05-server-restart-control.md`. *Exception (CL-0052):* the system-tray icon owns the main thread, so the HTTP server runs on **one dedicated long-lived background thread** for the whole app lifetime — a materially stronger carve-out than the one-shot threads above (serving HTTP *is* application work). No shared mutable app state crosses threads beyond the server socket; Quit calls `server.shutdown()` then `join()`s the thread. See `docs/specs/2026-07-12-system-tray-icon.md` §5. The daily backup (CL-0301) adds no thread: it runs at the end of the day's first page request, once the page is sent.
 - **Indexes** on the columns queries filter, join or sort on, where an index can serve the query. §4.1 records the deliberate gaps. Sorting by `created` or `updated` is unindexed: at 10k contacts that sort measured about 1 ms a page.
 
 ### 7.3 What to Avoid
@@ -705,7 +705,7 @@ accepted (`_safe_ref` in `routes/contacts.py`); anything else is dropped.
 ## 10. UI Design Principles
 
 - **Mobile-first responsive layout.** Works on phone and desktop.
-- **No JavaScript required for core functionality.** JS enhances (live search, dynamic custom field rows, drag-and-drop reorder) but forms work without it.
+- **No JavaScript required for core functionality.** JS enhances (dynamic custom field rows, drag-and-drop reorder) but forms work without it.
 - **Accessible.** Semantic HTML, ARIA labels, `focus-visible` outlines, `prefers-reduced-motion` support, text contrast of 4.5 to 1 in every theme (`tests/test_contrast.py`), keyboard navigable.
 - **Print-friendly.** `@media print` rules hide navigation and action buttons.
 - **Minimal color palette.** Neutral base, single accent color for actions.

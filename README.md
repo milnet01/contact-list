@@ -12,7 +12,7 @@ your system tray (the small icons near the clock). Click its icon and choose
 **To get it**, download one file for Linux, Windows or macOS: see [Get started](#get-started).
 
 - 🔒 **Private by design** — nothing leaves your computer except the Google sync you choose
-  to run, and other computers cannot reach the app.
+  to run and an address you choose to show on a map, and other computers cannot reach the app.
 - 💻 **Nothing else to install** — each download is complete.
 - 🪶 **Small and simple** — no account, no cloud, no adverts.
 
@@ -224,7 +224,8 @@ database. On Linux and macOS only your user account can read it.
   organization, email or phone as its name.
 - **Edited in both places since the last sync:** the newest edit wins.
 - **Deleted here:** the contact stays on Google. Deletions are never sent. While it is in the
-  trash, a sync does not bring it back.
+  trash, a sync does not bring it back. Once it has left the trash, a sync can: delete it on
+  Google too if you want it gone.
 - **Deleted on Google:** the next sync **moves it to the trash here too**. If you restore it, the
   next syncs put it back on Google. The exception is a contact you
   edited here since the last sync: it is kept, and the sync puts it back on Google. Delete it

@@ -257,8 +257,7 @@ source. `launcher.py` responsibilities:
    it sets the root logger's level and formatter **itself** — it does **not** rely
    on `app.py`'s `logging.basicConfig`, which becomes a no-op once
    our handler is attached (`basicConfig` does nothing when the root logger already
-   has a handler). The log is opened append-mode with no rotation — acceptable for
-   a single-user tool (it grows slowly and can be deleted freely). From source
+   has a handler). The log rotates at 1 MB and keeps three older files. From source
    (not frozen) `_install_file_logging` is never called, so `basicConfig`
    configures stderr exactly as today.
 3. **Single-instance friendliness** — attempt a TCP connect to `127.0.0.1:PORT`.
@@ -284,8 +283,9 @@ source. `launcher.py` responsibilities:
    `xdg-open` line and works on all three OSes via the stdlib `webbrowser` module.
 
 The four responsibilities are listed by topic, not execution order: in the sketch
-below the single-instance check (3) runs **before** logging setup (2), because the
-already-serving path exits immediately and needs no log file.
+below the single-instance check (3) runs **before** logging setup (2). The code now
+does it the other way round, so that a warning about the settings or the port
+reaches the log (CL-0345).
 
 ```python
 # launcher.py (sketch)
@@ -686,7 +686,8 @@ at minimum that the job is green) **before** pushing a real `v*` tag.
     browser at an unidentified local service.
 
   Either way two near-simultaneous launches can still race, so the loser exits
-  with "address in use". In the normal server-startup path the browser is opened
+  with "address in use". On Windows that holds only because the launcher turns
+  address reuse off there (CL-0345). In the normal server-startup path the browser is opened
   only **after** the socket accepts a connection. *(Testable: monkeypatched
   `_port_is_serving` → with `PORT` unset `main()` opens the browser and returns 0
   without running the app; with `PORT` set it returns non-zero and opens nothing —

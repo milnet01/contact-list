@@ -60,7 +60,7 @@ refers to these endpoint names. DESIGN.md §9's route table gains these rows.
    header row and first 5 data rows for a preview. Nothing is written to disk.
 2. **Map** (rendered by `import_view` on a CSV POST): one
    `<select name="map_<i>">` per source column `i`, targeting one of
-   `Name | Type | Email | Phone | Notes | Custom field | Ignore`; plus a
+   `Name | Type | Email | Phone | Notes | Tags | Custom field | Ignore`; plus a
    `default_type` select (`individual`/`company`, defaulting to the user's
    `default_type` setting) applied to rows whose mapped Type cell is blank or
    absent. The decoded CSV text is carried forward in a hidden
@@ -441,8 +441,8 @@ up in order and must be idempotent (`CREATE TABLE IF NOT EXISTS`) — it is.
 - **File-type branch.** `.vcf` / leading `BEGIN:VCARD` → vCard path; else CSV.
   Malformed files flash a specific error (catch `csv.Error`,
   `UnicodeDecodeError`, and vCard parse errors — no bare `except`), never 500.
-- **CSV injection on import is not applicable** (we read, not execute). Export
-  behaviour is unchanged (not in scope).
+- **CSV injection on import is not applicable** (we read, not execute). The
+  export guards against it: DESIGN.md §6.4.
 
 ## 7. New / changed files & size budget
 
