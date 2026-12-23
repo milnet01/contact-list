@@ -97,7 +97,8 @@ column's default.
 
 **The photo and its thumbnail stay where they are**, as `<id>.<ext>` and
 `<id>_thumb.<ext>`. No other contact can take that id, so nothing overwrites them,
-and no move can fail half-way. `contacts.photo` answers 404 for them, because there
+and no move can fail half-way. `_apply_photo` stores an upload only while the contact still
+exists, so an edit saved as the contact is deleted cannot replace it. `contacts.photo` answers 404 for them, because there
 is no `contact_photos` row. The files go when the trash row goes.
 
 Restore inserts the rows directly, not through `create_contact`. That would give a
