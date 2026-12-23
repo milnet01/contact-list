@@ -3,6 +3,7 @@ mentions the deletion (CL-0320)."""
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -244,6 +245,146 @@ class TestAListOfChanges:
                 {'type': 'CONTACT', 'updateTime': '2020-06-01T00:00:00Z'}]}}})
         result = _run_sync(app, db, service, monkeypatch)
         assert (result.created, result.updated) == ((1, 0) if listed_as else (0, 1))
+
+
+def test_a_mid_sync_edit_is_compared_with_googles_from_the_syncs_start(
+        app, db, monkeypatch):
+    """CL-0322: Google's change can be the newer one, made later in that sync."""
+    _linked(db, 'lee')
+    _state(db, 'OLD')
+    lee = db.execute('SELECT id FROM contacts').fetchone()['id']
+
+    class _EditedMeanwhile(_Service):
+        def list(self, **kwargs):
+            models.update_contact(db, lee, 'individual', 'lee edited')
+            time.sleep(1.1)     # the sync ends in a later second
+            return super().list(**kwargs)
+
+    _run_sync(app, db, _EditedMeanwhile(['people/lee']), monkeypatch)
+    since = db.execute('SELECT since FROM sync_pending').fetchone()[0]
+    assert since < db.execute('SELECT last_synced_at FROM sync_state').fetchone()[0]
+
+
+class TestAContactGoogleRenamed:
+    """CL-0323: Google can change a contact's resourceName. The contact here
+    keeps its row, so its tags and favourite mark stay."""
+
+    def _renamed(self, db, monkeypatch, token) -> tuple[_Service, int]:
+        """lee is people/lee2 at Google now. Only a list of changes says so; a
+        full list does not, but a read of the old name answers with the new one."""
+        _linked(db, 'ann', 'lee')
+        _state(db, token)
+        lee = db.execute("SELECT id FROM contacts WHERE name = 'lee'").fetchone()['id']
+        service = _Service(['people/ann', 'people/lee2'], get_responses={
+            'people/lee': _person('people/lee2', None, 'Lee')})
+        if token:
+            service.pull_pages[0]['connections'][1]['metadata'] = {
+                'previousResourceNames': ['people/lee']}
+        return service, lee
+
+    @pytest.mark.parametrize('token', ['OLD', None], ids=['changes', 'full list'])
+    def test_it_is_followed_not_added_again(self, app, db, monkeypatch, token):
+        service, lee = self._renamed(db, monkeypatch, token)
+        models.set_favourite(db, lee, True)
+        result = _run_sync(app, db, service, monkeypatch)
+        links = {r['id']: r['google_id'] for r in db.execute('SELECT id, google_id FROM contacts')}
+        assert links[lee] == 'people/lee2'
+        assert len(links) == 2, 'added twice'
+        assert db.execute('SELECT 1 FROM contact_favourites WHERE contact_id = ?', [lee]).fetchone()
+        assert models.get_contact(db, lee)['name'] != 'lee', "Google's copy was not read"
+        assert result.error is None and result.deleted == 0
+
+    @pytest.mark.parametrize('token', ['OLD', None], ids=['changes', 'full list'])
+    def test_an_edit_here_is_kept_for_the_next_sync(self, app, db, monkeypatch, token):
+        service, lee = self._renamed(db, monkeypatch, token)
+        models.update_contact(db, lee, 'individual', 'lee edited')
+        db.execute("UPDATE contact_edits SET edited_at = '2021-01-01T00:00:00Z' "
+                   'WHERE contact_id = ?', [lee])
+        db.commit()
+        _run_sync(app, db, service, monkeypatch)
+        row = models.get_contact(db, lee)
+        assert (row['name'], row['google_id']) == ('lee edited', 'people/lee2')
+        assert service.updated == []
+        assert [(r['id'], r['since']) for r in models.get_dirty_linked(db, None)] == [
+            (lee, LONG_AGO)]
+
+    @pytest.mark.parametrize('token', ['OLD', None], ids=['changes', 'full list'])
+    def test_nothing_moves_when_both_names_are_already_here(
+            self, app, db, monkeypatch, token):
+        service, lee = self._renamed(db, monkeypatch, token)
+        _linked(db, 'lee2')
+        _run_sync(app, db, service, monkeypatch)
+        assert models.get_contact(db, lee)['google_id'] == 'people/lee'
+        assert db.execute('SELECT COUNT(*) FROM contacts').fetchone()[0] == 3
+
+    def test_one_deleted_here_is_not_added_under_its_new_name(self, app, db, monkeypatch):
+        service, lee = self._renamed(db, monkeypatch, 'OLD')
+        _echo(db, 'lee')
+        models.delete_contact(db, lee)
+        _run_sync(app, db, service, monkeypatch)
+        assert _names(db) == ['people/ann']
+
+    @pytest.mark.parametrize('token', ['OLD', None], ids=['changes', 'full list'])
+    def test_two_merged_at_google_both_stay(self, app, db, monkeypatch, token):
+        """One of them takes the new name; the other's tags must not go."""
+        service, lee = self._renamed(db, monkeypatch, token)
+        _linked(db, 'moe')
+        service.get_responses['people/moe'] = _person('people/lee2', None, 'Lee')
+        if token:
+            service.pull_pages[0]['connections'][1]['metadata'] = {
+                'previousResourceNames': ['people/lee', 'people/moe']}
+        _run_sync(app, db, service, monkeypatch)
+        links = {r['google_id'] for r in db.execute('SELECT google_id FROM contacts')}
+        assert models.get_contact(db, lee) is not None
+        assert links == {'people/ann', 'people/lee2', 'people/moe'}
+
+    def test_an_old_name_deleted_on_an_earlier_page_is_added_again(
+            self, app, db, monkeypatch):
+        service, _lee = self._renamed(db, monkeypatch, 'OLD')
+        service.pull_pages.insert(0, {'nextPageToken': 'P2', 'connections': [
+            {'resourceName': 'people/lee', 'metadata': {'deleted': True}}]})
+        _run_sync(app, db, service, monkeypatch)
+        assert 'people/lee2' in _names(db)
+
+    def test_an_edit_to_the_old_copy_does_not_hold_back_the_new_one(
+            self, app, db, monkeypatch):
+        service, lee = self._renamed(db, monkeypatch, 'OLD')
+        _linked(db, 'lee2')
+        db.execute("UPDATE contact_edits SET edited_at = '2019-01-01T00:00:00Z'")
+        _make_dirty_edit(db, lee)
+        _run_sync(app, db, service, monkeypatch)
+        assert 'people/lee2' in _names(db), "Google's change was dropped"
+
+    def test_an_added_copy_edited_meanwhile_is_kept(self, app, db, monkeypatch):
+        service, _lee = self._renamed(db, monkeypatch, None)
+
+        def edit_it(config, db, contact_id, person):
+            if person['resourceName'] == 'people/lee2':
+                models.update_contact(db, contact_id, 'individual', 'typed just now')
+        monkeypatch.setattr(google_sync, '_store_person_photo', edit_it)
+        _run_sync(app, db, service, monkeypatch)
+        assert 'typed just now' in _names(db)
+
+    def test_a_contact_added_and_renamed_in_one_sync(self, app, db, monkeypatch):
+        service, _lee = self._renamed(db, monkeypatch, 'OLD')
+        service.pull_pages[0]['connections'][1]['metadata'] = {
+            'previousResourceNames': ['people/new']}
+        service.pull_pages.insert(0, {'nextPageToken': 'P2', 'connections': [
+            _person('people/new', None, 'New')]})
+        _run_sync(app, db, service, monkeypatch)
+        assert _names(db) == ['lee', 'people/ann', 'people/lee2']
+
+    def test_the_second_copy_leaves_no_photo_file(self, app, db, monkeypatch):
+        service, lee = self._renamed(db, monkeypatch, None)
+
+        def store(config, db, contact_id, person):
+            if person['resourceName'] == 'people/lee2':
+                models.set_contact_photo(db, contact_id, 'png')
+                db.commit()
+                (Path(config['PHOTOS_DIR']) / f'{contact_id}.png').write_bytes(b'x')
+        monkeypatch.setattr(google_sync, '_store_person_photo', store)
+        _run_sync(app, db, service, monkeypatch)
+        assert list(Path(app.config['PHOTOS_DIR']).glob('*.png')) == []
 
 
 @pytest.mark.parametrize('how', ['listed as deleted', 'missing'])

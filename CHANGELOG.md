@@ -89,6 +89,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Google's version replaced your edit. Your edit is now kept, and the next
   sync sends it to Google.
 
+- **A contact that Google renames internally keeps its tags and star.** (CL-0323)
+  Google can give a contact a new internal ID. The app then added it a second
+  time, without its tags and star, and could delete the first one.
+
 - **Contacts you delete in Google are deleted here too.** (CL-0320)
   Google's list of changes can leave a deletion out. The app now asks Google
   about a contact that should have been listed, and deletes it here only if

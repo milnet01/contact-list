@@ -389,7 +389,8 @@ not_added=frozenset())`.)
 **An edit saved since Step 0 is deferred too (CL-0322).** Before applying each
 page, the pull takes the write lock and adds the linked contacts edited at or after
 `started` to `skip_google_ids`. The lock is held until the page commits, so no edit
-lands in between. Step 3 marks such a contact pending, and the next sync resolves it.
+lands in between. Such a contact is marked pending from `started`, and the next sync
+resolves it: a Google change made after `started` still counts.
 
 **A delete tombstone is checked before the deferral (CL-0070).** A pulled person
 with `metadata.deleted` set is handled first:
@@ -423,8 +424,9 @@ returned and did not:
   all (seen on a real account, 2026-12-23).
 
 Each is then read by name. Only a 404 counts as a tombstone, and is handled as
-above. Any other answer changes nothing, and Step 3 adds the contact to
-`push_echoes` so the next sync asks again. These limits guard against a wrong
+above. Any other answer changes nothing, except one under a new name (below). When
+Google gives no answer, Step 3 adds the contact to `push_echoes` so the next sync asks
+again. These limits guard against a wrong
 deletion:
 
 - Connecting to Google clears `google_seen` and `push_echoes`, because the user
@@ -435,6 +437,25 @@ deletion:
   Google says a write can take minutes to reach its lists.
 - A contact edited here since Step 0 counts as edited: it is unlinked, not deleted.
 - A name in a listed contact's `previousResourceNames` counts as listed.
+
+**A contact Google renamed keeps its row (CL-0323).** Google can change a contact's
+`resourceName`, for example when a verified email is added. The row here is linked to
+the new name, so its tags and favourite mark stay. How the app learns of it:
+
+- **From a list of changes:** `previousResourceNames` gives the old names. The page's
+  contacts are relinked before any is applied.
+- **After a full list:** Google fills that field only in a list of changes. So the
+  contact is added under its new name, and the old name is then read as above. Google
+  answers with the new name. The row is relinked, the added copy is dropped, and
+  Google's answer is imported unless the contact was edited here.
+
+Nothing moves if the row under the new name was here at Step 0, or was edited since.
+So two contacts merged at Google both stay here. If Google cannot be asked about the
+old name in the same sync, or it is not asked (the limits above), both copies stay,
+and the user can merge them. A renamed contact edited here is
+marked pending with its own baseline, and the next sync pushes it under the new name.
+After a list of changes, one deleted here is not added again under its new name. The API description is the
+source for all of this; no rename has been seen on a real account.
 
 The pull lists `metadata` in `personFields`, as Google's own sync sample does.
 Google wants a token used with the fields it was issued for. So migration 016
@@ -525,7 +546,7 @@ prev_sync` or it is pending (§4), and the next sync's `prev_sync` becomes this
 `now`, so nothing this run reconciled counts as dirty next time.
 
 In the same transaction, Step 3 marks pending every linked contact whose
-`edited_at >= started` (Step 0), with `since` set to the new `last_synced_at`
+`edited_at >= started` (Step 0) that Step 1 did not, with `since` set to the new `last_synced_at`
 (`models.mark_edited_during_sync`, CL-0124). Such an edit was saved after the
 snapshot, so Step 2 either never saw it or pushed the contact as it was before
 the edit. `since` is the new baseline, not Step 0's, so this run's own push does
@@ -1029,6 +1050,9 @@ Test-first (TDD), mocking the Google API client at the external boundary (DESIGN
 - **An edit saved during the sync (§5 Step 1, CL-0322)** —
   `tests/test_deleted_on_google.py`: it survives whether Google lists the contact as
   deleted or as changed, and the next sync sends it.
+- **A renamed contact (§5 Step 1, CL-0323)** — `tests/test_deleted_on_google.py`,
+  for both kinds of list: the row keeps its favourite mark under the new name, no second
+  copy or photo file is left, and an edit made here waits for the next sync.
 - **Outage vs lost grant (§3)** — a refresh raising `TransportError`, or
   `RefreshError` with `retryable=True`, makes `sync_contacts` return the
   unreachable message, leaves the token file in place, and makes
@@ -1125,3 +1149,4 @@ older logs use.
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0318 amendment to §1 and §5: the live read asks for `metadata`, and an update sends the contact source back. CL-0319 amendment to §8.1: the Sync page keeps its messages. No invariant added or withdrawn. |
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0320 amendment to §5 Step 1, §8.1 and §13: a linked contact the pull should have returned is read by name, and a 404 is treated as a tombstone; the pull asks for `metadata`. No invariant added or withdrawn. |
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0322 amendment to §5 Step 1, §13 and INV-9: a contact edited since Step 0 is deferred, or unlinked by a tombstone, like one edited before it. No invariant added or withdrawn. |
+| impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0323 amendment to §5 Step 1 and §13: a contact Google renamed is relinked, not added again. No invariant added or withdrawn. |

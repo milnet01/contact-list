@@ -300,6 +300,7 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
             'LEFT JOIN contact_photos p ON p.contact_id = c.id '
             'WHERE c.google_id IS NOT NULL')}
     linked_before = frozenset(held)
+    here_before = frozenset(contact_id for contact_id, _ext in held.values())
     local_only = models.get_local_only_ids(db)
     echoes = models.get_push_echoes(db)
     db.commit()
@@ -372,6 +373,14 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
         # Look again for edits saved since Step 0, holding the write lock so that
         # none lands before this page commits (CL-0322).
         db.execute('BEGIN IMMEDIATE')
+        for old, new in _listed_renames(results.get('connections', [])):
+            if _relink_renamed(db, old, new, here_before):
+                if old in held:
+                    held[new] = held[old]
+                if old in dirty_google_ids:
+                    dirty_google_ids |= {new}
+            elif old in not_added and old not in gone:
+                not_added |= {new}      # deleted here by the user, not by this pull
         edited = dirty_google_ids | models.get_edited_google_ids(db, started)
         for person in results.get('connections', []):
             if google_id := person.get('resourceName'):
@@ -391,6 +400,10 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
                 db.execute('SAVEPOINT person')
                 imported = _upsert_person(
                     db, person, region, edited, not_added)
+                if person.get('resourceName') in edited - dirty_google_ids:
+                    # Not pushed this time, so a Google change made since the
+                    # sync began still counts next time.
+                    models.mark_linked_pending(db, person['resourceName'], started)
                 db.execute('RELEASE SAVEPOINT person')
             except Exception:
                 db.execute('ROLLBACK TO SAVEPOINT person')
@@ -430,8 +443,8 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
         linked_before, listed, frozenset(echoes), models.get_google_seen(db),
         full_list=sync_token is None,
         echoes_settled=_is_before(prev_sync, started, _GOOGLE_LAG))
-    missing, unanswered = _delete_gone_contacts(
-        service, db, region, unlisted, dirty_google_ids, started)
+    missing, unanswered = _settle_unlisted(
+        service, config, db, region, unlisted, here_before, dirty_google_ids, started)
     result.deleted += _settle_deleted(config, db, held, missing)
     gone |= missing
 
@@ -498,19 +511,64 @@ def _unlisted_contacts(
     return set(known) - listed - (frozenset() if echoes_settled else echoes)
 
 
-def _delete_gone_contacts(
-    service: Any, db: sqlite3.Connection, region: str, google_ids: set[str],
-    edited: frozenset[str], started: str,
+def _listed_renames(people: list[dict]) -> list[tuple[str, str]]:
+    """(old, new) resourceName pairs. Google gives the old names in a list of
+    changes only, not in a full list."""
+    return [(old, person['resourceName']) for person in people if person.get('resourceName')
+            for old in person.get('metadata', {}).get('previousResourceNames', [])]
+
+
+def _relink_renamed(
+    db: sqlite3.Connection, old: str, new: str, here_before: frozenset[int],
+) -> bool:
+    """Google renamed a contact: link the one here to its new name, so its tags
+    and favourite mark stay (CL-0323). Drops a second copy this sync added under
+    that name. Nothing moves when the contact there was here before the sync
+    (`here_before`, contact ids) or was edited since. Caller commits."""
+    if not db.execute('SELECT 1 FROM contacts WHERE google_id = ?', [old]).fetchone():
+        return False
+    there = db.execute('SELECT id FROM contacts WHERE google_id = ?', [new]).fetchone()
+    if there:
+        if there['id'] in here_before or models.get_edited_at(db, there['id']):
+            return False
+        db.execute('DELETE FROM contacts WHERE id = ?', [there['id']])
+    db.execute('UPDATE contacts SET google_id = ? WHERE google_id = ?', [new, old])
+    return True
+
+
+def _follow_unlisted_rename(
+    db: sqlite3.Connection, region: str, old: str, person: dict,
+    here_before: frozenset[int], edited: frozenset[str],
+) -> sqlite3.Row | None:
+    """Relink a contact Google answered for under another name, and import that
+    answer unless the contact was edited here. Returns the id and photo type of
+    the copy that was dropped, if any. Caller commits."""
+    new = person['resourceName']
+    copy = db.execute(
+        'SELECT c.id, p.ext FROM contacts c LEFT JOIN contact_photos p '
+        'ON p.contact_id = c.id WHERE c.google_id = ?', [new]).fetchone()
+    if not _relink_renamed(db, old, new, here_before):
+        return None
+    if old not in edited:
+        _upsert_person(db, person, region)
+    return copy
+
+
+def _settle_unlisted(
+    service: Any, config: dict, db: sqlite3.Connection, region: str, google_ids: set[str],
+    here_before: frozenset[int], edited: frozenset[str], started: str,
 ) -> tuple[set[str], set[str]]:
     """Ask Google for each contact by name, and treat a "not found" as a delete
-    tombstone. Any other answer changes nothing. One edited here since `started`
-    counts as edited too. Returns the ones gone, and those left unanswered."""
+    tombstone. An answer under another name means Google renamed it. Any other
+    answer changes nothing. One edited here since `started` counts as edited
+    too. Returns the ones gone, and those left unanswered."""
     gone: set[str] = set()
     unanswered: set[str] = set()
+    people: dict[str, dict] = {}    # Google's answers, by the name asked for
     for chunk in itertools.batched(sorted(google_ids), _BATCH_SIZE):
         try:
             missing = _run_batch(
-                list(chunk), lambda ids: _read_live(service, ids, {}),
+                list(chunk), lambda ids: _read_live(service, ids, people),
                 lambda _i, google_id: google_id)
         except Exception:
             log.exception('Could not ask Google which contacts are gone')
@@ -533,6 +591,22 @@ def _delete_gone_contacts(
                 unanswered.add(google_id)
             else:
                 gone.add(google_id)
+    for google_id, person in people.items():
+        if person['resourceName'] == google_id:
+            continue
+        try:
+            db.execute('BEGIN IMMEDIATE')
+            copy = _follow_unlisted_rename(
+                db, region, google_id, person, here_before,
+                edited | models.get_edited_google_ids(db, started))
+            db.commit()
+        except Exception:
+            db.rollback()
+            log.exception('Could not follow a contact that Google renamed')
+            unanswered.add(google_id)
+        else:
+            if copy:
+                photos.discard_photo(config, copy['id'], copy['ext'])
     return gone, unanswered
 
 
@@ -1135,6 +1209,10 @@ def _push_local_changes(
             continue    # deleted here during the pull (CL-0173)
         if current['google_id'] is None:
             creates.append(row['id'])
+        elif current['google_id'] != row['google_id']:
+            # Renamed by Google (CL-0323): the next sync has the new name.
+            models.mark_sync_pending(db, row['id'], row['since'])
+            db.commit()
         else:
             unsettled[row['id']] = row
 

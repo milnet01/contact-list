@@ -606,6 +606,13 @@ def mark_sync_pending(db: sqlite3.Connection, contact_id: int, since: str | None
     )
 
 
+def mark_linked_pending(db: sqlite3.Connection, google_id: str, since: str) -> None:
+    """mark_sync_pending for the contact linked to this resourceName, if any."""
+    row = db.execute('SELECT id FROM contacts WHERE google_id = ?', [google_id]).fetchone()
+    if row:
+        mark_sync_pending(db, row['id'], since)
+
+
 def count_no_time_miss(db: sqlite3.Connection, contact_id: int) -> int:
     """Count one sync that found no Google updateTime for this pending contact,
     and return the total (CL-0126). The contact must already be marked
