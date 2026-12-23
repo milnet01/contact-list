@@ -3470,11 +3470,19 @@ item sits here because placing it would be a guess, never because nobody looked.
   Kind: feature.
   Source: user-request-2026-12-22 (similar-product survey).
 
-- 📋 [CL-0307] **Remind me of birthdays and other dates.**
+- 🚧 [CL-0307] **Remind me of birthdays and other dates.**
   The Birthdays page only helps if it is opened. Show a tray notification,
   with a setting for how many days ahead, and cover other yearly dates such
   as anniversaries. Check first which desktops pystray can notify on.
   Seen in: Monica, Google Contacts.
+  Built 2026-12-23: one notification each time the tray icon starts, with a
+  setting for how many days ahead. Not seen as a real desktop notification.
+  Still open: a computer left on for days gets no new message, and other
+  yearly dates have no field of their own.
+  Waiting-on: user (may the app also check once a day while it runs, and
+  do you want anniversaries?, 2026-12-23). Recommended: yes to the daily
+  check, which needs an exception to DESIGN 7.2; anniversaries only if you
+  would use them.
   **Layman:** The app tells you when a birthday is near, so you need not open the page to check.
   Kind: feature.
   Source: user-request-2026-12-22 (similar-product survey).
