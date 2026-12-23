@@ -197,6 +197,7 @@ def test_the_trash_keeps_every_column_and_table(app, db):
         'custom_fields', 'contact_photos', 'contact_edits', 'contact_favourites', 'contact_tags',
         'contact_lookup', 'contact_photo_sources', 'creates_sent',
         'sync_pending',     # not kept: a restore sets its own mark
+        'replaced_values',  # not kept: a cleared phone Google still has comes back
     }
 
 

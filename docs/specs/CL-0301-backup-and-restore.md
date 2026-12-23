@@ -108,7 +108,7 @@ neither can be taken twice, and a gap would let a photo change before the swap.
    Only then rename it to its final name, which must not exist yet.
 5. Prune (§4.4).
 
-A photo that is missing or cannot be read is left out, logged, and not counted in
+A photo that is missing, damaged, too large or cannot be read is left out, logged, and not counted in
 the manifest: the contacts matter more than one picture. Any other error removes
 the temporary files and leaves every existing backup alone.
 

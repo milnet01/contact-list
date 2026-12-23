@@ -248,10 +248,11 @@ class TestImportFixes:
 
     def test_a_refused_phone_with_no_free_field_is_reported_as_not_saved(self, client, app):
         # The summary must not say "put in Phone 2" when that field was taken.
-        resp = self._apply(client, 'Name,Phone\nAlice,call me\nAlice,ask bob\n',
-                           'name', 'phone')
-        page = html.unescape(resp.get_data(as_text=True))
-        assert '"call me" is not a valid phone, so it was put in "Phone 2".' in page
+        for phone in ('call me', 'ask bob'):    # two rows of one file never match (CL-0330)
+            resp = self._apply(client, f'Name,Phone\nAlice,{phone}\n', 'name', 'phone')
+            page = html.unescape(resp.get_data(as_text=True))
+            assert ('"call me" is not a valid phone, so it was put in "Phone 2".' in page) \
+                == (phone == 'call me')
         assert '"ask bob" is not a valid phone and was not saved' in page
         with app.app_context():
             db = get_db()
@@ -356,6 +357,30 @@ class TestVcardImportExport:
         with app.app_context():
             contacts, total = models.list_contacts(get_db())
             assert total == 1 and contacts[0]['name'] == 'Zara'
+
+    def test_people_who_share_an_email_or_a_name_stay_apart(self, client, app):
+        # CL-0330, INV-2: the second card filled in the first one's blanks.
+        people = [('Ann', 'home@x.com', '+1 202-555-0100'), ('Ben', 'home@x.com', None),
+                  ('John', None, '+1 202-555-0111'), ('John', None, '+1 202-555-0122')]
+
+        def held() -> list[tuple]:
+            with app.app_context():
+                return [tuple(r) for r in get_db().execute(
+                    'SELECT name, email, phone FROM contacts ORDER BY name, phone')]
+
+        with app.app_context():
+            for name, email, phone in people:
+                models.create_contact(get_db(), 'individual', name, email, phone)
+        before = held()
+        vcf = client.get('/contacts/export/vcard').get_data()
+        for keep in (False, True):      # into an empty book, then onto the same people
+            if not keep:
+                with app.app_context(), get_db() as db:
+                    db.execute('DELETE FROM contacts')
+            data = _upload(vcf, 'contacts.vcf')
+            data['_csrf_token'] = _csrf(client)
+            client.post('/contacts/import', data=data, content_type='multipart/form-data')
+            assert held() == before
 
     def test_import_vcf_keeps_a_repeated_label_as_a_numbered_field(self, client, app):
         # The CSV path renumbers a repeated label ('Nickname 2'); the vCard path

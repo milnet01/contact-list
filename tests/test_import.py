@@ -124,6 +124,20 @@ class TestImportContact:
         assert cfs['nickname'] == 'D'    # existing kept, case-insensitive
         assert cfs['city'] == 'Cape Town'  # new added
 
+    @pytest.mark.parametrize(('row', 'wanted'), [
+        ({'name': 'Bob', 'email': 'home@x.com'}, 'Bob'),
+        ({'name': 'Ann', 'phone': '+1 202-555-0111'}, 'Ann 2'),
+    ])
+    def test_the_closest_of_several_matches(self, db, row, wanted):
+        # CL-0330: the first one by id got the other person's details.
+        ids = {
+            'Ann': models.create_contact(db, 'individual', 'Ann', 'home@x.com', '+1 202-555-0100'),
+            'Bob': models.create_contact(db, 'individual', 'Bob', 'home@x.com'),
+            'Ann 2': models.create_contact(db, 'individual', 'Ann', None, '+1 202-555-0111'),
+        }
+        assert models.import_contact(db, {'type': 'individual', **row})[:2] == (
+            ids[wanted], 'updated')
+
     def test_blank_email_falls_through_to_name(self, db):
         # An existing contact with an empty-string email must not match an
         # imported row whose email is also blank.

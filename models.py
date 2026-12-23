@@ -608,10 +608,10 @@ def get_dirty_linked(db: sqlite3.Connection, prev_sync: str | None) -> list[sqli
     second after the last sync committed was never pushed. An edit that sync
     did push may be pushed once more, which is harmless.
 
-    A NULL prev_sync (never synced) yields no edited rows: nothing has diverged
-    from a Google baseline yet, so the first sync only creates local-only
-    contacts. The `:prev IS NOT NULL` guard is belt-and-braces over SQLite's 3VL
-    (`edited_at >= NULL` is already NULL)."""
+    With no prev_sync every linked contact the user ever edited counts: a first
+    sync that stopped part-way, or a backup made before it, leaves linked
+    contacts without a baseline (CL-0327). Their `since` is NULL, so the newer
+    of the two edits wins."""
     return db.execute(
         'SELECT c.id, c.google_id, '
         '       CASE WHEN p.contact_id IS NULL THEN :prev ELSE p.since END AS since '
@@ -620,7 +620,7 @@ def get_dirty_linked(db: sqlite3.Connection, prev_sync: str | None) -> list[sqli
         'LEFT JOIN sync_pending p ON p.contact_id = c.id '
         'WHERE c.google_id IS NOT NULL '
         '  AND (p.contact_id IS NOT NULL '
-        '       OR (:prev IS NOT NULL AND e.edited_at >= :prev))',
+        "       OR e.edited_at >= COALESCE(:prev, ''))",
         {'prev': prev_sync},
     ).fetchall()
 
@@ -1362,6 +1362,35 @@ def create_contact(
     return contact_id
 
 
+def _keep_replaced_values(
+    db: sqlite3.Connection, contact_id: int, new: dict[str, str | None]
+) -> None:
+    """Record each value of a contact at Google that this edit replaces or removes
+    (CL-0328). Runs before the edit, inside its transaction. A contact being sent
+    to Google for the first time counts: it is linked when the answer comes."""
+    old = db.execute(
+        'SELECT email, phone, notes FROM contacts WHERE id = :id AND (google_id IS NOT NULL '
+        'OR EXISTS (SELECT 1 FROM creates_sent WHERE contact_id = :id))',
+        {'id': contact_id}).fetchone()
+    if old is None:
+        return
+    db.executemany(
+        'INSERT OR IGNORE INTO replaced_values (contact_id, field, value) VALUES (?, ?, ?)',
+        [(contact_id, field, old[field]) for field, value in new.items()
+         if old[field] and old[field] != value])
+
+
+def get_replaced_values(db: sqlite3.Connection, contact_id: int) -> list[tuple[str, str]]:
+    """(field, value) for each value recorded by _keep_replaced_values."""
+    return [(r['field'], r['value']) for r in db.execute(
+        'SELECT field, value FROM replaced_values WHERE contact_id = ?', [contact_id])]
+
+
+def forget_replaced_values(db: sqlite3.Connection, contact_id: int) -> None:
+    """Google's copy has come in, so nothing here is newer. Caller commits."""
+    db.execute('DELETE FROM replaced_values WHERE contact_id = ?', [contact_id])
+
+
 def _write_contact(
     db: sqlite3.Connection,
     contact_id: int,
@@ -1388,6 +1417,7 @@ def _write_contact(
     ).fetchall()
     _validate_field_lengths(name, email, phone, notes, stored)
     _validate_custom_field_names(custom_fields, held_values(db, ids))
+    _keep_replaced_values(db, contact_id, {'email': email, 'phone': phone, 'notes': notes})
 
     db.execute(
         """UPDATE contacts
@@ -1646,11 +1676,13 @@ def import_contact(
     db: sqlite3.Connection,
     fields: dict,
     custom_fields: list[tuple[str, str]] | None = None,
+    last_id: int | None = None,
 ) -> tuple[int, str, int]:
     """Create a contact, or additively update an existing match, from one parsed
-    import row. Matches an existing contact by email (case-insensitive), or by
-    name when the row has no email; on a match, fills only a blank phone or
-    notes and adds only not-yet-present custom-field names — never overwrites
+    import row. `last_id` is the newest contact it may match: one added by the
+    same import is another person (CL-0330). Matches an existing contact by email
+    (case-insensitive), or by name when the row has no email; on a match, fills
+    only a blank phone or notes and adds only not-yet-present custom-field names — never overwrites
     (import-merge spec INV-1). Returns (contact_id, 'created' | 'updated', dropped), where dropped
     counts the new custom fields past MAX_CUSTOM_FIELDS. Takes a parsed dict
     because the importer builds fields dynamically from the column mapping.
@@ -1673,7 +1705,7 @@ def import_contact(
     # (CL-0291).
     db.execute('SAVEPOINT import_row')
     try:
-        match_id = _find_import_match(db, email, name)
+        match_id = _find_import_match(db, email, name, phone, last_id)
         if match_id is None:
             kept = custom_fields[:MAX_CUSTOM_FIELDS]
             _validate_custom_field_names(kept)
@@ -1691,30 +1723,32 @@ def import_contact(
 
 
 def _find_import_match(
-    db: sqlite3.Connection, email: str | None, name: str
+    db: sqlite3.Connection, email: str | None, name: str,
+    phone: str | None = None, last_id: int | None = None,
 ) -> int | None:
-    """The id import_contact merges into: the first contact with this email
-    (case-insensitive) or, for a row with no email, the first with this name;
-    else None. A row whose email matches nobody is a new person even when the
+    """The id import_contact merges into: a contact with this email
+    (case-insensitive) or, for a row with no email, one with this name; else
+    None. Of several, one that also has this name, then this phone, then the
+    lowest id. A row whose email matches nobody is a new person even when the
     name is taken (CL-0145)."""
     if email:
-        row = db.execute(
-            "SELECT id FROM contacts "
-            "WHERE email IS NOT NULL AND email != '' AND LOWER(email) = LOWER(?) "
-            "ORDER BY id LIMIT 1",
-            [email],
-        ).fetchone()
-        if row:
-            return row['id']
+        same = "c.email != '' AND LOWER(c.email) = LOWER(:email)"
     elif name:
-        row = db.execute(
-            'SELECT contact_id FROM contact_lookup WHERE name_key = ? '
-            'ORDER BY contact_id LIMIT 1',
-            [fold_key(name)],
-        ).fetchone()
-        if row:
-            return row['contact_id']
-    return None
+        same = 'l.name_key = :name_key'
+    else:
+        return None
+    row = db.execute(
+        'SELECT c.id FROM contacts c LEFT JOIN contact_lookup l ON l.contact_id = c.id '
+        f'WHERE {same} AND (:last_id IS NULL OR c.id <= :last_id) '
+        'ORDER BY l.name_key IS :name_key DESC, c.phone IS :phone DESC, c.id LIMIT 1',
+        {'email': email, 'name_key': fold_key(name), 'phone': phone, 'last_id': last_id},
+    ).fetchone()
+    return row['id'] if row else None
+
+
+def last_contact_id(db: sqlite3.Connection) -> int:
+    """The newest contact's id, or 0. Ids only go up."""
+    return db.execute('SELECT COALESCE(MAX(id), 0) FROM contacts').fetchone()[0]
 
 
 def _insert_imported(

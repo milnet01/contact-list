@@ -125,6 +125,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A birthday typed in words is no longer deleted by a sync.** (CL-0326)
+  Google cannot hold a birthday such as "5 May 1980", and the second sync
+  removed it here too.
+
+- **Edits are safe after a first sync that was cut off.** (CL-0327)
+  The next sync used to replace them with Google's copy. The newer of the two
+  is now kept.
+
+- **A number just added on Google is no longer removed there.** (CL-0328)
+  If you edited the same contact here before the next sync, its new phone,
+  email or note vanished from Google.
+
+- **People who share an email address stay apart when imported.** (CL-0330)
+  The second person in the file was added to the first, and their phone and
+  notes were dropped. The same happened to two people with the same name.
+
 - **Contact cards have an outline on all four sides.** (CL-0106)
   In card view and in a narrow window, the left edge had no line until you
   pointed at the card.

@@ -312,6 +312,21 @@ def test_refused_restore_changes_nothing(app, db, folder, two, tmp_path, monkeyp
     assert not os.path.exists(os.path.join(folder, 'restoring'))
 
 
+@pytest.mark.parametrize('data', [b'', b'not a picture', RED + b'x' * photos.MAX_PHOTO_BYTES],
+                         ids=['empty', 'damaged', 'too large'])
+def test_a_damaged_photo_does_not_spoil_the_backup(app, db, folder, two, data):
+    """CL-0329: the backup used to be made, and then refused."""
+    whole = _contact(app, db, 'Cas', BLUE)
+    Path(app.config['PHOTOS_DIR'], f'{two[0]}.png').write_bytes(data)
+    name = _back_up(app)
+    with zipfile.ZipFile(os.path.join(folder, name)) as archive:
+        assert [n for n in archive.namelist() if n.startswith('photos/')] == [
+            f'photos/{whole}.jpg']
+    models.update_contact(db, two[1], 'individual', 'Edited since')
+    backup.restore(app.config, db, name)
+    assert models.get_contact(db, two[1])['name'] != 'Edited since'
+
+
 def test_older_backup_is_migrated(app, db, folder, tmp_path):
     """INV-8."""
     _contact(app, db, 'Now')

@@ -45,6 +45,7 @@ from models import (
     get_import_profile,
     import_contact,
     import_transaction,
+    last_contact_id,
     sanitize_field_name,
     save_import_profile,
     unix_lines,
@@ -79,13 +80,13 @@ def export() -> ResponseReturnValue:
             buf.truncate()
             return chunk
 
-        writer.writerow(['Name', 'Type', 'Email', 'Phone', 'Notes', 'Tags', 'Created', 'Updated'])
+        writer.writerow(['Name', 'Type', 'Email', 'Phone', 'Notes', 'Created', 'Updated', 'Tags'])
         yield take()
         for c in export_contacts(get_db(), filters):
             writer.writerow([
                 _csv_safe(c['name']), _csv_safe(c['type']), _csv_safe(c['email']),
-                _csv_safe(c['phone']), _csv_safe(c['notes']), _csv_safe(c['tags']),
-                c['created_at'], c['updated_at'],
+                _csv_safe(c['phone']), _csv_safe(c['notes']),
+                c['created_at'], c['updated_at'], _csv_safe(c['tags']),
             ])
             yield take()
 
@@ -202,15 +203,18 @@ def _import_rows(
     the caller adds the rows it dropped before this point.
     """
     created = updated = refused = 0
+    last_id: int | None = None
     updated_names: list[str] = []
     warnings: list[str] = []
     for batch in itertools.batched(rows, _ROWS_PER_SAVE):
         with import_transaction(db):
+            if last_id is None:     # read under the lock, so a second import sees this one
+                last_id = last_contact_id(db)
             for fields, cfs in batch:
                 name = fields['name'] or '(unnamed)'
                 fields, cfs, moved = _check_email_phone(fields, cfs)
                 try:
-                    cid, action, dropped = import_contact(db, fields, cfs)
+                    cid, action, dropped = import_contact(db, fields, cfs, last_id)
                 except ValueError as exc:
                     refused += 1
                     warnings.append(f'{name[:40]}: {exc}')

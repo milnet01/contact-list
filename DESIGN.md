@@ -360,6 +360,19 @@ CREATE TABLE creates_sent (
 );
 ```
 
+`replaced_values` (CL-0328) holds each email, phone and note the user has replaced
+on a contact at Google since Google's copy last came in. Only such a value is ever
+removed there. The rule is in the same spec, §6.1.
+
+```sql
+CREATE TABLE replaced_values (
+    contact_id  INTEGER NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+    field       TEXT NOT NULL CHECK(field IN ('email', 'phone', 'notes')),
+    value       TEXT NOT NULL,
+    PRIMARY KEY (contact_id, field, value)
+);
+```
+
 ### 4.4 `contact_edits` Table (CL-0033)
 
 ```sql

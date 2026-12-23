@@ -18,8 +18,8 @@ A release that breaks any of these is a MAJOR bump.
 - **Exported files.** A vCard exported by an earlier 1.x release imports with
   nothing lost (the import/export spec's INV-2, held across versions). A CSV
   export's `Name, Type, Email, Phone, Notes` import back into those fields. The
-  CSV columns — `Name, Type, Email, Phone, Notes, Created, Updated`, in that
-  order — are what other tools read.
+  CSV columns — `Name, Type, Email, Phone, Notes, Created, Updated, Tags`,
+  in that order — are what other tools read.
 - **Environment variables.** `SECRET_KEY`, `CONTACT_LIST_DB`,
   `CONTACT_LIST_PORT`, `PORT` and `LWSM_MANAGED` keep their names and meaning.
   Narrowing the values one accepts is breaking; accepting more is not.

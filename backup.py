@@ -240,10 +240,15 @@ def _is_sound(db: sqlite3.Connection) -> bool:
             and db.execute('PRAGMA foreign_key_check').fetchone() is None)
 
 
+def _is_photo(data: bytes, ext: str) -> bool:
+    return len(data) <= photos.MAX_PHOTO_BYTES and photos.detect_image_ext(data) == ext
+
+
 def _add_photos(config: Mapping[str, Any], archive: zipfile.ZipFile,
                 copy: sqlite3.Connection, *, strict: bool) -> int:
     """Add the photos the copied database names. Returns how many. One that cannot
-    be read is left out, unless `strict`: a restore would delete the only copy."""
+    be read is left out, unless `strict`: a restore would delete the only copy.
+    A damaged one is always left out: _unpack would refuse the whole backup."""
     added = 0
     for row in models.stored_photos(copy):
         try:
@@ -255,6 +260,10 @@ def _add_photos(config: Mapping[str, Any], archive: zipfile.ZipFile,
                                   'have now could not be saved first.') from exc
             log.warning('Left the photo of contact %s out of the backup',
                         row['contact_id'], exc_info=True)
+            continue
+        if not _is_photo(data, row['ext']):
+            log.warning('The photo of contact %s is damaged, so it was left out of the backup',
+                        row['contact_id'])
             continue
         # Already compressed, so stored as it is.
         archive.writestr(f'photos/{row["contact_id"]}.{row["ext"]}', data, zipfile.ZIP_STORED)
@@ -372,7 +381,7 @@ def _unpack(config: Mapping[str, Any], source: str, work: str) -> None:
         os.mkdir(os.path.join(work, 'photos'), 0o700)
         for entry in pictures:
             data = archive.read(entry)
-            if photos.detect_image_ext(data) != entry.filename.rpartition('.')[2]:
+            if not _is_photo(data, entry.filename.rpartition('.')[2]):
                 raise BackupError(DAMAGED)
             with os.fdopen(_create_private(os.path.join(work, entry.filename)), 'wb') as out:
                 out.write(data)

@@ -466,18 +466,25 @@ class TestFinalise:
         _assert_baseline_advanced(db)
 
 
-class TestFirstSyncNoUpdates:
-    def test_null_prev_sync_pushes_creates_only(self, app, db, monkeypatch):
-        # Never synced (no sync_state): a linked+edited contact is NOT push-updated
-        # (nothing has diverged from a baseline yet); local-only IS created.
-        linked = models.create_contact(db, 'individual', 'Prelinked', 'p@x.com')
+class TestNoBaseline:
+    """CL-0327: linked contacts and no last sync, as after a first sync that
+    stopped part-way. The newer of the two edits is kept."""
+
+    @pytest.mark.parametrize(('edited', 'name'), [
+        ('2025-01-01T00:00:00Z', 'Edited here'), ('2015-01-01T00:00:00Z', 'From Google'),
+    ])
+    def test_the_newer_edit_wins(self, app, db, monkeypatch, edited, name):
+        linked = models.create_contact(db, 'individual', 'Edited here')
         _link(db, linked, 'people/pre')
-        _make_dirty_edit(db, linked)
+        _make_dirty_edit(db, linked, edited)
         models.create_contact(db, 'individual', 'Fresh Local')
-        service = _FakeService()
+        person = _person('people/pre', '2020-01-01T00:00:00Z', 'From Google')
+        service = _FakeService(
+            pull_pages=[{'connections': [person], 'nextSyncToken': 'T'}],
+            get_responses={'people/pre': person})
         result = _run_sync(app, db, service, monkeypatch)
-        assert result.updated == 0 and result.conflicts_local == 0
-        assert service.updated == []
+        assert models.get_contact(db, linked)['name'] == name
+        assert len(service.updated) == (name == 'Edited here')
         assert result.created == 1  # only the local-only contact
 
 
@@ -585,8 +592,8 @@ class TestFieldClear:
     def _cleared_phone(self, db, google_phones):
         cid = models.create_contact(
             db, 'individual', 'Clara', phone='+1 202-555-0100')
-        models.update_contact(db, cid, 'individual', 'Clara', phone=None)
         _link(db, cid, 'people/clara')
+        models.update_contact(db, cid, 'individual', 'Clara', phone=None)
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
         _make_dirty_edit(db, cid)
         return _FakeService(get_responses={'people/clara': {
@@ -600,7 +607,7 @@ class TestFieldClear:
         self, app, db, monkeypatch
     ):
         service = self._cleared_phone(
-            db, [{'value': 'OLD-PRIMARY'}, {'value': 'SECOND-KEEP'}])
+            db, [{'value': '(202) 555-0100'}, {'value': 'SECOND-KEEP'}])
         _run_sync(app, db, service, monkeypatch)
         _res, fields, body = service.updated[0]
         assert 'phoneNumbers' in fields, 'a cleared field must be listed, or Google never hears it'
@@ -609,11 +616,52 @@ class TestFieldClear:
     def test_clearing_the_only_phone_sends_an_empty_list(
         self, app, db, monkeypatch
     ):
-        service = self._cleared_phone(db, [{'value': 'OLD-PRIMARY'}])
+        service = self._cleared_phone(db, [{'value': '(202) 555-0100'}])
         _run_sync(app, db, service, monkeypatch)
         _res, fields, body = service.updated[0]
         assert 'phoneNumbers' in fields
         assert body['phoneNumbers'] == []
+
+    def test_a_number_just_added_on_google_is_kept(self, app, db, monkeypatch):
+        # CL-0328: empty here only because the pull skips a contact edited here.
+        service = self._cleared_phone(db, [{'value': '+1 202-555-0199'}])
+        _run_sync(app, db, service, monkeypatch)
+        _res, fields, _body = service.updated[0]
+        assert 'phoneNumbers' not in fields
+
+    @pytest.mark.parametrize('field', ['email', 'phone', 'notes'])
+    def test_a_value_changed_and_then_cleared_is_cleared(self, app, db, monkeypatch, field):
+        google = {'email': 'emailAddresses', 'phone': 'phoneNumbers', 'notes': 'biographies'}
+        old = {'email': 'a@x.com', 'phone': '+1 202-555-0100', 'notes': 'one\ntwo'}[field]
+        new = {'email': 'b@x.com', 'phone': '+1 202-555-0111', 'notes': 'three'}[field]
+        cid = models.create_contact(db, 'individual', 'Clara', **{field: old})
+        _link(db, cid, 'people/clara')
+        models.update_contact(db, cid, 'individual', 'Clara', **{field: new})
+        models.update_contact(db, cid, 'individual', 'Clara')
+        _set_prev_sync(db, '2020-01-01T00:00:00Z')
+        _make_dirty_edit(db, cid)
+        person = _person('people/clara', '2019-06-01T00:00:00Z', 'Clara')
+        person[google[field]] = [{'value': old}]
+        service = _FakeService(get_responses={'people/clara': person})
+        _run_sync(app, db, service, monkeypatch)
+        assert service.updated[0][2][google[field]] == []
+
+    def test_a_value_google_brought_back_later_is_kept(self, app, db, monkeypatch):
+        # What was replaced here is forgotten once Google's copy has come in.
+        cid = models.create_contact(db, 'individual', 'Clara', phone='+1 202-555-0100')
+        _link(db, cid, 'people/clara')
+        models.update_contact(db, cid, 'individual', 'Clara')
+        db.execute("UPDATE contact_edits SET edited_at = '2019-01-01T00:00:00Z'")
+        _set_prev_sync(db, '2020-01-01T00:00:00Z')
+        _run_sync(app, db, _FakeService(pull_pages=[{'connections': [
+            _person('people/clara', '2020-02-01T00:00:00Z', 'Clara')],
+            'nextSyncToken': 'T'}]), monkeypatch)
+        _make_dirty_edit(db, cid)
+        person = _person('people/clara', '2020-03-01T00:00:00Z', 'Clara')
+        person['phoneNumbers'] = [{'value': '+1 202-555-0100'}]
+        service = _FakeService(get_responses={'people/clara': person})
+        _run_sync(app, db, service, monkeypatch)
+        assert 'phoneNumbers' not in service.updated[0][1]
 
     def test_a_field_empty_on_both_sides_is_omitted(self, app, db, monkeypatch):
         # Nothing to clear. Listing it would write an empty list over an empty
@@ -666,6 +714,36 @@ class TestFieldClear:
         assert 'birthdays' not in body
 
 
+class TestABirthdayGoogleCannotHold:
+    """CL-0326."""
+
+    @pytest.mark.parametrize(('here', 'google', 'after'), [
+        ('5 May 1980', None, '5 May 1980'),
+        ('1990-02-30', None, '1990-02-30'),
+        ('5 May 1980', {'month': 6, 'day': 7}, '06-07'),
+        ('1980-05-05', None, None),     # removed on Google
+    ])
+    def test_it_stays_until_google_has_one(self, app, db, monkeypatch, here, google, after):
+        cid = models.create_contact(db, 'individual', 'Bea', custom_fields=[('Birthday', here)])
+        _link(db, cid, 'people/bea')
+        _make_dirty_edit(db, cid, when='2019-01-01T00:00:00Z')  # before the last sync
+        _set_prev_sync(db, '2020-01-01T00:00:00Z')
+        person = _person('people/bea', '2099-01-01T00:00:00Z', 'Bea')
+        if google:
+            person['birthdays'] = [{'date': google}]
+        _run_sync(app, db, _FakeService(
+            pull_pages=[{'connections': [person], 'nextSyncToken': 'T'}]), monkeypatch)
+        fields = [r['field_value'] for r in models.get_custom_fields(db, cid)]
+        assert fields == ([after] if after else [])
+
+    @pytest.mark.parametrize(('value', 'date'), [
+        ('1990-02-30', None), ('13-40', None), ('02-29', {'month': 2, 'day': 29}),
+        ('2023-02-29', None), ('0000-01-01', None),
+    ])
+    def test_a_day_that_does_not_exist_is_not_sent(self, value, date):
+        assert google_sync._birthday_to_google_date(value) == date
+
+
 class TestPullReplacesDifferentlyCasedLocalFields:
     """The pull owns the birthday, address and organization custom fields, and
     the push already reads them case-insensitively (CL-0113)."""
@@ -674,7 +752,8 @@ class TestPullReplacesDifferentlyCasedLocalFields:
         cid = models.create_contact(
             db, 'individual', 'Bea', custom_fields=[('Birthday', '1980-01-01')])
         _link(db, cid, 'people/bea')
-        _make_dirty_edit(db, cid, when='2019-01-01T00:00:00Z')  # not during the sync
+        _make_dirty_edit(db, cid, when='2019-01-01T00:00:00Z')  # before the last sync
+        _set_prev_sync(db, '2020-01-01T00:00:00Z')
         pull = [{'connections': [{
             'resourceName': 'people/bea',
             'names': [{'displayName': 'Bea'}],

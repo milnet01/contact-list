@@ -94,6 +94,7 @@ column's default.
 | `contact_lookup` | Derived; written by `sync_lookup`. |
 | `creates_sent` | Put back while the contact is still unlinked (§4.5). |
 | `sync_pending`, `sync_no_time` | Not kept. Restore sets its own mark (§4.5). |
+| `replaced_values` | Not kept. An email, phone or note cleared here just before the delete comes back from Google (CL-0328). |
 
 **The photo and its thumbnail stay where they are**, as `<id>.<ext>` and
 `<id>_thumb.<ext>`. No other contact can take that id, so nothing overwrites them,

@@ -304,8 +304,9 @@ class TestAContactGoogleRenamed:
         row = models.get_contact(db, lee)
         assert (row['name'], row['google_id']) == ('lee edited', 'people/lee2')
         assert service.updated == []
-        assert [(r['id'], r['since']) for r in models.get_dirty_linked(db, None)] == [
-            (lee, LONG_AGO)]
+        # Nothing was edited after 2099, so only the contact left pending is listed.
+        pending = models.get_dirty_linked(db, '2099-01-01T00:00:00Z')
+        assert [(r['id'], r['since']) for r in pending] == [(lee, LONG_AGO)]
 
     @pytest.mark.parametrize('token', ['OLD', None], ids=['changes', 'full list'])
     def test_nothing_moves_when_both_names_are_already_here(

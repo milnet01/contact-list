@@ -14,7 +14,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from http.client import HTTPMessage
 from typing import IO, Any
@@ -694,7 +694,7 @@ def _merge_primary(existing: list | None, value: str | dict, key: str) -> list:
 
 
 def _clearable_entries(
-    existing: list | None, value: str | None, key: str
+    existing: list | None, value: str | None, key: str, cleared: bool
 ) -> list | None:
     """Entries to send for one CLEARABLE managed field (§6.1, INV-8).
 
@@ -702,28 +702,52 @@ def _clearable_entries(
     is a clear: entry 0 is removed and the rest returned, so Google's secondary
     entries survive -- INV-2 forbids removing a value the app does not manage,
     and entry 0 is precisely the one it does. None means write nothing: empty on
-    both sides, so there is nothing to clear and listing the field would write
-    an empty list over an empty list.
+    both sides, or empty here only because Google's value has not been brought in
+    yet (not `cleared`, CL-0328).
 
-    Only email, phone and notes use this. _upsert_person takes those three from
-    Google's entry 0 unconditionally, so empty-locally with a value on Google
-    can only mean the user cleared it. For the other managed fields it cannot:
-    a name is never empty (the form rejects it), and a birthday or address is
-    dropped by the import on a partial date or a missing formattedValue, so
-    their emptiness says nothing about what the user did.
+    Only email, phone and notes use this. A name is never empty (the form
+    rejects it), and a birthday or address is dropped by the import on a partial
+    date or a missing formattedValue, so their emptiness says nothing about what
+    the user did.
     """
     if value:
         return _merge_primary(existing, value, key)
-    entries = [dict(e) for e in (existing or [])]
-    return entries[1:] if entries else None
+    return [dict(e) for e in existing[1:]] if existing and cleared else None
+
+
+# The clearable fields (§6.1): the contacts column and Google's name for it.
+_CLEARABLE = {'email': 'emailAddresses', 'phone': 'phoneNumbers', 'notes': 'biographies'}
+
+
+def _cleared_here(
+    db: sqlite3.Connection, contact_id: int, person: dict, region: str
+) -> set[str]:
+    """The clearable columns whose value on Google is one the user has replaced or
+    removed here since Google's copy last came in (§6.1, CL-0328)."""
+    def same(column: str, a: str, b: str) -> bool:
+        if column == 'phone':
+            a, b = (phoneutil.format_phone(v, region) for v in (a, b))
+        return models.unix_lines(a).strip() == models.unix_lines(b).strip()
+
+    cleared = set()
+    for column, value in models.get_replaced_values(db, contact_id):
+        entries = person.get(_CLEARABLE[column])
+        if entries and same(column, entries[0].get('value') or '', value):
+            cleared.add(column)
+    return cleared
 
 
 def _birthday_to_google_date(value: str) -> dict | None:
-    """'YYYY-MM-DD' or 'MM-DD' -> a People API date {year?, month, day}."""
+    """'YYYY-MM-DD' or 'MM-DD' -> a People API date {year?, month, day}. None for
+    anything else, and for a day that does not exist: Google would refuse it."""
     match = models._BIRTHDAY_RE.match((value or '').strip())
     if not match:
         return None
     year, month, day = match.group(1), int(match.group(2)), int(match.group(3))
+    try:
+        datetime.date(int(year) if year else 2000, month, day)  # 2000 has a 29 February
+    except ValueError:
+        return None
     date = {'month': month, 'day': day}
     if year:
         date['year'] = int(year)
@@ -731,11 +755,13 @@ def _birthday_to_google_date(value: str) -> dict | None:
 
 
 def _person_body_for_push(
-    contact: sqlite3.Row, custom_fields: list, existing: dict | None
+    contact: sqlite3.Row, custom_fields: list, existing: dict | None,
+    cleared: Collection[str] = (),
 ) -> tuple[dict, list[str]]:
     """Build a People API person body + the list of personFields being written,
     from a local contact. `existing` is the live Google person (update, to preserve
-    multi-values) or None (create). Only managed fields are ever written."""
+    multi-values) or None (create). `cleared` names the columns the user emptied
+    (_cleared_here). Only managed fields are ever written."""
     existing = existing or {}
     body: dict = {}
     fields: list[str] = []
@@ -751,13 +777,9 @@ def _person_body_for_push(
     # The three clearable fields (§6.1, INV-8). Clearing one locally pushes the
     # removal of Google's entry 0 rather than omitting the field -- omitting it
     # is what let Google keep the old value and put it back (CL-0064).
-    for local_value, field_name in (
-        (contact['email'], 'emailAddresses'),
-        (contact['phone'], 'phoneNumbers'),
-        (contact['notes'], 'biographies'),
-    ):
+    for column, field_name in _CLEARABLE.items():
         entries = _clearable_entries(
-            existing.get(field_name), local_value, 'value')
+            existing.get(field_name), contact[column], 'value', column in cleared)
         if entries is not None:
             body[field_name] = entries
             fields.append(field_name)
@@ -1150,7 +1172,8 @@ def _resolve_update(
         result.conflicts_google += 1
         return None
     cfs = models.get_custom_fields(db, contact_id)
-    body, fields = _person_body_for_push(contact, cfs, person)
+    body, fields = _person_body_for_push(
+        contact, cfs, person, _cleared_here(db, contact_id, person, region))
     if not fields:
         models.clear_sync_pending(db, contact_id)
         db.commit()
@@ -1480,6 +1503,7 @@ def _upsert_person(
     contact_type = models.classify_contact_type(org_name, has_personal_name)
     bios = person.get('biographies', [])
     notes = bios[0].get('value') if bios else None
+    cf = _google_fields(person, org_name)
 
     existing = db.execute(
         'SELECT id, type FROM contacts WHERE google_id = ?', [google_id]
@@ -1504,11 +1528,8 @@ def _upsert_person(
                WHERE id=?""",
             [contact_type, name, email, phone, notes, etag, contact_id],
         )
-        marks = ','.join('?' * len(models.STANDARD_CUSTOM_FIELDS))
-        db.execute(
-            f'DELETE FROM custom_fields WHERE contact_id = ? AND LOWER(field_name) IN ({marks})',
-            [contact_id, *models.STANDARD_CUSTOM_FIELDS],
-        )
+        _drop_google_fields(db, contact_id, {field for field, _value in cf})
+        models.forget_replaced_values(db, contact_id)
     elif google_id in not_added:
         return None
     else:
@@ -1526,7 +1547,14 @@ def _upsert_person(
     # counts and invisible to duplicate detection.
     models.sync_lookup(db, contact_id, name, phone)
 
-    # Custom fields from Google data
+    if cf:
+        models.insert_custom_fields(db, contact_id, cf)
+
+    return contact_id
+
+
+def _google_fields(person: dict, org_name: str) -> list[tuple[str, str]]:
+    """The custom fields Google's copy gives a contact."""
     cf: list[tuple[str, str]] = []
 
     birthdays = person.get('birthdays', [])
@@ -1549,8 +1577,19 @@ def _upsert_person(
 
     if org_name:
         cf.append(('organization', org_name))
+    return cf
 
-    if cf:
-        models.insert_custom_fields(db, contact_id, cf)
 
-    return contact_id
+def _drop_google_fields(db: sqlite3.Connection, contact_id: int, replaced: set[str]) -> None:
+    """Remove the fields Google holds, before its values go in. A birthday that
+    could never be sent, such as "5 May 1980", stays unless Google has one: its
+    absence there says nothing about what the user did (CL-0326)."""
+    for row in db.execute(
+            'SELECT id, LOWER(field_name) AS field, field_value FROM custom_fields '
+            'WHERE contact_id = ?', [contact_id]).fetchall():
+        if row['field'] not in models.STANDARD_CUSTOM_FIELDS:
+            continue
+        if (row['field'] == 'birthday' and 'birthday' not in replaced
+                and _birthday_to_google_date(row['field_value']) is None):
+            continue
+        db.execute('DELETE FROM custom_fields WHERE id = ?', [row['id']])

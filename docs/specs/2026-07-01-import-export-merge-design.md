@@ -134,21 +134,21 @@ select before importing.
 
 ### 2.5 Duplicate handling — additive update
 
-For each parsed row, resolve a **match** against existing contacts:
+For each parsed row, resolve a **match** against the contacts that were there
+before this import. Two rows of one file are two people, even when they share an
+email or a name (CL-0330).
 
-1. If the row has a non-empty mapped email:
-   `SELECT id FROM contacts WHERE email IS NOT NULL AND email != '' AND
-   LOWER(email) = LOWER(?) ORDER BY id LIMIT 1`
-   — reuses the `email IS NOT NULL AND email != ''` non-empty guard from
-   `models.find_all_duplicates` with a case-insensitive
-   `LOWER(email) = LOWER(?)` compare; `ORDER BY id LIMIT 1` makes the winner
-   deterministic since `contacts.email` is not unique.
+1. If the row has a non-empty mapped email: a contact with that email, compared
+   case-insensitively.
 2. Only when the row has no email (none mapped, blank, or moved by the check
    below), on the mapped name — a row whose email matches nobody is a new
    contact, even when its name is taken (CL-0145):
-   the first contact by id with the same `contact_lookup.name_key`, the key
+   a contact with the same `contact_lookup.name_key`, the key
    `models.find_duplicates` compares too, so accented names match in any case
    (CL-0156).
+
+Of several matches, one with the row's name wins, then one with its phone, then
+the lowest id.
 
 - **No match** → create a new contact.
 - **Match** → **additive update only**: set phone or notes on the existing
@@ -250,7 +250,7 @@ maintained.
     `N` required in 3.0) + `ORG:<name>`.
   - `EMAIL:<email>`, `TEL:<phone>`, `NOTE:<notes>` when present.
   - `CATEGORIES:<tag>,<tag>` when the contact has tags (CL-0302). The CSV export
-    puts them in one `Tags` column, joined with `, `; a tag never holds a comma.
+    puts them in one `Tags` column, the last one, joined with `, `; a tag never holds a comma.
   - **Three custom fields map to standard properties (CL-0075)**, matched by
     name case-insensitively — the same three Google sync maps (DESIGN §8.2):
     - `birthday` → `BDAY:YYYY-MM-DD`, or `BDAY:--MM-DD` with no year — only when
@@ -533,3 +533,4 @@ questions the current gate asks.
 | impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0220 amendment to §2.7: rows are saved in batches, each batch one transaction. No invariant added or withdrawn. |
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0302 amendment: tags in both formats (§2.2, §2.5, §3.1, §3.2, §10), and INV-2 now covers them. |
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0304 amendment to §1.1 and §3.1: exports follow the list filters, and one contact downloads alone. No invariant added or withdrawn. |
+| impl | 2026-12-24 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0330 and CL-0332 amendments to §2.5 and §3.1: rows of one file never match each other, the closest of several matches wins, and `Tags` is the last CSV column. No invariant added or withdrawn. |

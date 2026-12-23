@@ -312,12 +312,10 @@ SELECT last_synced_at FROM sync_state WHERE id = 1;          -- prev_sync (may b
 -- linked contacts the USER edited since prev_sync, plus those a sync left
 -- pending (§9) -> candidates for push-update. `since` is the baseline the edit
 -- dates from: the pending row's own, else prev_sync (§7 compares against it).
--- A NULL prev_sync (never synced) yields ZERO dirty_linked: with nothing pulled
--- there are no linked contacts, and so no pending rows, and the first sync only
--- creates local-only rows (matching the §5 Step 0 prose). A NULL edited_at
--- never matches. The `:prev_sync IS NOT NULL` guard is the canonical source of
--- the "dirty_linked is empty on a never-synced DB" rule that §5 Step 0 and §7
--- both rely on; it is belt-and-braces over SQLite's 3VL (`x >= NULL` is NULL).
+-- With a NULL prev_sync every linked contact with an edited_at is dirty, with a
+-- NULL `since`. A first sync that stopped part-way, or a restored backup made
+-- before it, leaves linked contacts without a baseline; the pull would
+-- overwrite their edits (CL-0327). A NULL edited_at never matches.
 -- `>=`, not `>`: an edit saved in the baseline's own second, after the last
 -- sync committed, was never pushed (CL-0124).
 SELECT c.id, c.google_id,
@@ -327,7 +325,7 @@ LEFT JOIN contact_edits e ON e.contact_id = c.id
 LEFT JOIN sync_pending p ON p.contact_id = c.id
 WHERE c.google_id IS NOT NULL
   AND (p.contact_id IS NOT NULL
-       OR (:prev_sync IS NOT NULL AND e.edited_at >= :prev_sync));  -- dirty_linked
+       OR e.edited_at >= COALESCE(:prev_sync, ''));  -- dirty_linked
 
 -- every local-only contact -> candidates for push-create (all of them, §2)
 SELECT id FROM contacts WHERE google_id IS NULL;              -- local_only
@@ -338,9 +336,7 @@ Step-2 push works from the local `id`, while Step-1's pull-deferral must match t
 pull's own `google_id` (the pull knows a person only by its `resourceName` /
 `google_id`, never the local `id`). Step 0 therefore also materialises a
 **`dirty_google_ids: frozenset[str]`** (the `google_id`s of `dirty_linked`, an
-immutable snapshot) for the deferral (§5 Step 1). `NULL prev_sync` (never synced) means the first-ever sync
-only *creates* local-only contacts and imports; it does not push-update (nothing
-has diverged from a Google baseline yet), which is correct. Data-access helpers to
+immutable snapshot) for the deferral (§5 Step 1). Data-access helpers to
 fetch these sets and to read/format a contact's `edited_at` live in `models.py`
 (§12).
 
@@ -356,9 +352,7 @@ compute the `dirty_linked` + `local_only` id sets **now**, before Step 1 or Step
 runs. `prev_sync` is captured here **specifically because Step 3 overwrites
 `last_synced_at`** — and the dirty sets are computed once here and **never
 recomputed** after Step 3 advances the baseline (recomputing post-Step-3 would find
-zero dirty rows and skip the pushes). On the first-ever sync `prev_sync` is NULL, so
-`dirty_linked` is empty (§4 SQL) — the guarantee §4/§7 rely on holds precisely
-because this snapshot precedes the Step-3 write. The snapshot runs inside
+zero dirty rows and skip the pushes). The snapshot runs inside
 `BEGIN IMMEDIATE`, which waits for any edit still being saved, and also records
 `started`, the current second. Every edit stamped before `started` is therefore
 in the snapshot; Step 3 marks the later ones pending (CL-0124).
@@ -650,19 +644,15 @@ delta never returns the contact — so local and Google simply diverge until a
 full re-sync (expired token, §2) re-imports the stale value. Both paths end with
 the cleared value restored; only the timing differs.
 
-**The trigger is "empty locally on a field the app manages for THIS contact",
-not "the user pressed delete".** Nothing in the schema records which fields a
-save cleared: `_write_contact` deletes and re-inserts a contact's custom fields
-wholesale, so a field that was cleared and one that never held a value are
-indistinguishable at push time. That makes the set of clearable fields the whole
-of this rule — push a removal on a field the app never imported a value for and
-the app deletes Google data the user never touched.
+**The trigger is "empty locally, and Google's entry `[0]` is a value the user
+replaced or removed here".** Empty alone is not enough: the pull skips a contact
+edited here, so a value just added on Google is not here yet, and clearing it
+would delete it (CL-0328). `_write_contact` records each email, phone and note
+it replaces on a contact at Google in `replaced_values` (migration 019). The
+record goes when Google's copy next comes in. Phones are compared formatted,
+the rest without outer spaces.
 
-**Clearable — `emailAddresses`, `phoneNumbers`, `biographies`.** The import
-(`_upsert_person`) takes each from entry `[0]`'s `value` unconditionally
-whenever Google holds an entry carrying one, so empty-locally with a value on
-Google can only mean the user cleared it.
-Drop entry `[0]` from the live Google list and send the remainder, listing the
+**Clearable — `emailAddresses`, `phoneNumbers`, `biographies`.** Drop entry `[0]` from the live Google list and send the remainder, listing the
 field in `updatePersonFields`. Entries `[1:]` are preserved and keep their
 order: a list that had one entry becomes empty, a list that had two leaves
 Google holding the former secondary.
@@ -713,8 +703,9 @@ different operation.
 **`createContact`** has no existing values to preserve, so it sends our managed
 fields directly (still only managed fields — never fabricates data). A birthday is
 emitted as a People API `birthdays[].date` `{year?, month, day}`, reversing the
-import parse (`YYYY-MM-DD`/`MM-DD`, CL-0038); a value that doesn't parse is simply
-omitted, never sent malformed.
+import parse (`YYYY-MM-DD`/`MM-DD`, CL-0038); a value that doesn't parse, or names a day that does not exist, is
+omitted, never sent malformed. The pull keeps such a birthday until Google has
+one: Google's copy lacks it because it was never sent (CL-0326).
 
 A helper `_person_body_for_push(local_row, custom_fields, existing_person|None)`
 centralises this mapping so create (existing=None) and update (existing=live get)
@@ -749,9 +740,8 @@ timestamp would mis-order. Parse with an RFC3339-tolerant parser (e.g.
 `datetime.fromisoformat` after normalising a trailing `Z` to `+00:00`, or
 `dateutil`), normalise to UTC, then compare.
 
-`since` is never NULL here: an edited contact requires a non-NULL `prev_sync`
-(§4 SQL), and a pending row copies the non-NULL `since` of the row it was marked
-from, so the comparison always has both operands. The local side
+A NULL `since` means there is no baseline (§4, CL-0327). Google's copy then
+counts as changed, so the newer of the two edits wins. The local side
 uses the honest **`edited_at`** (§4), not `updated_at` — the "newest wins"
 comparison must weigh *your* last edit against Google's last edit, and `updated_at`
 is contaminated by the pull. A `dirty_linked` contact always has an `edited_at`
@@ -1096,7 +1086,8 @@ Test-first (TDD), mocking the Google API client at the external boundary (DESIGN
   propagates to Google. Clearing a managed **field** is not a contact deletion
   and is pushed (§6.1, INV-8).
 - **INV-8** — Clearing `email`, `phone` or `notes` locally removes exactly that
-  field's index-0 entry on Google and leaves entries `[1:]` intact. `names`,
+  field's index-0 entry on Google and leaves entries `[1:]` intact, when that
+  entry is a value the user replaced or removed here (§6.1). `names`,
   `birthdays`, `addresses` and `organizations` are never cleared by a push:
   for those, empty-locally does not imply the user cleared it (§6.1), so a
   removal would delete a value the app never managed — which is INV-2's
@@ -1167,3 +1158,4 @@ older logs use.
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0314 amendment to §5 Step 2 and §13: contacts sent without an answer are linked by the next pull, not created again. No invariant added or withdrawn. |
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0301 amendment to §5 Step 2: connecting to Google no longer clears `creates_sent`, as that spec's §4.6 settled. No invariant added or withdrawn. |
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0300 amendment to §2, §4, §5 Step 1, §8.1 and §13: a contact deleted here or on Google goes to the trash, and one the user deleted is not added back while it is there. INV-4 and INV-9 stand. |
+| impl | 2026-12-24 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0326, CL-0327 and CL-0328 amendments to §4, §5 Step 0, §6, §6.1, §7 and INV-8: a birthday Google cannot hold stays here, edits without a baseline are kept, and only a value the user replaced here is cleared on Google. INV-8 narrowed; no invariant added or withdrawn. |

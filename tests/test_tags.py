@@ -377,6 +377,9 @@ class TestTagsTravelInFiles:
         rows = list(csv.DictReader(
             io.StringIO(client.get('/contacts/export').get_data(as_text=True))))
         assert [r['Tags'] for r in rows] == ['Family, work', '']
+        # Tools read the columns by position, so a new one goes last (CL-0332).
+        assert list(rows[0]) == ['Name', 'Type', 'Email', 'Phone', 'Notes', 'Created',
+                                 'Updated', 'Tags']
 
     def test_csv_tag_cannot_run_as_a_formula(self, client, app):
         with app.app_context():
