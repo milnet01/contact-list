@@ -114,6 +114,12 @@ def get_settings(db: sqlite3.Connection) -> dict[str, str]:
     return result
 
 
+def stored_region(db: sqlite3.Connection) -> str:
+    """The phone region the stored phone keys are derived under."""
+    row = db.execute("SELECT value FROM settings WHERE key = 'phone_region'").fetchone()
+    return row['value'] if row else SETTINGS_DEFAULTS['phone_region']
+
+
 def update_settings(db: sqlite3.Connection, updates: dict[str, str]) -> list[str]:
     """Validate and upsert. Returns human-readable errors; writes nothing on
     any error (all-or-nothing)."""
@@ -137,10 +143,7 @@ def update_settings(db: sqlite3.Connection, updates: dict[str, str]) -> list[str
         # overwrites it, so the rebuild runs on a real change and not on a re-save.
         old_region: str | None = None
         if 'phone_region' in updates:
-            row = db.execute(
-                "SELECT value FROM settings WHERE key = 'phone_region'"
-            ).fetchone()
-            old_region = row['value'] if row else SETTINGS_DEFAULTS['phone_region']
+            old_region = stored_region(db)
 
         for key, value in updates.items():
             db.execute(
@@ -151,7 +154,7 @@ def update_settings(db: sqlite3.Connection, updates: dict[str, str]) -> list[str
 
         if old_region is not None and old_region != updates['phone_region']:
             # Imported here rather than at module scope: models imports this module
-            # for SETTINGS_DEFAULTS, so a top-level import would be circular.
+            # for stored_region, so a top-level import would be circular.
             # Doing it here rather than in the route means every caller of
             # update_settings gets the rebuild, not just the settings form.
             import models

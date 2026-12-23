@@ -5,6 +5,10 @@ from __future__ import annotations
 import vcard
 
 
+def _emit(contacts):
+    return ''.join(vcard.iter_emit(contacts))
+
+
 def _one(text):
     cards = vcard.parse(text)
     assert len(cards) == 1
@@ -13,7 +17,7 @@ def _one(text):
 
 class TestEmit:
     def test_individual_has_fn_and_n(self):
-        out = vcard.emit([{'type': 'individual', 'name': 'Alice Smith',
+        out = _emit([{'type': 'individual', 'name': 'Alice Smith',
                            'email': 'a@b.com', 'phone': '555-1', 'notes': None,
                            'custom_fields': []}])
         assert 'BEGIN:VCARD' in out and 'END:VCARD' in out
@@ -25,7 +29,7 @@ class TestEmit:
         assert 'TEL:555-1' in out
 
     def test_company_has_org(self):
-        out = vcard.emit([{'type': 'company', 'name': 'Acme Inc',
+        out = _emit([{'type': 'company', 'name': 'Acme Inc',
                            'email': None, 'phone': None, 'notes': None,
                            'custom_fields': []}])
         assert 'ORG:Acme Inc' in out
@@ -35,7 +39,7 @@ class TestEmit:
 
     def test_n_splits_at_the_last_word(self):
         def n_line(name: str) -> str:
-            out = vcard.emit([{'type': 'individual', 'name': name, 'email': None,
+            out = _emit([{'type': 'individual', 'name': name, 'email': None,
                                'phone': None, 'notes': None, 'custom_fields': []}])
             return next(ln for ln in out.splitlines() if ln.startswith('N:'))
         assert n_line('Mary Ann  Lee') == 'N:Lee;Mary Ann;;;'
@@ -43,7 +47,7 @@ class TestEmit:
         assert n_line('Jo, Jr; Smith') == 'N:Smith;Jo\\, Jr\\;;;;'
 
     def test_split_name_round_trips_as_an_individual(self):
-        out = vcard.emit([{'type': 'individual', 'name': 'Cher', 'email': None,
+        out = _emit([{'type': 'individual', 'name': 'Cher', 'email': None,
                            'phone': None, 'notes': None,
                            'custom_fields': [('organization', 'Acme')]}])
         card = vcard.parse(out)[0]
@@ -51,7 +55,7 @@ class TestEmit:
         assert card['type'] == 'individual'
 
     def test_custom_field_as_x_cl(self):
-        out = vcard.emit([{'type': 'individual', 'name': 'Bob', 'email': None,
+        out = _emit([{'type': 'individual', 'name': 'Bob', 'email': None,
                            'phone': None, 'notes': None,
                            'custom_fields': [('Work Email', 'w@co.com')]}])
         assert 'X-CL;X-LABEL=Work Email:w@co.com' in out
@@ -63,7 +67,7 @@ class TestRoundTrip:
                     'email': 'c@x.com', 'phone': '555-9',
                     'notes': 'a note',
                     'custom_fields': [('Nickname', 'CJ'), ('City', 'Cape Town')]}
-        card = _one(vcard.emit([original]))
+        card = _one(_emit([original]))
         assert card['name'] == 'Carol Jones'
         assert card['type'] == 'individual'
         assert card['email'] == 'c@x.com'
@@ -77,7 +81,7 @@ class TestRoundTrip:
         original = {'type': 'individual', 'name': 'Dave', 'email': 'd1@x.com',
                     'phone': None, 'notes': None,
                     'custom_fields': [('Email 2', 'd2@x.com')]}
-        card = _one(vcard.emit([original]))
+        card = _one(_emit([original]))
         assert card['email'] == 'd1@x.com'
         assert ('Email 2', 'd2@x.com') in card['custom_fields']
 
@@ -86,7 +90,7 @@ class TestRoundTrip:
                     'email': None, 'phone': None,
                     'notes': 'Hello, world; two\nlines',
                     'custom_fields': []}
-        card = _one(vcard.emit([original]))
+        card = _one(_emit([original]))
         assert card['name'] == 'Semi; Colon'
         assert card['notes'] == 'Hello, world; two\nlines'
 
@@ -162,7 +166,7 @@ class TestCRLFNotesRoundTrip:
     def test_crlf_notes_survive_roundtrip(self):
         original = {'type': 'individual', 'name': 'Rick', 'email': None, 'phone': None,
                     'notes': 'line one\r\nline two\r\nline three', 'custom_fields': []}
-        card = _one(vcard.emit([original]))
+        card = _one(_emit([original]))
         assert card['notes'].split('\n') == ['line one', 'line two', 'line three']
 
     def test_cr_in_notes_cannot_inject_a_second_card(self):
@@ -174,7 +178,7 @@ class TestCRLFNotesRoundTrip:
             'notes': 'x\rEND:VCARD\rBEGIN:VCARD\rVERSION:3.0\rFN:Fake Person\rEND:VCARD',
             'custom_fields': [],
         }
-        cards = vcard.parse(vcard.emit([original]))
+        cards = vcard.parse(_emit([original]))
         assert len(cards) == 1
         assert cards[0]['name'] == 'Evil'
 
@@ -210,29 +214,29 @@ def _lines(out: str) -> list[str]:
 
 class TestStandardPropertyExport:
     def test_birthday_with_year(self):
-        out = vcard.emit([_card(custom_fields=[('birthday', '1990-05-01')])])
+        out = _emit([_card(custom_fields=[('birthday', '1990-05-01')])])
         assert 'BDAY;X-LABEL=birthday:1990-05-01' in _lines(out)
         assert 'X-CL' not in out
 
     def test_yearless_birthday(self):
-        out = vcard.emit([_card(custom_fields=[('Birthday', '05-01')])])
+        out = _emit([_card(custom_fields=[('Birthday', '05-01')])])
         assert 'BDAY;X-LABEL=Birthday:--05-01' in _lines(out)
 
     def test_non_date_birthday_stays_private(self):
-        out = vcard.emit([_card(custom_fields=[('birthday', 'sometime in May')])])
+        out = _emit([_card(custom_fields=[('birthday', 'sometime in May')])])
         assert 'BDAY' not in out
         assert 'X-CL;X-LABEL=birthday:sometime in May' in _lines(out)
 
     def test_address(self):
-        out = vcard.emit([_card(custom_fields=[('address', '1 Main St, Town')])])
+        out = _emit([_card(custom_fields=[('address', '1 Main St, Town')])])
         assert 'ADR;X-LABEL=address:;;1 Main St\\, Town;;;;' in _lines(out)
 
     def test_organization_on_an_individual(self):
-        out = vcard.emit([_card(custom_fields=[('organization', 'Acme')])])
+        out = _emit([_card(custom_fields=[('organization', 'Acme')])])
         assert 'ORG;X-LABEL=organization:Acme' in _lines(out)
 
     def test_company_keeps_organization_private_and_carries_n(self):
-        out = vcard.emit([_card(type='company', name='Acme',
+        out = _emit([_card(type='company', name='Acme',
                                 custom_fields=[('organization', 'Acme Holdings')])])
         lines = _lines(out)
         assert 'N:;;;;' in lines
@@ -243,14 +247,14 @@ class TestStandardPropertyExport:
         # INV-2: every field comes back under its exact name.
         fields = [('Birthday', '1990-05-01'), ('address', '1 Main St; Flat 2, Town'),
                   ('Organization', 'Acme'), ('Nickname', 'P')]
-        card = _one(vcard.emit([_card(custom_fields=fields)]))
+        card = _one(_emit([_card(custom_fields=fields)]))
         assert card['type'] == 'individual'
         assert sorted(card['custom_fields']) == sorted(fields)
 
     def test_company_round_trip(self):
         original = _card(type='company', name='Acme',
                          custom_fields=[('organization', 'Acme Holdings')])
-        card = _one(vcard.emit([original]))
+        card = _one(_emit([original]))
         assert card['type'] == 'company'
         assert card['custom_fields'] == [('organization', 'Acme Holdings')]
 
@@ -289,7 +293,7 @@ class TestStandardPropertyImport:
 class TestFolding:
     def test_long_lines_fold_and_round_trip(self):
         note = 'café ' * 60   # multi-byte characters across every fold point
-        out = vcard.emit([_card(notes=note.strip())])
+        out = _emit([_card(notes=note.strip())])
         for line in _lines(out):
             assert len(line.encode('utf-8')) <= 75, line
         assert any(line.startswith(' ') for line in _lines(out))
@@ -319,3 +323,8 @@ class TestQuotedPrintable:
                     'FN;CHARSET=UTF-8;QUOTED-PRINTABLE:Jos=C3=A9 Garc=C3=ADa\nEND:VCARD\n')
         assert card['name'] == 'José García'
         assert card['type'] == 'individual'
+
+
+def test_a_parameter_is_found_whatever_the_case_of_its_name():
+    """CL-0234: for the caller's key as well as the file's."""
+    assert vcard._param_value(['charset=x'], 'charset') == 'x'

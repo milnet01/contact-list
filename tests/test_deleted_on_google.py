@@ -375,7 +375,7 @@ class TestAContactGoogleRenamed:
         assert _names(db) == ['lee', 'people/ann', 'people/lee2']
 
     def test_the_second_copy_leaves_no_photo_file(self, app, db, monkeypatch):
-        service, lee = self._renamed(db, monkeypatch, None)
+        service, _lee = self._renamed(db, monkeypatch, None)
 
         def store(config, db, contact_id, person):
             if person['resourceName'] == 'people/lee2':

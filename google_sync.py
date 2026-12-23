@@ -1379,13 +1379,9 @@ def _upsert_person(
     phone = phoneutil.format_phone(value, region) if value else value
     orgs = person.get('organizations', [])
     org_name = orgs[0].get('name', '') if orgs else ''
-    # Classify as a company when there's an organization but no personal name.
-    # A record carrying a given/family name is a person (even if they list an
-    # employer); the old exact org==displayName check missed most companies,
-    # which have no personal name at all (CL-0010).
     name_fields = names[0] if names else {}
     has_personal_name = bool(name_fields.get('givenName') or name_fields.get('familyName'))
-    contact_type = 'company' if (org_name and not has_personal_name) else 'individual'
+    contact_type = models.classify_contact_type(org_name, has_personal_name)
     bios = person.get('biographies', [])
     notes = bios[0].get('value') if bios else None
 

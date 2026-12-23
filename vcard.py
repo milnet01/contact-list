@@ -17,7 +17,7 @@ import re
 from collections.abc import Iterable, Iterator
 
 from importer import split_multivalue
-from models import _BIRTHDAY_RE, valid_field_name
+from models import _BIRTHDAY_RE, classify_contact_type, valid_field_name
 
 # The custom fields that travel as standard properties (CL-0075): the same three
 # Google sync maps (DESIGN §8.2), matched by name case-insensitively.
@@ -84,12 +84,6 @@ def _split_structured(value: str) -> list[str]:
     return parts
 
 
-def emit(contacts: Iterable[dict]) -> str:
-    """Serialise contacts to one vCard 3.0 document. Each contact is a dict with
-    keys type, name, email, phone, notes, custom_fields (list of (name, value))."""
-    return ''.join(iter_emit(contacts))
-
-
 def _fold(line: str) -> str:
     """Fold a content line to at most 75 octets per physical line (RFC 6350
     §3.2): CRLF plus one space before each continuation, never splitting a
@@ -131,8 +125,9 @@ def _standard_property(name: str, value: str, contact_type: str | None) -> str |
 
 
 def iter_emit(contacts: Iterable[dict]) -> Iterator[str]:
-    """Yield one serialised vCard per contact, CRLF-terminated, so an export can
-    stream card by card (CL-0067). ``emit`` is these cards joined."""
+    """Yield one serialised vCard 3.0 per contact, CRLF-terminated, so an export can
+    stream card by card (CL-0067). Each contact is a dict with keys type, name,
+    email, phone, notes, custom_fields (list of (name, value))."""
     for c in contacts:
         name = c['name']
         lines = ['BEGIN:VCARD', 'VERSION:3.0', f'FN:{_escape(name)}']
@@ -176,7 +171,9 @@ def _finalize(card: dict) -> dict | None:
         return None
 
     has_personal_name = bool(card['n_given'] or card['n_family'])
-    is_company = card['kind'] == 'org' or (card['org'] and not has_personal_name)
+    # A vCard can also say outright that it is an organization.
+    contact_type = 'company' if card['kind'] == 'org' else classify_contact_type(
+        card['org'], has_personal_name)
 
     email, email_extras = split_multivalue('Email', card['emails'])
     phone, phone_extras = split_multivalue('Phone', card['phones'])
@@ -188,7 +185,7 @@ def _finalize(card: dict) -> dict | None:
         address = _join_structured(card['adr'][1])
         if address:
             standard.append((card['adr'][0], address))
-    if card['org'] and card['org_label'] and not is_company:
+    if card['org'] and card['org_label'] and contact_type != 'company':
         standard.append((card['org_label'], card['org']))
     # A standard property beats an X-CL of the same name, compared as
     # idx_cf_unique compares them, so the pair cannot collide on insert.
@@ -197,7 +194,7 @@ def _finalize(card: dict) -> dict | None:
     custom = standard + private + email_extras + phone_extras
 
     return {
-        'type': 'company' if is_company else 'individual',
+        'type': contact_type,
         'name': name.strip(),
         'email': email,
         'phone': phone,
@@ -218,8 +215,9 @@ def _normalise_bday(raw: str) -> str:
 
 
 def _param_value(params: list[str], key: str) -> str | None:
+    """The value of the parameter named `key`, in any letter case."""
     for p in params:
-        if p.upper().startswith(key + '='):
+        if p.upper().startswith(key.upper() + '='):
             return p[len(key) + 1:]
     return None
 

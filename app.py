@@ -16,7 +16,13 @@ import photos
 import settings as settings_mod
 from config import APP_VERSION, Config, ensure_private_dir, megabytes_text
 from db import close_db, get_db, init_db
-from models import MAX_CF_NAME_LEN, MAX_CF_VALUE_LEN, MAX_CUSTOM_FIELDS
+from models import (
+    MAX_CF_NAME_LEN,
+    MAX_CF_VALUE_LEN,
+    MAX_CUSTOM_FIELDS,
+    backfill_lookup,
+    backfill_tag_keys,
+)
 from resources import resource_path
 
 
@@ -57,10 +63,8 @@ def create_app(test_config: dict | None = None) -> Flask:
         # row, which would leave them out of the alpha nav's counts and out of
         # duplicate detection. One indexed anti-join; a no-op once every
         # contact has a row.
-        import models
-
-        models.backfill_lookup(get_db())
-        models.backfill_tag_keys(get_db())
+        backfill_lookup(get_db())
+        backfill_tag_keys(get_db())
 
     # The credentials dir holds credentials.json and the OAuth token. Lock it
     # before the photos dir is made inside it; otherwise it is left at the

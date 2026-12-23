@@ -212,7 +212,7 @@ def _write_thumbnail(config: Mapping[str, Any], contact_id: int, ext: str, data:
     try:
         thumb_bytes = generate_thumbnail(data, ext)
         ensure_private_dir(config['PHOTOS_DIR'])
-        _atomic_write(config['PHOTOS_DIR'], f'{contact_id}_thumb.', final, thumb_bytes)
+        _atomic_write(config['PHOTOS_DIR'], f'{int(contact_id)}_thumb.', final, thumb_bytes)
         return True
     except (ValueError, OSError):
         try:
@@ -241,7 +241,7 @@ def save_photo(config: Mapping[str, Any], contact_id: int, data: bytes) -> str:
 
     ensure_private_dir(config['PHOTOS_DIR'])
     final = _photo_path(config, contact_id, ext)
-    _atomic_write(config['PHOTOS_DIR'], f'{contact_id}.', final, data)
+    _atomic_write(config['PHOTOS_DIR'], f'{int(contact_id)}.', final, data)
 
     # Eager thumbnail (CL-0035): the common upload/sync case has its avatar ready
     # before the first request. Non-fatal — the original is the source of truth.
@@ -292,10 +292,7 @@ def delete_photo(config: Mapping[str, Any], contact_id: int, ext: str | None) ->
     if not ext:
         return
     for path in (_thumb_path(config, contact_id, ext), _photo_path(config, contact_id, ext)):
-        try:
-            os.remove(path)
-        except FileNotFoundError:
-            pass
+        _remove_quietly(path)
 
 
 def discard_photo(config: Mapping[str, Any], contact_id: int, ext: str | None) -> None:

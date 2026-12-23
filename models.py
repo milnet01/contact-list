@@ -12,7 +12,7 @@ from contextlib import contextmanager
 
 import phoneutil
 from config import VALID_CONTACT_TYPES, Config
-from settings import SETTINGS_DEFAULTS
+from settings import stored_region
 
 # CL-0037: tag caps. MAX_TAG_LEN bounds a single tag's length; MAX_TAGS bounds
 # how many tags one contact may carry. Both are enforced in _normalize_tags,
@@ -106,19 +106,6 @@ def _phone_key(phone: str | None, region: str) -> str | None:
     return phoneutil.normalize_e164(phone, region) or phone
 
 
-def _stored_region(db: sqlite3.Connection) -> str:
-    """The phone region the stored keys are derived under.
-
-    Read from the settings table rather than threaded through every write
-    signature. SETTINGS_DEFAULTS is the single source of truth for the default,
-    so this and settings.get_settings cannot drift apart.
-    """
-    row = db.execute(
-        "SELECT value FROM settings WHERE key = 'phone_region'"
-    ).fetchone()
-    return row['value'] if row else SETTINGS_DEFAULTS['phone_region']
-
-
 def sync_lookup(
     db: sqlite3.Connection,
     contact_id: int,
@@ -136,7 +123,7 @@ def sync_lookup(
         'VALUES (?, ?, ?, ?) '
         'ON CONFLICT(contact_id) DO UPDATE SET letter = excluded.letter, '
         'phone_key = excluded.phone_key, name_key = excluded.name_key',
-        [contact_id, _first_letter(name), _phone_key(phone, _stored_region(db)),
+        [contact_id, _first_letter(name), _phone_key(phone, stored_region(db)),
          fold_key(name)],
     )
 
@@ -150,7 +137,7 @@ def backfill_lookup(db: sqlite3.Connection) -> int:
     app (a restored dump, a hand-written INSERT) -- without it those contacts
     would be missing from the alpha nav, name search and duplicate detection.
     """
-    region = _stored_region(db)
+    region = stored_region(db)
     rows = db.execute(
         'SELECT c.id, c.name, c.phone FROM contacts c '
         'LEFT JOIN contact_lookup l ON l.contact_id = c.id '
@@ -242,12 +229,9 @@ def _build_contact_query(
 
     # CL-0066: an indexed membership test against the stored letter. A function
     # of the name column could not be indexed and scanned the table per render.
-    if letter == '#':
-        conditions.append(
-            'id IN (SELECT contact_id FROM contact_lookup WHERE letter = ?)'
-        )
-        params.append('#')
-    elif letter and len(letter) == 1 and letter.isascii() and letter.isalpha():
+    # Any other value than '#' or A-Z filters nothing.
+    if letter and len(letter) == 1 and (
+            letter == '#' or (letter.isascii() and letter.isalpha())):
         conditions.append(
             'id IN (SELECT contact_id FROM contact_lookup WHERE letter = ?)'
         )
@@ -299,7 +283,7 @@ def list_contacts(
     # that number. Only text without letters is read as a phone.
     phone_key = None
     if search and not any(c.isalpha() for c in search):
-        phone_key = phoneutil.normalize_e164(search, _stored_region(db))
+        phone_key = phoneutil.normalize_e164(search, stored_region(db))
     query, params = _build_contact_query(search, contact_type, letter, tags, phone_key)
 
     count_query = f'SELECT COUNT(*) FROM ({query})'
@@ -412,7 +396,7 @@ def find_duplicates(
         # (CL-0013). That form is stored per contact (CL-0066), so this is a
         # single indexed lookup. An unparseable number keys on its raw string
         # (_phone_key) and matches only an identical raw string.
-        target = _phone_key(phone, _stored_region(db))
+        target = _phone_key(phone, stored_region(db))
         rows = db.execute(
             f'SELECT c.name FROM contact_lookup l '
             f'JOIN contacts c ON c.id = l.contact_id '
@@ -1059,6 +1043,25 @@ def custom_value_over_cap(value: str, held: Set[str] = frozenset()) -> bool:
     return len(value) > MAX_CF_VALUE_LEN and unix_lines(value).strip() not in held
 
 
+def fields_over_cap(
+    name: str,
+    email: str | None,
+    phone: str | None,
+    notes: str | None,
+    stored: Sequence[sqlite3.Row] = (),
+) -> list[tuple[str, int]]:
+    """(label, cap) of each core field that field_over_cap refuses. The contact
+    form and the model both ask here, and word the answer their own way."""
+    return [
+        (label, FIELD_CAPS[key]) for key, label, value in (
+            ('name', 'Name', name),
+            ('email', 'Email', email),
+            ('phone', 'Phone', phone),
+            ('notes', 'Notes', notes),
+        ) if field_over_cap(key, value, stored)
+    ]
+
+
 def _validate_field_lengths(
     name: str,
     email: str | None,
@@ -1072,14 +1075,14 @@ def _validate_field_lengths(
     Paired with _validate_contact_type at each write site, so the import paths
     get the same limits the contact form does (CL-0067).
     """
-    for key, label, value in (
-        ('name', 'Name', name),
-        ('email', 'Email', email),
-        ('phone', 'Phone', phone),
-        ('notes', 'Notes', notes),
-    ):
-        if field_over_cap(key, value, stored):
-            raise ValueError(f'{label} exceeds {FIELD_CAPS[key]} characters')
+    for label, cap in fields_over_cap(name, email, phone, notes, stored):
+        raise ValueError(f'{label} exceeds {cap} characters')
+
+
+def classify_contact_type(org: str | None, has_personal_name: bool) -> str:
+    """The type of an imported contact: a company when it has an organization
+    but no given or family name. A person may list an employer (CL-0010)."""
+    return 'company' if org and not has_personal_name else 'individual'
 
 
 def _validate_contact_type(contact_type: str) -> None:

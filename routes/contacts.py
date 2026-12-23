@@ -26,7 +26,6 @@ import photos
 from config import VALID_CONTACT_TYPES, Config, megabytes_text
 from db import get_db
 from models import (
-    FIELD_CAPS,
     MAX_CF_NAME_LEN,
     MAX_CF_VALUE_LEN,
     MAX_CUSTOM_FIELDS,
@@ -40,7 +39,7 @@ from models import (
     custom_value_over_cap,
     delete_contact,
     delete_contacts,
-    field_over_cap,
+    fields_over_cap,
     find_all_duplicates,
     find_duplicates,
     fold_key,
@@ -176,14 +175,8 @@ def validate_core_fields(
         errors.append('Name is required.')
     # The model enforces these for every caller (CL-0067); checking here too
     # turns a raw ValueError into a message on the form the user is looking at.
-    for key, label, value in (
-        ('name', 'Name', name),
-        ('email', 'Email', email),
-        ('phone', 'Phone', phone),
-        ('notes', 'Notes', notes),
-    ):
-        if field_over_cap(key, value, stored):
-            errors.append(f'{label} must be {FIELD_CAPS[key]} characters or fewer.')
+    for label, cap in fields_over_cap(name, email, phone, notes, stored):
+        errors.append(f'{label} must be {cap} characters or fewer.')
     if email and not _EMAIL_RE.match(email):
         errors.append('Invalid email address.')
     if phone and not _PHONE_RE.match(phone):
