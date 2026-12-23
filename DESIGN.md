@@ -631,8 +631,9 @@ one JSON route, `/contacts/names`, is a helper for `static/app.js`.
 | POST | `/contacts/bulk-favourite` | Star or un-star the selected contacts (CL-0303) |
 | POST | `/contacts/<id>/favourite` | Toggle favourite / pinned status (CL-0039) |
 | GET | `/contacts/<id>/photo` | Stream the contact's stored photo (CL-0026) |
-| GET | `/contacts/export` | CSV export of all contacts |
-| GET | `/contacts/export/vcard` | vCard export of all contacts (CL-0023) |
+| GET | `/contacts/export` | CSV export of all contacts, or those the `q`, `type`, `letter` and `tag` filters (§9.1) match (CL-0304) |
+| GET | `/contacts/export/vcard` | vCard export, with the same filters (CL-0023) |
+| GET | `/contacts/<id>/vcard` | One contact as a vCard (CL-0304) |
 | POST | `/contacts/export/selected` | vCard export of the selected contacts (CL-0303) |
 | GET, POST | `/contacts/import` | Import page; POST uploads a CSV (to the column-mapping step) or a vCard (imported at once) (CL-0022, CL-0023) |
 | POST | `/contacts/import/apply` | Import a CSV with the chosen column mapping |

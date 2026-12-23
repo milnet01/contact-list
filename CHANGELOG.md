@@ -83,6 +83,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the standard way, so other apps can read them. Importing adds the tags to
   those a contact already has.
 
+- **Export one contact, or only the ones you are looking at.** (CL-0304)
+  A contact's page has a Download vCard button. The contact list has an Export
+  vCard button beside Export CSV, and both now follow your search and filters.
+  Clear the filters to export everyone.
+
 ### Changed
 
 - **The Windows and Mac downloads are built with Python 3.15.** (CL-0214)

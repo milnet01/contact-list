@@ -33,6 +33,7 @@ from models import (
     MAX_TAGS,
     MAX_UPCOMING_BIRTHDAYS,
     SORT_COLUMNS,
+    ContactFilters,
     _normalize_tags,
     add_tags,
     clear_contact_photo,
@@ -223,6 +224,18 @@ def index() -> ResponseReturnValue:
     return redirect(url_for('contacts.contact_list'))
 
 
+def list_filters() -> ContactFilters:
+    """The list's filters from the address. Both exports read them too."""
+    return {
+        'search': request.args.get('q', '').strip()[:_MAX_SEARCH_LEN],
+        'contact_type': request.args.get('type', '').strip(),
+        'letter': request.args.get('letter', '').strip(),
+        # CL-0037: repeated ?tag= params, normalized (dedup/clean) via the same
+        # choke-point the write path uses.
+        'tags': _normalize_tags(', '.join(request.args.getlist('tag'))),
+    }
+
+
 @bp.route('/contacts')
 def contact_list() -> ResponseReturnValue:
     s = g.settings
@@ -232,12 +245,8 @@ def contact_list() -> ResponseReturnValue:
     per_page = per_page_arg if per_page_arg is not None else int(s['per_page'])
     per_page = max(1, min(per_page, Config.MAX_CONTACTS_PER_PAGE))
 
-    search = request.args.get('q', '').strip()[:_MAX_SEARCH_LEN]
-    contact_type = request.args.get('type', '').strip()
-    letter = request.args.get('letter', '').strip()
-    # CL-0037: repeated ?tag= params, normalized (dedup/clean) via the same
-    # choke-point the write path uses.
-    tags = _normalize_tags(', '.join(request.args.getlist('tag')))
+    filters = list_filters()
+    tags = filters['tags'] or []
 
     db = get_db()
     sort = request.args.get('sort') or s['sort']
@@ -247,8 +256,7 @@ def contact_list() -> ResponseReturnValue:
     sort_dir = 'desc' if sort_dir == 'desc' else 'asc'
 
     contacts, total = list_contacts(
-        db, page, per_page, search or None, contact_type or None, letter or None,
-        sort=sort, sort_dir=sort_dir, tags=tags or None,
+        db, page, per_page, sort=sort, sort_dir=sort_dir, **filters,
     )
     # list_contacts returns only the rows and the total; the total saves a second
     # COUNT (CL-0017). Derive total_pages and clamp the page here exactly as
@@ -257,7 +265,7 @@ def contact_list() -> ResponseReturnValue:
     # When the list is unfiltered, `total` is the full contact count — seed the
     # nav-badge cache so the context processor skips its own COUNT (CL-0031). An
     # active tag filter is a filtered view, so it must not seed the badge (INV-7).
-    if not (search or contact_type or letter or tags):
+    if not any(filters.values()):
         g.contact_count = total
     page = min(max(page, 1), total_pages)
     letter_counts = get_letter_counts(db)
@@ -270,9 +278,9 @@ def contact_list() -> ResponseReturnValue:
         per_page=per_page,
         total=total,
         total_pages=total_pages,
-        search=search,
-        contact_type=contact_type,
-        letter=letter,
+        search=filters['search'],
+        contact_type=filters['contact_type'],
+        letter=filters['letter'],
         letter_counts=letter_counts,
         sort=sort,
         sort_dir=sort_dir,

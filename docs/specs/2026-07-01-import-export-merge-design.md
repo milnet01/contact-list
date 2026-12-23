@@ -39,7 +39,8 @@ and vCard agree.
 |-----------|------|----------|---------|
 | GET, POST | `/contacts/import` | `contacts.import_view` | GET: upload form. POST: CSV → render mapping screen; vCard → import immediately + summary (§3.2) |
 | POST | `/contacts/import/apply` | `contacts.import_apply` | Apply a mapped CSV import + summary |
-| GET | `/contacts/export/vcard` | `contacts.export_vcard` | Download all contacts as `.vcf` |
+| GET | `/contacts/export/vcard` | `contacts.export_vcard` | Download all contacts, or the filtered list, as `.vcf` |
+| GET | `/contacts/<id>/vcard` | `contacts.contact_vcard` | Download one contact as `contact.vcf` |
 | POST | `/contacts/export/selected` | `contacts.export_selected` | Download the ticked contacts as `.vcf` (CL-0303) |
 | POST | `/contacts/merge` | `contacts.merge_preview` | Render the read-only field-picker (no writes) |
 | POST | `/contacts/merge/apply` | `contacts.merge_apply` | Perform the merge |
@@ -216,7 +217,8 @@ maintained.
 
 ### 3.1 Export — `GET /contacts/export/vcard`
 
-- Emits one `.vcf` for all contacts, `Content-Type: text/vcard`, filename
+- Emits one `.vcf` for all contacts, or for those the contact list's filters
+  match, as the CSV export does (CL-0304), `Content-Type: text/vcard`, filename
   `contacts.vcf`. **Both exports stream, per DESIGN §7.2 (CL-0067):** the view
   returns a generator wrapped in `stream_with_context`, yielding one CSV row or
   one vCard at a time. Rows are read from a live cursor rather than
@@ -530,3 +532,4 @@ questions the current gate asks.
 | impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0159 and CL-0161 amendment to §4.3: values over a cap that a merged contact holds, and refused ids. No invariant added or withdrawn. |
 | impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0220 amendment to §2.7: rows are saved in batches, each batch one transaction. No invariant added or withdrawn. |
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0302 amendment: tags in both formats (§2.2, §2.5, §3.1, §3.2, §10), and INV-2 now covers them. |
+| impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0304 amendment to §1.1 and §3.1: exports follow the list filters, and one contact downloads alone. No invariant added or withdrawn. |

@@ -48,7 +48,10 @@
             </span>
         {% endif %}
         {% if total > 0 %}
-            &middot; <a href="{{ url_for('contacts.export') }}" class="btn btn-small btn-secondary">Export CSV</a>
+            {# Both exports give the contacts listed here, on every page of the list (CL-0304). #}
+            {% set exported = {'q': search or none, 'type': contact_type or none, 'letter': letter or none, 'tag': active_tags} %}
+            &middot; <a href="{{ url_for('contacts.export', **exported) }}" class="btn btn-small btn-secondary">Export CSV</a>
+            <a href="{{ url_for('contacts.export_vcard', **exported) }}" class="btn btn-small btn-secondary">Export vCard</a>
         {% endif %}
     </div>
 </div>

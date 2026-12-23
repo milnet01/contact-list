@@ -9,6 +9,7 @@ import sqlite3
 import unicodedata
 from collections.abc import Iterable, Iterator, Sequence, Set
 from contextlib import contextmanager
+from typing import TypedDict
 
 import phoneutil
 from config import VALID_CONTACT_TYPES, Config
@@ -263,6 +264,29 @@ def _build_contact_query(
     return query, params
 
 
+class ContactFilters(TypedDict, total=False):
+    """The contact list's filters, which both exports take too (CL-0304). An
+    empty value filters nothing."""
+    search: str | None
+    contact_type: str | None
+    letter: str | None
+    tags: list[str] | None
+
+
+def _filtered_query(
+    db: sqlite3.Connection, filters: ContactFilters
+) -> tuple[str, list[str | int | None]]:
+    """_build_contact_query for the filters, reading the search as a phone number
+    where it can be one."""
+    # phonenumbers skips leading words, so 'Bob 0821234567' would find whoever has
+    # that number. Only text without letters is read as a phone.
+    search = filters.get('search')
+    phone_key = None
+    if search and not any(c.isalpha() for c in search):
+        phone_key = phoneutil.normalize_e164(search, stored_region(db))
+    return _build_contact_query(**filters, phone_key=phone_key)
+
+
 # Sort key -> ORDER BY column. Keyed identically to settings.SORTS, which
 # owns the list of choices; tests/test_settings.py holds the two equal.
 SORT_COLUMNS: dict[str, str] = {
@@ -289,12 +313,8 @@ def list_contacts(
     per_page = max(1, min(per_page, Config.MAX_CONTACTS_PER_PAGE))
     page = max(1, page)
 
-    # phonenumbers skips leading words, so 'Bob 0821234567' would find whoever has
-    # that number. Only text without letters is read as a phone.
-    phone_key = None
-    if search and not any(c.isalpha() for c in search):
-        phone_key = phoneutil.normalize_e164(search, stored_region(db))
-    query, params = _build_contact_query(search, contact_type, letter, tags, phone_key)
+    query, params = _filtered_query(db, {
+        'search': search, 'contact_type': contact_type, 'letter': letter, 'tags': tags})
 
     count_query = f'SELECT COUNT(*) FROM ({query})'
     total: int = db.execute(count_query, params).fetchone()[0]
@@ -348,37 +368,46 @@ _TAGS_COLUMN = (
 )
 
 
-def export_contacts(db: sqlite3.Connection) -> sqlite3.Cursor:
-    """Return a cursor over every contact's core fields and tags, for the CSV
-    export.
+def export_contacts(
+    db: sqlite3.Connection, filters: ContactFilters | None = None
+) -> sqlite3.Cursor:
+    """Return a cursor over the core fields and tags of every contact the filters
+    match, for the CSV export.
 
     A cursor rather than a list, so the export streams rows instead of holding
     the whole table (DESIGN.md §7.2, CL-0067).
     """
+    matching, params = _filtered_query(db, filters or {})
     return db.execute(
         'SELECT c.id, c.type, c.name, c.email, c.phone, c.notes, c.created_at, '
-        'c.updated_at, ' + _TAGS_COLUMN + ' FROM contacts c ORDER BY c.name COLLATE NOCASE'
+        'c.updated_at, ' + _TAGS_COLUMN + ' FROM contacts c '
+        'WHERE c.id IN (SELECT id FROM (' + matching + ')) '
+        'ORDER BY c.name COLLATE NOCASE', params,
     )
 
 
 def export_contacts_with_fields(
-    db: sqlite3.Connection, *, contact_ids: Sequence[int] | None = None,
+    db: sqlite3.Connection, filters: ContactFilters | None = None,
+    *, contact_ids: Sequence[int] | None = None,
 ) -> Iterator[dict]:
-    """Yield each contact with its custom fields and tags, for the vCard export:
-    every contact, or only `contact_ids`.
+    """Yield each contact the filters match, with its custom fields and tags, for
+    the vCard export; with `contact_ids`, only those of them.
 
     One LEFT JOIN instead of a custom-field query per contact (CL-0067). The
     contact id is the second sort key so two contacts whose names tie under
     NOCASE never interleave, which is what lets groupby split them.
     """
-    only = '' if contact_ids is None else f'WHERE c.id IN ({",".join("?" * len(contact_ids))}) '
+    matching, params = _filtered_query(db, filters or {})
+    only = ''
+    if contact_ids is not None:
+        only = f'AND c.id IN ({",".join("?" * len(contact_ids))}) '
+        params = [*params, *contact_ids]
     rows = db.execute(
         'SELECT c.id, c.type, c.name, c.email, c.phone, c.notes, '
         'cf.field_name, cf.field_value, ' + _TAGS_COLUMN +
         ' FROM contacts c LEFT JOIN custom_fields cf ON cf.contact_id = c.id '
-        f'{only}'
-        'ORDER BY c.name COLLATE NOCASE, c.id, cf.field_name COLLATE NOCASE',
-        [*(contact_ids or ())],
+        'WHERE c.id IN (SELECT id FROM (' + matching + ')) ' + only +
+        'ORDER BY c.name COLLATE NOCASE, c.id, cf.field_name COLLATE NOCASE', params,
     )
     for _, group in itertools.groupby(rows, key=operator.itemgetter('id')):
         contact_rows = list(group)  # one contact's rows, not the table

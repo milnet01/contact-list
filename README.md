@@ -42,10 +42,12 @@ your system tray (the small icons near the clock). Click its icon and choose
   many days ahead under Settings, Dates & Time.
 
 **Import / export**
+- **Export what you see** — the export buttons on the contact list follow your search and
+  filters. The Import page exports everyone.
 - **CSV** — import with a column-matching screen that remembers your choices, and export
   the main fields (name, type, email, phone, notes, tags and dates). Custom fields go out
   in vCard only.
-- **vCard (.vcf)** — import and export standard vCard files. Birthdays, addresses and organizations use the standard fields other contact apps read, and custom fields and tags round-trip. Phone exports in the older quoted-printable encoding import too.
+- **vCard (.vcf)** — import and export standard vCard files. Birthdays, addresses and organizations use the standard fields other contact apps read, and custom fields and tags round-trip. Download one contact from its page. Phone exports in the older quoted-printable encoding import too.
 
 **Google Contacts sync (optional)**
 - **Two-way** — pull your Google contacts in, and push local edits and new contacts back;

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import csv
 import html
 import io
 import re
@@ -843,3 +844,58 @@ class TestImportProfileColumns:
         html = self._map_stage(client, b'Name\nAda\n')
         form = re.search(r'<form[^>]*contacts/import/apply[^>]*>', html)
         assert form and 'enctype="multipart/form-data"' in form.group(0)
+
+
+class TestExportFilters:
+    """CL-0304: one contact, or the filtered list."""
+
+    @pytest.fixture()
+    def ids(self, app) -> dict[str, int]:
+        with app.app_context():
+            db = get_db()
+            return {
+                'Alice': models.create_contact(
+                    db, 'individual', 'Alice', phone='+27 82 123 4567', tags=['work', 'gym'],
+                    custom_fields=[('Nickname', 'Al')]),
+                'Bob': models.create_contact(db, 'individual', 'Bob', tags=['work']),
+                'Acme': models.create_contact(db, 'company', 'Acme'),
+            }
+
+    @pytest.mark.parametrize(('query', 'expected'), [
+        ('', {'Alice', 'Bob', 'Acme'}),
+        ('?q=ali', {'Alice'}),
+        ('?q=0821234567', {'Alice'}),
+        ('?type=company', {'Acme'}),
+        ('?letter=B', {'Bob'}),
+        ('?tag=work', {'Alice', 'Bob'}),
+        ('?tag=work&tag=gym', {'Alice'}),
+        ('?q=nobody', set()),
+    ])
+    def test_both_exports_follow_the_filters(self, client, ids, query, expected):
+        rows = csv.DictReader(io.StringIO(
+            client.get('/contacts/export' + query).get_data(as_text=True)))
+        assert {r['Name'] for r in rows} == expected
+        cards = client.get('/contacts/export/vcard' + query).get_data(as_text=True)
+        assert set(re.findall(r'^FN:(.*)\r$', cards, re.M)) == expected
+
+    def test_the_list_links_carry_the_filters(self, client, ids):
+        page = client.get('/contacts?q=li&type=individual&letter=A&tag=work&page=1')
+        links = [html.unescape(h) for h in
+                 re.findall(r'href="(/contacts/export[^"]*)"', page.get_data(as_text=True))]
+        assert links == [
+            f'/contacts/export{path}?q=li&type=individual&letter=A&tag=work'
+            for path in ('', '/vcard')]
+
+    def test_one_contact_downloads_alone(self, client, ids):
+        url = f'/contacts/{ids["Alice"]}/vcard'
+        assert f'href="{url}"' in client.get(f'/contacts/{ids["Alice"]}').get_data(as_text=True)
+        resp = client.get(url)
+        assert resp.mimetype == 'text/vcard'
+        assert resp.headers['Content-Disposition'] == 'attachment; filename=contact.vcf'
+        body = resp.get_data(as_text=True)
+        assert body.count('BEGIN:VCARD') == 1
+        assert 'FN:Alice' in body and 'X-LABEL=Nickname:Al' in body
+        assert 'CATEGORIES:gym,work' in body
+
+    def test_a_missing_contact_is_not_found(self, client):
+        assert client.get('/contacts/999/vcard').status_code == 404

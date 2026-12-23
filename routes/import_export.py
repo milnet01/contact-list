@@ -16,6 +16,7 @@ from collections.abc import Iterable, Iterator
 
 from flask import (
     Response,
+    abort,
     current_app,
     flash,
     g,
@@ -46,12 +47,21 @@ from models import (
     save_import_profile,
     unix_lines,
 )
-from routes.contacts import bp, bulk_return, bulk_selection, validate_core_fields
+from routes.contacts import (
+    bp,
+    bulk_return,
+    bulk_selection,
+    list_filters,
+    validate_core_fields,
+)
 
 
 @bp.route('/contacts/export')
 def export() -> ResponseReturnValue:
-    """Export all contacts as a CSV download, streamed row by row (DESIGN.md §7.2)."""
+    """Export the contacts the list's filters match, or all of them without any,
+    as a CSV download, streamed row by row (DESIGN.md §7.2)."""
+    filters = list_filters()
+
     def rows() -> Iterator[str]:
         # The connection is opened in here, not in the view: Flask closes the
         # view's connection before the first chunk is sent (CL-0067).
@@ -69,7 +79,7 @@ def export() -> ResponseReturnValue:
 
         writer.writerow(['Name', 'Type', 'Email', 'Phone', 'Notes', 'Tags', 'Created', 'Updated'])
         yield take()
-        for c in export_contacts(get_db()):
+        for c in export_contacts(get_db(), filters):
             writer.writerow([
                 _csv_safe(c['name']), _csv_safe(c['type']), _csv_safe(c['email']),
                 _csv_safe(c['phone']), _csv_safe(c['notes']), _csv_safe(c['tags']),
@@ -370,11 +380,14 @@ def import_apply() -> ResponseReturnValue:
 
 @bp.route('/contacts/export/vcard')
 def export_vcard() -> ResponseReturnValue:
-    """Export all contacts (with their custom fields) as a vCard download,
-    streamed card by card (DESIGN.md §7.2)."""
+    """Export the contacts the list's filters match, or all of them without any,
+    with their custom fields, as a vCard download, streamed card by card
+    (DESIGN.md §7.2)."""
+    filters = list_filters()
+
     def cards() -> Iterator[str]:
         # Opened in here for the same reason as the CSV export's rows().
-        yield from vcard.iter_emit(export_contacts_with_fields(get_db()))
+        yield from vcard.iter_emit(export_contacts_with_fields(get_db(), filters))
 
     return Response(
         stream_with_context(cards()),
@@ -398,4 +411,18 @@ def export_selected() -> ResponseReturnValue:
         stream_with_context(cards()),
         mimetype='text/vcard',
         headers={'Content-Disposition': 'attachment; filename=contacts.vcf'},
+    )
+
+
+@bp.route('/contacts/<int:contact_id>/vcard')
+def contact_vcard(contact_id: int) -> ResponseReturnValue:
+    """Download one contact as a vCard (CL-0304)."""
+    contacts = list(export_contacts_with_fields(get_db(), contact_ids=[contact_id]))
+    if not contacts:
+        abort(404)
+    return Response(
+        ''.join(vcard.iter_emit(contacts)),
+        mimetype='text/vcard',
+        # A fixed name: no contact data in a header (DESIGN.md §6).
+        headers={'Content-Disposition': 'attachment; filename=contact.vcf'},
     )
