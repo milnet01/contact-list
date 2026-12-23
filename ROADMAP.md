@@ -1379,7 +1379,7 @@ efficiency / coding standards every item must comply with.
   Kind: review-fix.
   Source: review-2026-12-12 04/RR-25.
 
-- 📋 [CL-0226] **The field-length check is written twice, in the model and the form.**
+- ✅ [CL-0226] **The field-length check is written twice, in the model and the form.**
   Review type: Debt.
   models.py:926-933 and routes/contacts.py:138-145 repeat the length rule.
   Fix: one helper used by both. Do it after the BUG-3 note/merge fixes.
@@ -1389,7 +1389,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-01.
 
-- 📋 [CL-0227] **create_app imports models locally for no reason.**
+- ✅ [CL-0227] **create_app imports models locally for no reason.**
   Review type: Debt.
   app.py:59 imports backfill_lookup inside create_app, but app.py:19 already
   imports from models. Fix: import it at the top. Proof test: refactor;
@@ -1399,7 +1399,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-23.
 
-- 📋 [CL-0228] **The phone-region lookup is written twice.**
+- ✅ [CL-0228] **The phone-region lookup is written twice.**
   Review type: Debt.
   settings.py:136-139 repeats models.py:107-110 (query and default);
   _stored_region's docstring says it exists to stop such drift. Fix: one
@@ -1410,7 +1410,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-26.
 
-- 📋 [CL-0229] **The letter filter builds identical SQL in both branches.**
+- ✅ [CL-0229] **The letter filter builds identical SQL in both branches.**
   Review type: Debt.
   models.py:223-232: the # and A-Z branches append the same condition and
   differ only in the bound value. Fix: compute the value, append once. Proof
@@ -1420,7 +1420,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-27.
 
-- 📋 [CL-0230] **The company-or-person rule is written twice, in the vCard and Google importers.**
+- ✅ [CL-0230] **The company-or-person rule is written twice, in the vCard and Google importers.**
   Review type: Debt.
   vcard.py:178-179 and google_sync.py:874-876 both say an organisation
   without a personal name is a company (vCard adds KIND). Fix: one helper,
@@ -1432,7 +1432,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-37 (A, B).
 
-- 📋 [CL-0231] **vcard.emit() is used only by tests.**
+- ✅ [CL-0231] **vcard.emit() is used only by tests.**
   Review type: Debt.
   vcard.py:87-90: grep finds emit( only in tests/test_vcard.py; the route
   uses iter_emit. Fix: move it into the test file (update
@@ -1443,7 +1443,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-43; E cross-reference.
 
-- 📋 [CL-0232] **delete_photo repeats what _remove_quietly does.**
+- ✅ [CL-0232] **delete_photo repeats what _remove_quietly does.**
   Review type: Debt.
   photos.py:252-256 hand-rolls the try/except FileNotFoundError that
   _remove_quietly (:131) already holds. Fix: call _remove_quietly for both
@@ -1453,7 +1453,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-44.
 
-- 📋 [CL-0233] **Photo temp-file names use the raw contact id without the int() guard.**
+- ✅ [CL-0233] **Photo temp-file names use the raw contact id without the int() guard.**
   Review type: Debt.
   photos.py:185, :213 build the _atomic_write prefix from contact_id
   directly, while the path helpers (:114-116) force int(); safe only because
@@ -1464,7 +1464,7 @@ efficiency / coding standards every item must comply with.
   Kind: review-fix.
   Source: review-2026-12-12 04/RR-45.
 
-- 📋 [CL-0234] **vCard _param_value silently fails for a lower-case key.**
+- ✅ [CL-0234] **vCard _param_value silently fails for a lower-case key.**
   Review type: Debt.
   vcard.py:223 compares p.upper() with key + '=', so a lower-case key
   returns None; all callers pass upper case today. Fix: upper-case key
