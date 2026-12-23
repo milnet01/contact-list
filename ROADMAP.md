@@ -3415,12 +3415,18 @@ item sits here because placing it would be a guess, never because nobody looked.
   Kind: feature.
   Source: user-request-2026-12-22 (similar-product survey).
 
-- 📋 [CL-0301] **Back up the contacts and photos automatically, and restore from the app.**
+- 🚧 [CL-0301] **Back up the contacts and photos automatically, and restore from the app.**
   Everything lives in one database and a photo folder on one computer. Once a
   day at start, write a dated copy with sqlite3's backup API plus the photos,
   keep the last few, and offer Back up now and Restore on Settings. Leave
   credentials and the Google token out of the copy. README backup wording is
   CL-0271. Seen in: Apple Contacts and Fossify Contacts (manual backups).
+  Spec: docs/specs/CL-0301-backup-and-restore.md, accepted 2026-12-23.
+  In progress.
+  Waiting-on: user (after a restore, who wins when Google has a newer copy of
+  a contact, and should copies also go to a USB stick or cloud folder?,
+  2026-12-23). Neither blocks building. Recommended: Google wins, as in every
+  sync; and no second place for now.
   **Layman:** Your contacts are copied to a safe file regularly, and one click brings them back.
   Kind: feature.
   Source: user-request-2026-12-22 (own suggestion).
