@@ -3403,6 +3403,10 @@ item sits here because placing it would be a guess, never because nobody looked.
   duplicate matching, import, export, merge and sync (spec §6 preserves but
   hides the extras). It would also make the README claim in CL-0270 true.
   Seen in: khard, Nextcloud Contacts, Apple Contacts.
+  Spec: docs/specs/CL-0299-several-phones-emails.md, drafted 2026-12-24,
+  not reviewed and not built. Waiting-on: user (should a number removed
+  at Google also go here?, 2026-12-24). Does not block building.
+  Recommended: yes, as happens to the one number today.
   **Layman:** Store a mobile, work and home number for one person, not just one number.
   Kind: feature.
   Source: user-request-2026-12-22 (similar-product survey).
