@@ -976,6 +976,8 @@ efficiency / coding standards every item must comply with.
   Google and sync. Proof test: if confirmed, _upsert_person with an
   organisations-only person creates a company.
   Severity: bug. Batch: considered.
+  Since CL-0337 such a contact is brought in under its organization. Not
+  seen on a real account.
   **Layman:** Company-only contacts in Google might never arrive in the app; nobody has checked.
   Kind: audit-fix.
   Source: review-2026-12-12 lane D open question (google_sync.py:857-860).
@@ -4841,7 +4843,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Source: review-code-2026-12-23.
   Priority: 2 — the page promises that no phone is lost.
 
-- 📋 [CL-0337] **A sync does not say when a contact could not be brought in.**
+- ✅ [CL-0337] **A sync does not say when a contact could not be brought in.**
   google_sync: a record that fails to import is only logged and the new sync
   token is still saved; a contact with no name is dropped without a word; a
   Google-wins result with nothing applied is reported as done. Fix: count and
@@ -4852,18 +4854,20 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Source: review-code-2026-12-23.
   Priority: 2 — silent; the change is lost until it changes again.
 
-- 📋 [CL-0338] **Connecting to Google again is not a clean start.**
+- ✅ [CL-0338] **Connecting to Google again is not a clean start.**
   forget_google_account keeps the old sync token (the account-switch half is
   CL-0290), and authorising does not wait for a running sync, which can write the
   old account's names back. Fix: clear the token and refuse while a sync runs.
   Waiting-on: user (after signing in again, may contacts deleted only here come
   back?, 2026-12-24). Recommended: yes, it is the price of a clean start.
+  Fixed 2026-12-24 as recommended; the question stays open. A contact in
+  the trash does not come back.
   **Layman:** Signing in with another Google account can leave traces of the first one behind.
   Kind: fix.
   Source: review-code-2026-12-23.
   Priority: 2 — can confuse two accounts; Google's answer is untested.
 
-- 📋 [CL-0339] **A form opened before a sync overwrites what the sync brought in.**
+- ✅ [CL-0339] **A form opened before a sync overwrites what the sync brought in.**
   The edit form and the merge page carry no version of the contact. Fix: post
   updated_at, and show the form again when the contact has changed since.
   **Layman:** If a sync runs while you have a contact open for editing, saving undoes what it changed.
