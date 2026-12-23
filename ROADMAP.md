@@ -4735,7 +4735,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Kind: fix.
   Source: in-session-2026-12-22 (README check).
 
-- 📋 [CL-0326] **A birthday typed as words is deleted by the second Google sync.**
+- ✅ [CL-0326] **A birthday typed as words is deleted by the second Google sync.**
   google_sync._upsert_person deletes every standard field Google does not
   send back, though the push had left this one out as unreadable. Fix: keep a
   stored value the push could not have sent. Also check that a date is real
@@ -4745,7 +4745,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Source: review-code-2026-12-23.
   Priority: 1 — silent loss of what the user typed.
 
-- 📋 [CL-0327] **Edits are overwritten after a first sync that stopped part-way.**
+- ✅ [CL-0327] **Edits are overwritten after a first sync that stopped part-way.**
   With no last_synced_at, models.get_dirty_linked reports nothing, although
   pages of the first sync are already linked. The same happens after restoring
   a backup made before the first sync. Fix: with no baseline, treat every
@@ -4755,7 +4755,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Source: review-code-2026-12-23.
   Priority: 1 — silent loss of edits; needs an interrupted first sync.
 
-- 📋 [CL-0328] **Editing a contact here can remove a phone, email or note just added on Google.**
+- ✅ [CL-0328] **Editing a contact here can remove a phone, email or note just added on Google.**
   The push clears a Google value when the local field is empty
   (google_sync._merge_primary). The pull skips a contact edited here, so the
   field can be empty because Google's new value was never brought in. Fix: clear
@@ -4765,7 +4765,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Source: review-code-2026-12-23.
   Priority: 1 — silent loss on both sides in ordinary use.
 
-- 📋 [CL-0329] **One damaged photo makes every backup impossible to restore.**
+- ✅ [CL-0329] **One damaged photo makes every backup impossible to restore.**
   backup._add_photos stores any bytes; _unpack refuses the whole backup when a
   photo does not match its type or is too large. Fix: check while making the
   backup, and leave out and log a photo that fails.
@@ -4774,7 +4774,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Source: review-code-2026-12-23.
   Priority: 1 — defeats the backups; not released yet.
 
-- 📋 [CL-0330] **Two people in one import file who share an email or a name become one.**
+- ✅ [CL-0330] **Two people in one import file who share an email or a name become one.**
   import_contact matches rows added earlier in the same import
   (routes/import_export._import_rows). The second person's phone and notes are
   dropped without a warning. Fix: match only contacts that were here before the
@@ -4793,7 +4793,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Source: review-code-2026-12-23.
   Priority: 2 — loses the contact, but says so.
 
-- 📋 [CL-0332] **Tags should be the last CSV column.**
+- ✅ [CL-0332] **Tags should be the last CSV column.**
   routes/import_export.py writes Tags before Created.
   docs/standards/versioning-overrides.md fixes the column order. v1.3.0 has no
   Tags column. Fix: write Tags last and add it to that document.
@@ -4802,17 +4802,19 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Source: review-code-2026-12-23.
   Priority: 1 — free before the next release, a breaking change after it.
 
-- 📋 [CL-0333] **Edits to a contact that also has a Google profile may never reach Google.**
+- ✅ [CL-0333] **Edits to a contact that also has a Google profile may never reach Google.**
   Google refuses an update with more than one entry in names, birthdays or
   biographies. google_sync reads contacts without limiting the sources, so
   profile entries come back and are sent again. Fix: read contact entries only
   and send one entry for these fields.
+  Fixed 2026-12-24 from Google's API description. Not yet seen on a real
+  account.
   **Layman:** Changes to some contacts may be refused by Google every time.
   Kind: fix.
   Source: review-code-2026-12-23.
   Priority: 2 — documented by Google, not seen on a real account.
 
-- 📋 [CL-0334] **Moving custom fields up or down is not saved.**
+- ✅ [CL-0334] **Moving custom fields up or down is not saved.**
   models.get_custom_fields sorts by name. Rows are written in form order, so
   sorting by id keeps it.
   **Layman:** You can drag your own fields into order, but the order is forgotten when you save.
@@ -4820,7 +4822,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Source: review-code-2026-12-23.
   Priority: 2 — a visible control does nothing.
 
-- 📋 [CL-0335] **A phone or email that came from Google can block saving the contact.**
+- ✅ [CL-0335] **A phone or email that came from Google can block saving the contact.**
   routes/contacts.py checks the form of a phone or email even when it is the
   stored value. A long stored value is already excused (CL-0115). Fix: excuse an
   unchanged one here too, in the merge as well.
@@ -4829,7 +4831,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Source: review-code-2026-12-23.
   Priority: 2 — blocks every edit of such a contact.
 
-- 📋 [CL-0336] **A merge can drop a "Phone 2" and the star.**
+- ✅ [CL-0336] **A merge can drop a "Phone 2" and the star.**
   Two contacts that each have a "Phone 2" or "Email 2" collide by name, and the
   one not picked is dropped (routes/merge.py). A favourite mark on a contact
   merged away is lost too. Fix: give the other value the next free number, and
