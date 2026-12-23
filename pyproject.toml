@@ -79,6 +79,7 @@ files = [
     "db.py",
     "google_auth.py",
     "google_sync.py",
+    "ics.py",
     "importer.py",
     "launcher.py",
     "models.py",
