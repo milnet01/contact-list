@@ -146,6 +146,59 @@ class TestHarness:
                    first=fault)
 
 
+def test_a_feature_that_fails_leaves_the_others_working(run_js):
+    """CL-0266: here the first feature in app.js throws."""
+    got = run_js('/settings', '''
+        $('.nav-toggle').click();
+        return [window.pageErrors.splice(0), $('.nav-links').classList.contains('open'),
+                $('.tabs').classList.contains('js-tabs')];''', first='''
+        var find = Document.prototype.querySelectorAll;
+        Document.prototype.querySelectorAll = function (sel) {
+            if (sel === '.flash') throw new Error('seeded');
+            return find.call(this, sel);
+        };''')
+    assert [len(got[0]), *got[1:]] == [1, True, True]
+    assert 'seeded' in got[0][0]
+
+
+def test_a_confirmed_button_sends_its_own_value(run_js, app):
+    """CL-0265."""
+    cid = _contact(app, 'Ann')
+    got = run_js(f'/contacts/{cid}', '''
+        var button = $('[data-confirm]'), sent = [];
+        button.name = 'why';
+        button.value = 'asked';
+        HTMLFormElement.prototype.submit = function () {
+            sent.push(new FormData(this).get('why'));
+        };
+        button.form.addEventListener('submit', function (e) {
+            e.preventDefault();
+            sent.push(new FormData(this, e.submitter).get('why'));
+        });
+        for (var i = 0; i < 2; i += 1) {      // asked again each time (CL-0079)
+            button.click();
+            sent.push($('#confirm-modal').hidden);
+            $('#confirm-yes').click();
+            await new Promise(function (done) { setTimeout(done, 50); });
+        }
+        return sent;''')
+    assert got == [False, 'asked', False, 'asked']
+
+
+def test_escape_in_the_confirm_dialog_only_closes_it(run_js, app):
+    cid = _contact(app, 'Ann')
+    got = run_js(f'/contacts/{cid}', '''
+        $('main').insertAdjacentHTML('afterbegin',
+            '<div class="flash" id="notice">Saved.<button class="flash-dismiss">x</button></div>');
+        $('[data-confirm]').click();
+        press(document.body, '/');
+        press(document.body, 'Escape');
+        var out = [$('#confirm-modal').hidden, !!$('#notice')];
+        press(document.body, 'Escape');
+        return out.concat(!!$('#notice'));''')
+    assert got == [True, True, False]
+
+
 class TestDuplicatesSelection:
     """CL-0190. Ann and her copy share a name and a phone, so each has two boxes."""
 

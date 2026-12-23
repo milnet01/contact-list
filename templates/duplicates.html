@@ -22,7 +22,7 @@
 {% else %}
 <form method="post" action="{{ url_for('contacts.bulk_delete') }}" id="bulk-form">
     <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-    <input type="hidden" name="ref" value="/contacts/duplicates">
+    <input type="hidden" name="ref" value="{{ url_for('contacts.duplicates') }}">
 
     {{ bulk_bar(url_for('contacts.merge_preview')) }}
 
@@ -30,41 +30,21 @@
     {%- if truncated %} Showing the first {{ cap }} per category — merge some and
     re-run to see the rest.{% endif %}</p>
 
-{% if dupes.name %}
+{% for key, title, icon_name in [('name', 'Duplicate Names', 'person'),
+                                 ('email', 'Duplicate Emails', 'mail'),
+                                 ('phone', 'Duplicate Phone Numbers', 'phone')] %}
+{% if dupes[key] %}
 <div class="card">
     <h2>
-        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" class="icon-inline icon-muted"><path fill-rule="evenodd" d="M10 9a3 3 0 100-6 3 3 0 000 6zm-7 9a7 7 0 1114 0H3z" clip-rule="evenodd"/></svg>
-        Duplicate Names
+        {{ icon(icon_name, 'icon-inline icon-muted') }}
+        {{ title }}
     </h2>
-    {% for group in dupes.name %}
-    {{ dup_group(group) }}
+    {% for group in dupes[key] %}
+    {{ dup_group(group, key) }}
     {% endfor %}
 </div>
 {% endif %}
-
-{% if dupes.email %}
-<div class="card">
-    <h2>
-        {{ icon('mail', 'icon-inline icon-muted') }}
-        Duplicate Emails
-    </h2>
-    {% for group in dupes.email %}
-    {{ dup_group(group, 'email') }}
-    {% endfor %}
-</div>
-{% endif %}
-
-{% if dupes.phone %}
-<div class="card">
-    <h2>
-        {{ icon('phone', 'icon-inline icon-muted') }}
-        Duplicate Phone Numbers
-    </h2>
-    {% for group in dupes.phone %}
-    {{ dup_group(group, 'phone') }}
-    {% endfor %}
-</div>
-{% endif %}
+{% endfor %}
 
 </form>
 

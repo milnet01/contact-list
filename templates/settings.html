@@ -70,7 +70,7 @@
                 <div class="form-group">
                     <label for="date_format">Date format</label>
                     <select id="date_format" name="date_format">
-                        {% for key, pattern in date_formats.items() %}
+                        {% for key in date_formats %}
                         <option value="{{ key }}" {{ 'selected' if settings.date_format == key }}>{{ key }}</option>
                         {% endfor %}
                     </select>

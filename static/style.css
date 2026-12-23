@@ -197,16 +197,15 @@ header {
     position: sticky;
     top: 0;
     z-index: 10;
-    backdrop-filter: blur(8px);
 }
 
+/* The only see-through header, so the only one that blurs what is behind it. */
 @media (prefers-color-scheme: dark) {
-    :root:not([data-theme]) header { background: rgba(26,29,39,0.9); }
+    :root:not([data-theme]) header {
+        background: rgba(26,29,39,0.9);
+        backdrop-filter: blur(8px);
+    }
 }
-[data-theme="dark"] header,
-[data-theme="nord"] header,
-[data-theme="dracula"] header,
-[data-theme="contrast"] header { background: var(--surface); }
 
 /* The header bar only. A bare `nav` also caught the breadcrumb and the list
    page's navs, spreading the breadcrumb across the page (CL-0089). */
@@ -507,6 +506,17 @@ tbody tr {
 tbody tr:nth-child(even) { background: var(--row-alt); }
 tbody tr:hover { background: var(--surface-hover); border-left-color: var(--primary); }
 tbody tr:last-child td { border-bottom: none; }
+/* The label beside each value when rows stack. It draws nothing until the narrow
+   layout or card view, both below, give it its `content`. */
+td::before {
+    font-weight: 600;
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    display: block;
+}
+.td-check::before, .td-icon::before { display: none; }
 
 /* Name cell with avatar */
 .name-cell {
@@ -544,14 +554,6 @@ tbody tr:last-child td { border-bottom: none; }
 .badge-company    { background: rgba(234,179,8,0.15); color: #a16207; }
 .badge-google     { background: rgba(99,102,241,0.15); color: #818cf8; }
 
-@media (prefers-color-scheme: dark) {
-    :root:not([data-theme]) .badge-company { color: #fbbf24; }
-}
-[data-theme="dark"] .badge-company,
-[data-theme="nord"] .badge-company,
-[data-theme="dracula"] .badge-company,
-[data-theme="contrast"] .badge-company { color: #fbbf24; }
-
 /* === Card === */
 .card {
     background: var(--surface);
@@ -561,18 +563,6 @@ tbody tr:last-child td { border-bottom: none; }
     margin-bottom: 1rem;
     border: 1px solid var(--border-light);
 }
-/* Optional section header inside a .card — same underlined look as a <legend>,
-   but WITHOUT the legend's float (an <h2> is already a full-width block). */
-.card-title {
-    margin: 0 0 1.25rem;
-    padding: 0 0 0.65rem;
-    border-bottom: 1px solid var(--border-light);
-    font-size: 1rem;
-    font-weight: 700;
-    letter-spacing: -0.01em;
-    color: var(--text);
-}
-
 /* === Page header (CL-0047) — one title row per page, optional right-aligned actions === */
 .page-header {
     display: flex;
@@ -1078,7 +1068,8 @@ input:focus, select:focus, textarea:focus {
     .avatar-lg { --avatar-size: 2.8rem; font-size: 1.1rem; }
     .stats-breakdown { display: none; }
 
-    /* stack table into cards on mobile */
+    /* Stack the table into cards. Card view, below, repeats these rules at any
+       width: a media query cannot share a selector list, so change both. */
     table, thead, tbody, th, td, tr { display: block; }
     /* Only the headings that do something stay, as a bar above the cards:
        select all (or group) and the sort links (CL-0187). */
@@ -1095,17 +1086,8 @@ input:focus, select:focus, textarea:focus {
         border-left: 3px solid transparent;
     }
     td { border: none; padding: 0.25rem 0; }
-    td::before {
-        content: attr(data-label);
-        font-weight: 600;
-        font-size: 0.7rem;
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
-        color: var(--text-muted);
-        display: block;
-    }
+    td::before { content: attr(data-label); }
     .td-check, .td-icon { display: inline-block; }
-    .td-check::before, .td-icon::before { display: none; }
 }
 
 /* Sync page list */
@@ -1119,29 +1101,25 @@ input:focus, select:focus, textarea:focus {
     border: 1px solid var(--border-light);
 }
 
-/* === Scrollbar (dark themes) === */
+/* === Dark themes: badge and scrollbar ===
+   The dark look applies in two cases, so each rule is in both blocks. A new dark
+   theme joins the list in the second. */
 @media (prefers-color-scheme: dark) {
-    :root:not([data-theme]) ::-webkit-scrollbar { width: 8px; }
-    :root:not([data-theme]) ::-webkit-scrollbar-track { background: var(--bg); }
-    :root:not([data-theme]) ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
-    :root:not([data-theme]) ::-webkit-scrollbar-thumb:hover { background: var(--text-faint); }
+    :root:not([data-theme]) {
+        & .badge-company { color: #fbbf24; }
+        & ::-webkit-scrollbar { width: 8px; }
+        & ::-webkit-scrollbar-track { background: var(--bg); }
+        & ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+        & ::-webkit-scrollbar-thumb:hover { background: var(--text-faint); }
+    }
 }
-[data-theme="dark"] ::-webkit-scrollbar,
-[data-theme="nord"] ::-webkit-scrollbar,
-[data-theme="dracula"] ::-webkit-scrollbar,
-[data-theme="contrast"] ::-webkit-scrollbar { width: 8px; }
-[data-theme="dark"] ::-webkit-scrollbar-track,
-[data-theme="nord"] ::-webkit-scrollbar-track,
-[data-theme="dracula"] ::-webkit-scrollbar-track,
-[data-theme="contrast"] ::-webkit-scrollbar-track { background: var(--bg); }
-[data-theme="dark"] ::-webkit-scrollbar-thumb,
-[data-theme="nord"] ::-webkit-scrollbar-thumb,
-[data-theme="dracula"] ::-webkit-scrollbar-thumb,
-[data-theme="contrast"] ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
-[data-theme="dark"] ::-webkit-scrollbar-thumb:hover,
-[data-theme="nord"] ::-webkit-scrollbar-thumb:hover,
-[data-theme="dracula"] ::-webkit-scrollbar-thumb:hover,
-[data-theme="contrast"] ::-webkit-scrollbar-thumb:hover { background: var(--text-faint); }
+:is([data-theme="dark"], [data-theme="nord"], [data-theme="dracula"], [data-theme="contrast"]) {
+    & .badge-company { color: #fbbf24; }
+    & ::-webkit-scrollbar { width: 8px; }
+    & ::-webkit-scrollbar-track { background: var(--bg); }
+    & ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+    & ::-webkit-scrollbar-thumb:hover { background: var(--text-faint); }
+}
 
 /* === Reduced Motion === */
 @media (prefers-reduced-motion: reduce) {
@@ -1205,7 +1183,8 @@ body.view-card table {
    adding .masonry and absolutely positioning each card (it computes the
    column width, measures each card's height, and stacks it at its column's
    running bottom) — cards read left-to-right but still pack tightly. Because
-   each card's (row, column) is then known, JS tints a consistent checkerboard. */
+   each card's (row, column) is then known, JS tints a consistent checkerboard.
+   CARD_MIN and CARD_GAP in app.js repeat the 240px and the gap: change both. */
 body.view-card tbody {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
@@ -1238,26 +1217,8 @@ body.view-card tbody tr:hover {
     box-shadow: var(--shadow-md);
 }
 body.view-card td { border: none; padding: 0.25rem 0; }
-body.view-card td::before {
-    content: attr(data-label);
-    font-weight: 600;
-    font-size: 0.7rem;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: var(--text-muted);
-    display: block;
-}
+body.view-card td::before { content: attr(data-label); }
 body.view-card .td-check, body.view-card .td-icon { display: inline-block; }
-body.view-card .td-check::before, body.view-card .td-icon::before { display: none; }
-
-/* ---- Settings form ----
-   The default browser rendering of <legend> sits it *on* the fieldset's top
-   border, which reads as unfinished on a rounded card. Float it to a full-width
-   block header with its own underline instead, so each section's border stays
-   an unbroken frame. Fields stack cleanly one per row at a readable width. */
-/* CL-0047: the .settings-form fieldset/legend/label/control rules that used to
-   live here are now the GLOBAL fieldset/legend/.form-group rules (see "Forms"),
-   so every form matches Settings. Only the merge-screen rule remains. */
 
 /* Merge screen: each candidate value on its own line, radio aligned to text. */
 .merge-option {
@@ -1269,8 +1230,7 @@ body.view-card .td-check::before, body.view-card .td-icon::before { display: non
 .merge-option input[type="radio"] { flex: none; }
 
 /* ---- Utility classes ----
-   These replace the inline style= attributes that used to live in the
-   templates, so the CSP can drop style-src 'unsafe-inline' (CL-0012). */
+   Used instead of inline style= attributes, which the CSP blocks (CL-0012). */
 .nav-actions { display: flex; align-items: center; gap: 0.5rem; }
 .mt-sm { margin-top: 0.5rem; }
 .mt-md { margin-top: 0.75rem; }

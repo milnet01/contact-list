@@ -13,7 +13,7 @@ export default [
             globals: globals.browser,
         },
         rules: {
-            // Every top-level IIFE opts into strict mode itself.
+            // Every top-level function opts into strict mode itself.
             strict: ["error", "function"],
         },
     },

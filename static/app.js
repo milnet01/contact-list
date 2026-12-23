@@ -3,7 +3,15 @@
 // confirmation on [data-confirm] buttons (they submit without it), the
 // custom-field Add/Remove/move controls, card-view layout, Recently viewed,
 // keyboard shortcuts and the Settings tabs.
-(function () {
+
+// Runs one feature. An error in it is reported in the browser's console, and the
+// features after it still run (CL-0266).
+function startFeature(start) {
+    'use strict';
+    try { start(); } catch (e) { reportError(e); }
+}
+
+startFeature(function () {
     'use strict';
 
     // =================================================================
@@ -25,9 +33,14 @@
             setTimeout(function () { flash.remove(); }, 400);
         }, 6000);
     });
+});
+
+startFeature(function () {
+    'use strict';
 
     // =================================================================
-    // Custom confirmation modal (replaces native confirm())
+    // Custom confirmation modal (replaces native confirm()). Bulk selection,
+    // below, shares this block because it asks through askConfirm.
     // =================================================================
     var modal = document.getElementById('confirm-modal');
     var modalMsg = document.getElementById('confirm-message');
@@ -92,89 +105,45 @@
         }
     }
 
+    // While the confirmation dialog is open it is the only thing on the page
+    // that answers a key -- which is what `aria-modal` promises. Stopping the
+    // event keeps it from the keyboard shortcuts, so pressing "n" at a delete
+    // prompt does not navigate away. That needs this listener added before theirs.
+    document.addEventListener('keydown', function (e) {
+        if (!modal || modal.hidden) return;
+        e.stopImmediatePropagation();
+        if (e.key === 'Escape') { closeModal(false); }
+        else if (e.key === 'Tab') { keepTabInModal(e); }
+    });
+
     // data-confirm attribute handler using custom modal
-    document.querySelectorAll('[data-confirm]').forEach(function (el) {
+    document.querySelectorAll('[data-confirm]').forEach(function (button) {
         var confirming = false;
-        el.addEventListener('click', function (e) {
+        button.addEventListener('click', function (e) {
             if (confirming) {
                 confirming = false;
                 return; // allow the native action
             }
-            var msg = this.getAttribute('data-confirm');
+            var msg = button.getAttribute('data-confirm');
             if (!msg) return;  // before preventDefault, or an empty message makes the control inert
             e.preventDefault();
-            var self = this;
             askConfirm(msg).then(function (confirmed) {
                 if (!confirmed) return;
-                // For buttons inside forms, submit the form directly
-                if (self.type === 'submit' && self.form) {
-                    self.form.submit();
+                // A submit button submits its form as a click would, sending its
+                // own name, value and formaction (CL-0265).
+                if (button.type === 'submit' && button.form) {
+                    button.form.requestSubmit(button);
                 } else {
                     // Arm only the re-click, which disarms it synchronously.
-                    // Arming before form.submit() left it armed whenever the
-                    // page did not navigate, so the next click skipped the
+                    // Armed for a form submit, it would stay armed when the page
+                    // does not navigate, and the next click would skip the
                     // confirmation (CL-0079).
                     confirming = true;
-                    self.click();
+                    button.click();
                 }
             });
         });
     });
-
-    // =================================================================
-    // Keyboard shortcuts
-    // =================================================================
-    document.addEventListener('keydown', function (e) {
-        // While the confirmation dialog is open it is the only thing on the
-        // page that answers a key -- which is what `aria-modal` promises.
-        // Without this the single-character shortcuts below still fire, so
-        // pressing "n" at a delete prompt navigates away from it.
-        if (modal && !modal.hidden) {
-            if (e.key === 'Escape') { closeModal(false); }
-            else if (e.key === 'Tab') { keepTabInModal(e); }
-            return;
-        }
-
-        // Ctrl+N, Alt+S and the like belong to the browser and the OS, not to
-        // the single-character shortcuts below (CL-0084).
-        if (e.ctrlKey || e.metaKey || e.altKey) return;
-
-        // Don't capture when typing in inputs
-        var tag = (e.target.tagName || '').toLowerCase();
-        if (tag === 'input' || tag === 'textarea' || tag === 'select') {
-            if (e.key === 'Escape') { e.target.blur(); }
-            return;
-        }
-
-        if (e.key === '/' || e.key === 's') {
-            var searchInput = document.getElementById('search-input');
-            if (searchInput) {
-                e.preventDefault();
-                searchInput.focus();
-            }
-        } else if (e.key === 'n') {
-            // Navigate to new contact
-            window.location.href = document.querySelector('a[href*="/contacts/new"]')?.href || '/contacts/new';
-        } else if (e.key === 'Escape') {
-            // The modal branch above has already returned if one was open.
-            // Dismiss the messages that can be dismissed, not a form's error list.
-            document.querySelectorAll('.flash').forEach(function (f) {
-                if (f.querySelector('.flash-dismiss')) f.remove();
-            });
-        }
-    });
-
-    // =================================================================
-    // Mobile hamburger toggle
-    // =================================================================
-    var navToggle = document.querySelector('.nav-toggle');
-    var navLinks = document.querySelector('.nav-links');
-    if (navToggle && navLinks) {
-        navToggle.addEventListener('click', function () {
-            var open = navLinks.classList.toggle('open');
-            navToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-        });
-    }
 
     // =================================================================
     // Bulk selection
@@ -274,6 +243,62 @@
             });
         });
     }
+});
+
+startFeature(function () {
+    'use strict';
+
+    // =================================================================
+    // Keyboard shortcuts
+    // =================================================================
+    document.addEventListener('keydown', function (e) {
+        // Ctrl+N, Alt+S and the like belong to the browser and the OS, not to
+        // the single-character shortcuts below (CL-0084).
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+        // Don't capture when typing in inputs
+        var tag = (e.target.tagName || '').toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || tag === 'select') {
+            if (e.key === 'Escape') { e.target.blur(); }
+            return;
+        }
+
+        if (e.key === '/' || e.key === 's') {
+            var searchInput = document.getElementById('search-input');
+            if (searchInput) {
+                e.preventDefault();
+                searchInput.focus();
+            }
+        } else if (e.key === 'n') {
+            // Navigate to new contact
+            window.location.href = document.querySelector('a[href*="/contacts/new"]')?.href || '/contacts/new';
+        } else if (e.key === 'Escape') {
+            // Dismiss the messages that can be dismissed, not a form's error list.
+            document.querySelectorAll('.flash').forEach(function (f) {
+                if (f.querySelector('.flash-dismiss')) f.remove();
+            });
+        }
+    });
+});
+
+startFeature(function () {
+    'use strict';
+
+    // =================================================================
+    // Mobile hamburger toggle
+    // =================================================================
+    var navToggle = document.querySelector('.nav-toggle');
+    var navLinks = document.querySelector('.nav-links');
+    if (navToggle && navLinks) {
+        navToggle.addEventListener('click', function () {
+            var open = navLinks.classList.toggle('open');
+            navToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        });
+    }
+});
+
+startFeature(function () {
+    'use strict';
 
     // =================================================================
     // Recently viewed (localStorage)
@@ -285,9 +310,8 @@
     function getRecent() {
         // The try guards the PARSE; it does not guard the SHAPE. JSON.parse of a
         // tampered or legacy value yields any JSON type, and the callers below
-        // then throw on .filter or .name -- aborting the rest of this IIFE, which
-        // takes card-view masonry and every enhancement after it down with it,
-        // on every page, until the user clears storage.
+        // then throw on .filter or .name -- so there is no "Recently viewed" until
+        // the user clears storage.
         var parsed;
         try { parsed = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); }
         catch { return []; }
@@ -370,6 +394,10 @@
             }).catch(function () { /* no answer: the stored list stays */ });
         }
     }
+});
+
+startFeature(function () {
+    'use strict';
 
     // =================================================================
     // Card-view masonry (row-major) + checkerboard
@@ -453,15 +481,14 @@
         window.addEventListener('resize', scheduleCardMasonry);
         layoutCardMasonry();
     }
-})();
+});
 
 // =====================================================================
-// Dynamic custom field rows (with drag-and-drop) — its OWN IIFE, and it
+// Dynamic custom field rows (with drag-and-drop) — its OWN block: it
 // returns early on every page without #custom-fields (only the contact
-// form has it). Keep every page-wide feature out of this block; the two
-// blocks below are separate for that reason.
+// form has it), so keep every page-wide feature out of it.
 // =====================================================================
-(function () {
+startFeature(function () {
     'use strict';
     var container = document.getElementById('custom-fields');
     var addBtn = document.getElementById('add-field');
@@ -591,14 +618,14 @@
             }
         }
     });
-})();
+});
 
 // =====================================================================
-// Sticky filter bar offset + back-to-top button (CL-0048) — its OWN IIFE:
+// Sticky filter bar offset + back-to-top button (CL-0048) — its OWN block:
 // both run on every page, so neither may share a block that returns early
 // (as the custom-fields block above does).
 // =====================================================================
-(function () {
+startFeature(function () {
     'use strict';
 
     // The filter/search bar (.list-controls) sticks below the sticky header;
@@ -630,13 +657,13 @@
             window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' });
         });
     }
-})();
+});
 
 // =====================================================================
-// Tabs (CL-0047) — its OWN IIFE, for the same reason: it must run on the
+// Tabs (CL-0047) — its OWN block, for the same reason: it must run on the
 // Settings page.
 // =====================================================================
-(function () {
+startFeature(function () {
     'use strict';
     document.querySelectorAll('.tabs').forEach(function (tabs) {
         var tabList = tabs.querySelectorAll('.tab');
@@ -690,4 +717,4 @@
             });
         });
     });
-})();
+});

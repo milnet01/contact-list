@@ -476,6 +476,8 @@ class TestMerge:
         assert resp.status_code == 200
         assert b'ann@x.com' in resp.data
         assert b'555-1' in resp.data
+        assert b'<div class="form-actions">' in resp.data
+        assert b'<div class="actions">' not in resp.data
 
     def test_preview_warns_google_copies_of_removed_contacts_stay(
         self, client, app,

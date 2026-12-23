@@ -12,6 +12,11 @@
                      'sort': request.args.get('sort'), 'dir': request.args.get('dir'),
                      'per_page': request.args.get('per_page')} %}
 {% macro list_link(over) %}{{ url_for('contacts.contact_list', **dict(list_state, **over)) }}{% endmacro %}
+{# A heading that sorts by `key`; clicking the sorted column turns it round. #}
+{% macro sort_th(label, key) -%}
+{% set sorted = sort == key %}{% set ascending = sort_dir == 'asc' -%}
+<th class="th-control"{% if sorted %} aria-sort="{{ 'ascending' if ascending else 'descending' }}"{% endif %}><a href="{{ list_link({'sort': key, 'dir': 'desc' if sorted and ascending else 'asc'}) }}">{{ label }} {{ ('▲' if ascending else '▼') if sorted }}</a></th>
+{%- endmacro %}
 {% call page_header('Contacts') %}
     <a class="btn" href="{{ url_for('contacts.new_contact') }}">+ New</a>
 {% endcall %}
@@ -99,10 +104,8 @@
     <thead class="has-controls">
         <tr>
             <th class="th-check th-control"><label><input type="checkbox" id="select-all" aria-label="Select all"> <span>Select all</span></label></th>
-            {% set next_dir = 'desc' if sort == 'name' and sort_dir == 'asc' else 'asc' %}
-            <th class="th-control"{% if sort == 'name' %} aria-sort="{{ 'ascending' if sort_dir == 'asc' else 'descending' }}"{% endif %}><a href="{{ list_link({'sort': 'name', 'dir': next_dir}) }}">Name {{ '▲' if sort == 'name' and sort_dir == 'asc' else ('▼' if sort == 'name' else '') }}</a></th>
-            {% set next_dir = 'desc' if sort == 'type' and sort_dir == 'asc' else 'asc' %}
-            <th class="th-control"{% if sort == 'type' %} aria-sort="{{ 'ascending' if sort_dir == 'asc' else 'descending' }}"{% endif %}><a href="{{ list_link({'sort': 'type', 'dir': next_dir}) }}">Type {{ '▲' if sort == 'type' and sort_dir == 'asc' else ('▼' if sort == 'type' else '') }}</a></th>
+            {{ sort_th('Name', 'name') }}
+            {{ sort_th('Type', 'type') }}
             <th>Email</th>
             <th>Phone</th>
             <th class="th-icon"></th>
