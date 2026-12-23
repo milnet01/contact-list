@@ -3,6 +3,7 @@ mentions the deletion (CL-0320)."""
 
 from __future__ import annotations
 
+import threading
 import time
 from pathlib import Path
 
@@ -421,13 +422,28 @@ def test_connecting_forgets_what_the_last_account_listed(client, app, monkeypatc
         db = get_db()
         _linked(db, 'lee')
         _echo(db, 'lee')
+        _state(db, 'OLD')
     client.get('/contacts/new')
     with client.session_transaction() as s:
         token = s['_csrf_token']
+
+    def held() -> tuple:
+        with app.app_context():
+            db = get_db()
+            state = db.execute('SELECT sync_token, last_synced_at FROM sync_state').fetchone()
+            return (len(models.get_google_seen(db)), len(_echoes(db)), *state)
+
+    before = held()
+    lock = threading.Lock()
+    lock.acquire()
+    with monkeypatch.context() as patched:      # a sync is running (CL-0338)
+        patched.setattr(google_sync, '_sync_lock', lock)
+        page = client.post('/sync/authorize', data={'_csrf_token': token},
+                           follow_redirects=True).get_data(as_text=True)
+    assert google_sync.SYNC_RUNNING_MESSAGE in page
+    assert held() == before
     client.post('/sync/authorize', data={'_csrf_token': token})
-    with app.app_context():
-        assert models.get_google_seen(get_db()) == set()
-        assert _echoes(get_db()) == set()
+    assert held() == (0, 0, None, LONG_AGO)
 
 
 def test_updating_the_app_asks_for_one_full_list(db):

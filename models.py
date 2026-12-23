@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
 import itertools
 import json
 import operator
@@ -567,6 +568,20 @@ def existing_contacts(db: sqlite3.Connection, contact_ids: Sequence[int]) -> lis
     return list(get_contact_names(db, contact_ids))
 
 
+def contact_version(db: sqlite3.Connection, contact_ids: Sequence[int]) -> str:
+    """A short text that changes when anything a form shows of these contacts does.
+    An edit form and the merge page post it back, so that a save does not undo a
+    change they never showed (CL-0339). updated_at will not do: a sync moves it
+    even when nothing changed."""
+    shown = [
+        [*(contact[key] for key in ('type', 'name', 'email', 'phone', 'notes')),
+         [(cf['field_name'], cf['field_value']) for cf in get_custom_fields(db, contact_id)],
+         sorted(get_contact_tags(db, contact_id))]
+        for contact_id in sorted(contact_ids) if (contact := get_contact(db, contact_id))
+    ]
+    return hashlib.sha256(json.dumps(shown).encode()).hexdigest()[:16]
+
+
 def get_custom_fields(db: sqlite3.Connection, contact_id: int) -> list[sqlite3.Row]:
     """A contact's custom fields in the order the user gave them: each save writes
     them again in form order (CL-0334)."""
@@ -763,8 +778,11 @@ def forget_creates_sent(db: sqlite3.Connection, contact_ids: Iterable[int]) -> N
 
 def forget_google_account(db: sqlite3.Connection) -> None:
     """Before connecting, perhaps to another Google account: forget which contacts
-    this one is known to hold, so none is taken for deleted (CL-0320)."""
+    this one is known to hold, so none is taken for deleted (CL-0320), and the
+    token for its changes, so the next sync reads the full list (CL-0338). The
+    baseline stays: it finds the edits not sent yet."""
     with db:
+        db.execute('UPDATE sync_state SET sync_token = NULL')
         db.execute('DELETE FROM google_seen')
         db.execute('DELETE FROM push_echoes')
 

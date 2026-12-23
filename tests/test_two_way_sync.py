@@ -13,6 +13,7 @@ import pytest
 
 import google_sync
 import models
+from routes.sync import _summary_parts
 
 
 class _Exec:
@@ -712,6 +713,46 @@ class TestFieldClear:
         _res, fields, body = service.updated[0]
         assert 'birthdays' not in fields
         assert 'birthdays' not in body
+
+
+class TestWhatThePullCannotBringIn:
+    """CL-0337."""
+
+    def _pull(self, app, db, monkeypatch, *people: dict):
+        return _run_sync(app, db, _FakeService(pull_pages=[
+            {'connections': list(people), 'nextSyncToken': 'NEW'}]), monkeypatch)
+
+    def test_a_contact_that_failed_is_reported_and_asked_for_again(self, app, db, monkeypatch):
+        _set_prev_sync(db, '2020-01-01T00:00:00Z')
+        db.execute("UPDATE sync_state SET sync_token = 'OLD'")
+        db.commit()
+        broken = _person('people/bad', None, 'Bad') | {'emailAddresses': ['not a dict']}
+        result = self._pull(app, db, monkeypatch, broken, _person('people/ok', None, 'Ok'))
+        assert (result.pulled, result.not_imported) == (1, 1)
+        assert '1 could not be brought in from Google' in ', '.join(_summary_parts(result))
+        assert db.execute('SELECT sync_token FROM sync_state').fetchone()[0] == 'OLD'
+        self._pull(app, db, monkeypatch, _person('people/bad', None, 'Bad'))
+        assert db.execute('SELECT sync_token FROM sync_state').fetchone()[0] == 'NEW'
+
+    @pytest.mark.parametrize(('values', 'stored'), [
+        ({'organizations': [{'name': 'Acme'}], 'emailAddresses': [{'value': 'a@x.com'}]},
+         ('Acme', 'company')),
+        ({'emailAddresses': [{'value': 'a@x.com'}], 'phoneNumbers': [{'value': '*111#'}]},
+         ('a@x.com', 'individual')),
+        ({'phoneNumbers': [{'value': '*111#'}]}, ('*111#', 'individual')),
+        ({}, None),
+    ])
+    def test_a_contact_with_no_name_gets_one(self, app, db, monkeypatch, values, stored):
+        self._pull(app, db, monkeypatch, _person('people/x', None) | values)
+        rows = [tuple(r) for r in db.execute('SELECT name, type FROM contacts')]
+        assert rows == ([stored] if stored else [])
+
+    def test_a_name_removed_on_google_stays_here(self, app, db, monkeypatch):
+        self._pull(app, db, monkeypatch, _person('people/x', None, 'Ann'))
+        self._pull(app, db, monkeypatch,
+                   _person('people/x', None) | {'emailAddresses': [{'value': 'a@x.com'}]})
+        assert [tuple(r) for r in db.execute('SELECT name, email FROM contacts')] == [
+            ('Ann', 'a@x.com')]
 
 
 def test_a_google_profile_does_not_stop_an_edit(app, db, monkeypatch):

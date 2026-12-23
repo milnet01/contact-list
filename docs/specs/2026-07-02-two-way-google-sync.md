@@ -420,6 +420,10 @@ deletion:
 
 - Connecting to Google clears `google_seen` and `push_echoes`, because the user
   may choose another account. Contacts from an earlier account are never looked for.
+  It clears the sync token too, so the next sync reads the full list, and it is
+  refused while a sync runs, which would write the old account's contacts back
+  (CL-0338). `last_synced_at` stays. A contact deleted here and gone from the trash
+  comes back with that full list.
 - If a full list holds none of the linked contacts, nothing is looked for. So if
   Google no longer has any of them, they all stay here.
 - A contact in `push_echoes` waits until the last sync is `_GOOGLE_LAG` old.
@@ -544,7 +548,9 @@ sync-token write. Today the code writes
 `sync_state` **only** inside `if new_sync_token:` (`google_sync.py`), so a sync that
 returns no new token would leave `last_synced_at` stale; that must change, or the
 next run's `prev_sync` is old and it re-pushes edits it already pushed. So: always
-update `last_synced_at` on success; update `sync_token` too when present. Advancing
+update `last_synced_at` on success; update `sync_token` too when present, unless a
+contact failed to import. Google would not list that one again until it changes, so
+the old token stays and the next sync asks for the same changes (CL-0337). Advancing
 `last_synced_at` re-baselines dirtiness: a contact is dirty only when `edited_at >=
 prev_sync` or it is pending (§4), and the next sync's `prev_sync` becomes this
 `now`, so nothing this run reconciled counts as dirty next time.
@@ -815,6 +821,7 @@ class SyncResult:
     conflicts_google: int  # conflicts resolved Google-wins
     conflicts_local: int   # conflicts resolved local-wins
     skipped: int         # per-contact push failures (logged, not fatal)
+    not_imported: int    # Google contacts the pull could not store (logged)
     push_no_time: int    # linked contacts whose Google updateTime was absent (§7 fallback)
     no_time_google: list[str]  # names given Google's copy after three misses (§7)
     error: str | None    # fatal error (unchanged semantics from today)
@@ -1163,3 +1170,4 @@ older logs use.
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0300 amendment to §2, §4, §5 Step 1, §8.1 and §13: a contact deleted here or on Google goes to the trash, and one the user deleted is not added back while it is there. INV-4 and INV-9 stand. |
 | impl | 2026-12-24 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0326, CL-0327 and CL-0328 amendments to §4, §5 Step 0, §6, §6.1, §7 and INV-8: a birthday Google cannot hold stays here, edits without a baseline are kept, and only a value the user replaced here is cleared on Google. INV-8 narrowed; no invariant added or withdrawn. |
 | impl | 2026-12-24 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0333 amendment to §6: a name, birthday or biography from the person's Google profile is not sent back. No invariant added or withdrawn. |
+| impl | 2026-12-24 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0337 and CL-0338 amendments to §5 Steps 1 and 3 and §8.1: a contact that fails to import is reported and asked for again, and connecting clears the sync token and waits for a running sync. No invariant added or withdrawn. |

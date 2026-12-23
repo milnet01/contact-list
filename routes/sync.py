@@ -61,6 +61,17 @@ def authorize() -> ResponseReturnValue:
         flash('Google credentials file not found. See setup instructions.', 'error')
         return redirect(url_for('sync.sync_page'))
 
+    # A sync still running would write the old account's contacts back (CL-0338).
+    with google_sync.sync_held_off() as held:
+        if held:
+            _sign_in()
+        else:
+            flash(google_sync.SYNC_RUNNING_MESSAGE, 'warning')
+    return redirect(url_for('sync.sync_page'))
+
+
+def _sign_in() -> None:
+    """Sign in to Google in the browser, and say how it went."""
     # The user may choose another account. First, so a failure here changes nothing.
     models.forget_google_account(get_db())
 
@@ -85,8 +96,6 @@ def authorize() -> ResponseReturnValue:
         log.exception('Auth script error')
         flash('Authentication error. Check the logs for details.', 'error')
 
-    return redirect(url_for('sync.sync_page'))
-
 
 @bp.route('/sync/start', methods=['POST'])
 def start_sync() -> ResponseReturnValue:
@@ -110,7 +119,7 @@ def start_sync() -> ResponseReturnValue:
 
 def _did_any_work(r: google_sync.SyncResult) -> bool:
     return any((r.pulled, r.deleted, r.created, r.updated, r.conflicts_local,
-                r.conflicts_google, r.push_no_time, r.skipped))
+                r.conflicts_google, r.push_no_time, r.skipped, r.not_imported))
 
 
 # The report travels in the session cookie, which a browser drops, report and
@@ -155,6 +164,9 @@ def _summary_parts(r: google_sync.SyncResult) -> list[str]:
             'Google gave no edit time; redo those edits')
     if r.skipped:
         parts.append(f'{r.skipped} skipped')
+    if r.not_imported:
+        parts.append(f'{r.not_imported} could not be brought in from Google and will be '
+                     'tried again (see the log)')
     return parts
 
 

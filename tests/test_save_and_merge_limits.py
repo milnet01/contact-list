@@ -4,6 +4,7 @@ message or works; it never gives an error page and never drops data silently."""
 from __future__ import annotations
 
 import html
+import re
 from typing import ClassVar
 
 import pytest
@@ -229,6 +230,72 @@ class TestMergeKeepsEverythingItPromises:
         self._merge(client, a, b)
         with app.app_context():
             assert models.is_favourite(get_db(), a) == (starred != 'neither')
+
+
+class TestAContactThatChangedMeanwhile:
+    """CL-0339: a form opened before a sync used to undo what the sync brought in."""
+
+    def _version(self, page: str) -> str:
+        return re.search(r'name="version" value="(\w+)"', page)[1]
+
+    def _change(self, app, cid: int) -> None:
+        with app.app_context():
+            db = get_db()
+            with db:
+                db.execute("UPDATE contacts SET phone = '+27 82 000 0009' WHERE id = ?", [cid])
+
+    def _phone_and_notes(self, app, cid: int) -> tuple:
+        with app.app_context():
+            row = models.get_contact(get_db(), cid)
+            return row['phone'], row['notes']
+
+    def test_an_edit_shows_what_changed_and_saves_the_second_time(self, app, client):
+        cid = _contact(app, tags=['gym'], custom_fields=[('Nick', 'A')])
+        form = {'type': 'individual', 'name': 'Ann', 'notes': 'new', 'tags': 'gym',
+                'cf_name': 'Nick', 'cf_value': 'A'}
+        version = self._version(client.get(f'/contacts/{cid}/edit').get_data(as_text=True))
+        self._change(app, cid)
+        resp = _post(client, f'/contacts/{cid}', version=version, **form)
+        page = html.unescape(resp.get_data(as_text=True))
+        assert resp.status_code == 400
+        assert 'Phone is now: +27 82 000 0009' in page and 'Notes is now: (empty)' in page
+        assert 'Tags is now' not in page and 'Nick is now' not in page
+        assert self._phone_and_notes(app, cid) == ('+27 82 000 0009', None)
+        assert _post(client, f'/contacts/{cid}', version=self._version(page),
+                     **form).status_code == 302
+        assert self._phone_and_notes(app, cid) == (None, 'new')
+
+    def test_an_error_on_the_form_does_not_hide_the_change(self, app, client):
+        cid = _contact(app)
+        version = self._version(client.get(f'/contacts/{cid}/edit').get_data(as_text=True))
+        self._change(app, cid)
+        page = _post(client, f'/contacts/{cid}', version=version, type='individual',
+                     name='').get_data(as_text=True)
+        assert self._version(page) == version
+
+    def test_a_sync_that_changed_nothing_does_not_stop_a_save(self, app, client):
+        cid = _contact(app)
+        version = self._version(client.get(f'/contacts/{cid}/edit').get_data(as_text=True))
+        with app.app_context():
+            db = get_db()
+            with db:
+                db.execute("UPDATE contacts SET updated_at = '2030-01-01T00:00:00Z', etag = 'x'")
+        assert _post(client, f'/contacts/{cid}', version=version, type='individual',
+                     name='Ann').status_code == 302
+
+    @pytest.mark.parametrize('changed', [True, False])
+    def test_a_merge_stops_when_one_of_them_changed(self, app, client, changed):
+        a, b = _contact(app), _contact(app)
+        version = self._version(_post(client, '/contacts/merge',
+                                      selected=[str(a), str(b)]).get_data(as_text=True))
+        if changed:
+            self._change(app, b)
+        page = _post(client, '/contacts/merge/apply', follow=True, survivor_id=str(a),
+                     loser_id=[str(b)], field_type='individual', field_name='Ann',
+                     version=version).get_data(as_text=True)
+        assert ('Nothing was merged' in page) == changed
+        with app.app_context():
+            assert (models.get_contact(get_db(), b) is None) != changed
 
 
 class TestValuesTheFormWouldRefuse:

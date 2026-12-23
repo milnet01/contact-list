@@ -141,6 +141,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Google refuses a change that repeats the profile's own name, birthday or
   note, and the app sent those back.
 
+- **A sync says when it could not bring a contact in, and tries again.** (CL-0337)
+  It used to report success, and the change was lost until the contact changed
+  again. A Google contact without a name was left out without a word; it now
+  gets its organization, email or phone as its name.
+
+- **Connecting to Google again starts cleanly.** (CL-0338)
+  The next sync reads your whole Google address book, and you cannot connect
+  while a sync is running.
+
+- **An open form no longer undoes what a sync just changed.** (CL-0339)
+  If a contact changes while you are editing or merging it, the app shows what
+  changed and asks before it saves.
+
 - **Moving custom fields up or down is saved.** (CL-0334)
   They were always shown in alphabetical order. Exports use your order too.
 

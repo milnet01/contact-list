@@ -33,6 +33,7 @@
       action="{% if editing %}{{ url_for('contacts.update', contact_id=contact.id) }}{% else %}{{ url_for('contacts.create') }}{% endif %}">
     <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="ref" value="{{ ref }}">
+    {% if editing %}<input type="hidden" name="version" value="{{ version }}">{% endif %}
 
     <fieldset>
         <legend>Basic Info</legend>

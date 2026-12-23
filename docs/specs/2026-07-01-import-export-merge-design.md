@@ -383,7 +383,9 @@ becomes the next free `Email <n>` / `Phone <n>` field, and so does one in such a
 field of a merged contact. The survivor is a favourite if any of them was
 (CL-0336). A
 `survivor_id` or `loser_id` that is not a possible id, or is repeated, refuses
-the whole request with "Invalid merge request." (CL-0161).
+the whole request with "Invalid merge request." (CL-0161). The page posts back
+`models.contact_version` of the contacts it showed; when one has changed since,
+nothing is merged and the user is told so (CL-0339).
 `merge_contacts(db, survivor_id, loser_ids, fields, custom_fields)` in
 `models.py`. To satisfy INV-3 (atomic) and INV-4 (validated) without duplicating
 the write path, `update_contact`'s body is refactored into a private

@@ -25,6 +25,7 @@ from models import (
     MAX_CUSTOM_FIELDS,
     MAX_TAGS,
     _normalize_tags,
+    contact_version,
     get_contact,
     get_contact_tags,
     get_custom_fields,
@@ -136,6 +137,7 @@ def merge_preview() -> ResponseReturnValue:
         loser_ids=loser_ids, core=core, customs=list(union.values()),
         tags_str=', '.join(tag_union[:MAX_TAGS]), dropped_tags=tag_union[MAX_TAGS:],
         max_tags=MAX_TAGS, back=back, google_losers=google_losers,
+        version=contact_version(db, [c['id'] for c in contacts]),
     )
 
 
@@ -152,6 +154,11 @@ def merge_apply() -> ResponseReturnValue:
         flash('Invalid merge request.', 'error')
         return redirect(back)
     survivor_id, *loser_ids = ids
+    version = contact_version(db, ids)
+    if request.form.get('version', version) != version:
+        flash('One of these contacts changed while the merge page was open, in a sync '
+              'or another tab. Nothing was merged. Please choose them again.', 'error')
+        return redirect(back)
     # Read before merge_contacts deletes the losers: their values may be kept.
     involved = [c for c in (get_contact(db, i) for i in ids) if c]
 

@@ -38,6 +38,7 @@ from models import (
     add_tags,
     clear_contact_photo,
     clear_photo_source,
+    contact_version,
     create_contact,
     custom_value_over_cap,
     delete_contact,
@@ -511,7 +512,30 @@ def edit(contact_id: int) -> ResponseReturnValue:
         'contact_form.html', contact=contact, custom_fields=cfs, editing=True,
         ref=ref, photo_ext=photo_ext,
         tags_str=', '.join(get_contact_tags(db, contact_id)),
+        version=contact_version(db, [contact_id]),
     )
+
+
+def _changed_meanwhile(
+    db: sqlite3.Connection, contact: sqlite3.Row, fields: dict,
+    custom_fields: list[tuple[str, str]],
+) -> list[str]:
+    """The message for a form opened before the contact last changed, naming what
+    is stored now and differs from the form (CL-0339)."""
+    now = {key.capitalize(): contact[key] for key in ('type', 'name', 'email', 'phone', 'notes')}
+    now |= {cf['field_name']: cf['field_value'] for cf in get_custom_fields(db, contact['id'])}
+    now['Tags'] = ', '.join(get_contact_tags(db, contact['id']))
+    form = {key.capitalize(): value for key, value in fields.items()}
+    form |= dict(custom_fields)
+    form['Tags'] = ', '.join(sorted(_normalize_tags(request.form.get('tags', '')),
+                                    key=str.casefold))
+    return [
+        'This contact changed while the form was open, in a sync or another tab. '
+        'Nothing is saved yet. Save again to keep what the form says, or Cancel to '
+        'keep the contact as it is now.',
+        *(f'{label} is now: {now.get(label) or "(empty)"}' for label in {**now, **form}
+          if (now.get(label) or '') != (form.get(label) or '')),
+    ]
 
 
 @bp.route('/contacts/<int:contact_id>', methods=['POST'])
@@ -524,6 +548,11 @@ def update(contact_id: int) -> ResponseReturnValue:
     ref = _safe_ref(_get_ref())
     fields, custom_fields, errors = _validate_form(
         request.form, [contact], held_values(db, [contact_id]))
+
+    version = contact_version(db, [contact_id])
+    opened = request.form.get('version', version)
+    if not errors and opened != version:
+        errors, opened = _changed_meanwhile(db, contact, fields, custom_fields), version
 
     if errors:
         return render_template(
@@ -538,6 +567,7 @@ def update(contact_id: int) -> ResponseReturnValue:
             # and a ticked Remove is lost on resubmit (CL-0079).
             photo_ext=get_contact_photo_ext(db, contact_id),
             remove_photo=bool(request.form.get('remove_photo')),
+            version=opened,
         ), 400
 
     update_contact(

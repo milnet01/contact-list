@@ -48,6 +48,7 @@
     <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="survivor_id" value="{{ survivor_id }}">
     <input type="hidden" name="ref" value="{{ back }}">
+    <input type="hidden" name="version" value="{{ version }}">
     {% for lid in loser_ids %}<input type="hidden" name="loser_id" value="{{ lid }}">{% endfor %}
 
     {% for field in ['name', 'type', 'email', 'phone', 'notes'] %}

@@ -40,6 +40,7 @@ class SyncResult:
     conflicts_google: int = 0  # conflicts resolved Google-wins
     conflicts_local: int = 0   # conflicts resolved local-wins
     skipped: int = 0           # per-contact push failures (logged, not fatal)
+    not_imported: int = 0      # Google contacts the pull could not store (logged)
     push_no_time: int = 0      # linked contacts whose Google updateTime was absent
     # Names given Google's copy after NO_TIME_GIVE_UP misses (spec §7, CL-0126).
     no_time_google: list[str] = field(default_factory=list)
@@ -418,6 +419,7 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
                 db.execute('ROLLBACK TO SAVEPOINT person')
                 db.execute('RELEASE SAVEPOINT person')
                 log.exception('Skipping a contact that failed to import')
+                result.not_imported += 1
             else:
                 if imported is not None:
                     synced += 1
@@ -461,9 +463,10 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
     _push_local_changes(service, db, region, dirty_linked, local_only, started, result)
 
     # --- Step 3: finalise. The pull has committed, so its sync token is saved
-    # whatever the push did. last_synced_at is the dirty-set baseline, and it
-    # always advances: an edit Step 2 left unpushed is marked in sync_pending
-    # with the baseline it dates from, so the next sync still sees it (spec
+    # whatever the push did, unless a contact failed to import: Google would not
+    # list that one again until it changes (CL-0337). last_synced_at is the
+    # dirty-set baseline, and it always advances: an edit Step 2 left unpushed is
+    # marked in sync_pending with the baseline it dates from, so the next sync still sees it (spec
     # 2026-07-02-two-way-google-sync.md, partial run; CL-0121). Holding the
     # shared baseline instead kept every contact pushed this run dirty too.
     db.execute(
@@ -472,7 +475,7 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
            ON CONFLICT(id) DO UPDATE SET
                sync_token = COALESCE(excluded.sync_token, sync_state.sync_token),
                last_synced_at = excluded.last_synced_at""",
-        [new_sync_token],
+        [None if result.not_imported else new_sync_token],
     )
     # An edit saved after Step 0 is in no snapshot, and Step 2 may have pushed
     # its contact as it was before the edit: mark it pending (CL-0124).
@@ -1499,9 +1502,6 @@ def _upsert_person(
 
     names = person.get('names', [])
     name = names[0].get('displayName', '') if names else ''
-    if not name:
-        return None
-
     etag = person.get('etag')
     emails = person.get('emailAddresses', [])
     email = emails[0].get('value') if emails else None
@@ -1518,8 +1518,13 @@ def _upsert_person(
     cf = _google_fields(person, org_name)
 
     existing = db.execute(
-        'SELECT id, type FROM contacts WHERE google_id = ?', [google_id]
+        'SELECT id, type, name FROM contacts WHERE google_id = ?', [google_id]
     ).fetchone()
+    # Google does not ask for a name, and this app does (CL-0337).
+    name = name or (existing['name'] if existing else org_name or email or phone)
+    if not name:
+        log.warning('Left out a Google contact with no name, organization, email or phone')
+        return None
 
     if existing:
         contact_id = existing['id']
