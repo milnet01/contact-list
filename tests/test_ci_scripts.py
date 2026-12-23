@@ -133,6 +133,20 @@ def test_a_secret_scan_that_ignores_its_input_does_not_refuse_the_push(repo):
     assert 'CHECKS RAN' in done.stdout, (done.returncode, done.stderr)
 
 
+def test_a_branch_that_moves_during_the_checks_is_not_pushed(repo):
+    """CL-0325: git reads the branch again after the hook, so a commit made while
+    the checks ran went out untested."""
+    _script(repo.path / 'local-ci.sh', 'git commit -q --allow-empty -m late; echo "CHECKS RAN"')
+    before = repo.commit()
+    (repo.path / 'code.py').write_text('changed\n')
+    after = repo.commit()
+    done = repo.run('.githooks/pre-push', 'origin', 'url',
+                    input=f'refs/heads/main {after} refs/heads/main {before}\n')
+    assert 'CHECKS RAN' in done.stdout
+    assert done.returncode == 1
+    assert 'moved while the checks ran' in done.stderr
+
+
 @pytest.mark.parametrize('signal_name', ['TERM', 'HUP'])
 def test_stopping_the_checks_leaves_their_caller_running(repo, signal_name):
     """CL-0184: and it stops the tools it started."""

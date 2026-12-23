@@ -147,6 +147,15 @@ fi
 
 echo
 if "$REPO_ROOT/local-ci.sh"; then
+    # git reads each branch again once this hook ends, and sends what it finds.
+    # A commit made during the run would go out untested (CL-0325).
+    while read -r local_ref local_sha _r _remote_sha; do
+        { [ -z "${local_sha:-}" ] || [ "$local_sha" = "$Z40" ]; } && continue
+        if [ "$(git rev-parse --verify --quiet "$local_ref")" != "$local_sha" ]; then
+            echo "pre-push: $local_ref moved while the checks ran -- push again to test what it holds now." >&2
+            exit 1
+        fi
+    done <<<"$input"
     echo "pre-push: local CI green — pushing."
     exit 0
 fi
