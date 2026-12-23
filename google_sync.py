@@ -369,6 +369,10 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
         # the page's transaction held SQLite's write lock across the network.
         photo_jobs: list[tuple[int, dict]] = []
         page_gone: set[str] = set()
+        # Look again for edits saved since Step 0, holding the write lock so that
+        # none lands before this page commits (CL-0322).
+        db.execute('BEGIN IMMEDIATE')
+        edited = dirty_google_ids | models.get_edited_google_ids(db, started)
         for person in results.get('connections', []):
             if google_id := person.get('resourceName'):
                 metadata = person.get('metadata', {})
@@ -386,7 +390,7 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
             try:
                 db.execute('SAVEPOINT person')
                 imported = _upsert_person(
-                    db, person, region, dirty_google_ids, not_added)
+                    db, person, region, edited, not_added)
                 db.execute('RELEASE SAVEPOINT person')
             except Exception:
                 db.execute('ROLLBACK TO SAVEPOINT person')

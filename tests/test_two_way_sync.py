@@ -302,7 +302,8 @@ class TestTombstoneForAnEditedContact:
     def test_unedited_contact_is_still_deleted(self, app, db, monkeypatch):
         cid = models.create_contact(db, 'individual', 'Linked Lee', 'lee@x.com')
         _link(db, cid, 'people/lee')
-        _set_prev_sync(db, '2099-06-01T00:00:00Z')  # after the edit: not dirty
+        _make_dirty_edit(db, cid, when='2019-01-01T00:00:00Z')  # before that sync: not dirty
+        _set_prev_sync(db, '2020-01-01T00:00:00Z')
         service = _FakeService(pull_pages=[self._TOMBSTONE])
         result = _run_sync(app, db, service, monkeypatch)
         assert result.error is None
@@ -665,6 +666,7 @@ class TestPullReplacesDifferentlyCasedLocalFields:
         cid = models.create_contact(
             db, 'individual', 'Bea', custom_fields=[('Birthday', '1980-01-01')])
         _link(db, cid, 'people/bea')
+        _make_dirty_edit(db, cid, when='2019-01-01T00:00:00Z')  # not during the sync
         pull = [{'connections': [{
             'resourceName': 'people/bea',
             'names': [{'displayName': 'Bea'}],

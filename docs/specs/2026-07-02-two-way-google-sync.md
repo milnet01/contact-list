@@ -386,16 +386,21 @@ only the photo fetch used: the signature is now
 `_upsert_person(db, person, region, skip_google_ids=frozenset(),
 not_added=frozenset())`.)
 
+**An edit saved since Step 0 is deferred too (CL-0322).** Before applying each
+page, the pull takes the write lock and adds the linked contacts edited at or after
+`started` to `skip_google_ids`. The lock is held until the page commits, so no edit
+lands in between. Step 3 marks such a contact pending, and the next sync resolves it.
+
 **A delete tombstone is checked before the deferral (CL-0070).** A pulled person
 with `metadata.deleted` set is handled first:
 
 - **Not edited here** (`resourceName` not in `skip_google_ids`): the local contact
   is deleted, as before.
-- **Edited here since the last sync** (`resourceName` in `skip_google_ids`): the
+- **Edited here since the last sync, or during this one** (`resourceName` in `skip_google_ids`): the
   local contact is **kept and unlinked** — `google_id` and `etag` set to NULL —
   and nothing else about it changes. The local edit is the newer deliberate act,
   so it is not destroyed. An unlinked contact is local-only, so Step 2 creates it
-  on Google again in this same run. The cost, accepted by the user on
+  on Google again in this same run, or in the next one if the edit came after Step 0. The cost, accepted by the user on
   2026-09-25: a deletion made on Google is undone, and the user deletes the
   contact again by hand.
 
@@ -1021,6 +1026,9 @@ Test-first (TDD), mocking the Google API client at the external boundary (DESIGN
   a 404 deletes the contact and its photo file, and is counted. Another error, a
   list with none of our contacts, a contact from another account, one just sent and
   one edited during the sync each delete nothing.
+- **An edit saved during the sync (§5 Step 1, CL-0322)** —
+  `tests/test_deleted_on_google.py`: it survives whether Google lists the contact as
+  deleted or as changed, and the next sync sends it.
 - **Outage vs lost grant (§3)** — a refresh raising `TransportError`, or
   `RefreshError` with `retryable=True`, makes `sync_contacts` return the
   unreachable message, leaves the token file in place, and makes
@@ -1070,8 +1078,9 @@ Test-first (TDD), mocking the Google API client at the external boundary (DESIGN
   locally, local pushed to Google, skipped-for-retry} — never a partial merge and
   never both writes.
 - **INV-9** — A pull never deletes a contact in Step 0's `dirty_linked` set
-  (§4). A delete tombstone for one unlinks it instead, and the same run's push
-  creates it on Google again (§5 Step 1, CL-0070). A tombstone is never skipped
+  (§4), or one edited since. A delete tombstone for one unlinks it instead, and the
+  same run's push creates it on Google again, or the next run's if it was edited
+  after Step 0 (§5 Step 1, CL-0070, CL-0322). A tombstone is never skipped
   unapplied, because the sync token consumes it and Google does not resend it.
 
 ## 15. Out of scope (v2.0)
@@ -1115,3 +1124,4 @@ older logs use.
 | impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0221 amendment to §5, §7 and §13: contacts are read, created and updated in batches, and a refused batch is sent again without the contact at fault. No invariant added or withdrawn. |
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0318 amendment to §1 and §5: the live read asks for `metadata`, and an update sends the contact source back. CL-0319 amendment to §8.1: the Sync page keeps its messages. No invariant added or withdrawn. |
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0320 amendment to §5 Step 1, §8.1 and §13: a linked contact the pull should have returned is read by name, and a 404 is treated as a tombstone; the pull asks for `metadata`. No invariant added or withdrawn. |
+| impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0322 amendment to §5 Step 1, §13 and INV-9: a contact edited since Step 0 is deferred, or unlinked by a tombstone, like one edited before it. No invariant added or withdrawn. |

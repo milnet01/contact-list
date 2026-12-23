@@ -218,6 +218,33 @@ class TestAListOfChanges:
         result = _run_sync(app, db, service, monkeypatch)
         assert _names(db) == ['ann'] and result.deleted == 1
 
+    @pytest.mark.parametrize('listed_as', [{'deleted': True}, {}], ids=['deleted', 'changed'])
+    def test_an_edit_saved_during_the_sync_is_kept(
+            self, app, db, monkeypatch, listed_as):
+        """CL-0322: whatever Google's list says about that contact."""
+        _linked(db, 'ann', 'lee')
+        _state(db, 'OLD')
+        lee = db.execute("SELECT id FROM contacts WHERE name = 'lee'").fetchone()['id']
+
+        class _EditedMeanwhile(_Service):
+            def list(self, **kwargs):
+                models.update_contact(db, lee, 'individual', 'lee edited')
+                return super().list(**kwargs)
+
+        service = _EditedMeanwhile(['people/lee'])
+        service.pull_pages[0]['connections'][0]['metadata'] = listed_as
+        result = _run_sync(app, db, service, monkeypatch)
+        row = models.get_contact(db, lee)
+        assert row is not None, 'the contact was deleted, and the edit with it'
+        assert (row['name'], result.deleted) == ('lee edited', 0)
+        assert row['google_id'] == (None if listed_as else 'people/lee')
+        # The next sync sends the edit to Google.
+        service = _Service(get_responses={'people/lee': {
+            'resourceName': 'people/lee', 'etag': 'e', 'metadata': {'sources': [
+                {'type': 'CONTACT', 'updateTime': '2020-06-01T00:00:00Z'}]}}})
+        result = _run_sync(app, db, service, monkeypatch)
+        assert (result.created, result.updated) == ((1, 0) if listed_as else (0, 1))
+
 
 @pytest.mark.parametrize('how', ['listed as deleted', 'missing'])
 def test_the_photo_file_goes_too(app, db, monkeypatch, how):
