@@ -90,6 +90,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Error and warning messages stay on screen until you close them.** (CL-0321)
   They used to fade after six seconds, on every page but Google Sync.
 
+- **The contacts page is smaller.** (CL-0224)
+  Each star carried a hidden form of its own; the stars now share one.
+
 - **A malformed form token now gives "Forbidden", not an error page.** (CL-0142)
 
 - **Google sign-in opens the browser in the Linux download.** (CL-0143)

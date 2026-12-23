@@ -1290,7 +1290,6 @@ body.view-card .td-check::before, body.view-card .td-icon::before { display: non
 }
 
 /* CL-0039: favourite / pinned star toggle (list rows + detail header) */
-.fav-form,
 .fav-form-inline {
     display: inline;
     margin: 0;

@@ -1348,7 +1348,7 @@ efficiency / coding standards every item must comply with.
   Kind: perf.
   Source: review-2026-12-12 RC-30; RC-F/P2 (app.js:399).
 
-- 📋 [CL-0224] **Each list row carries its own hidden favourite form, 14% of the page.**
+- ✅ [CL-0224] **Each list row carries its own hidden favourite form, 14% of the page.**
   Review type: Codebase.
   templates/contacts.html:150-158 and _macros.html:57: at 200 rows the fav
   forms are 65,784 of 467,783 bytes. Fix: make the star a button with
@@ -1356,6 +1356,9 @@ efficiency / coding standards every item must comply with.
   Proof test: favourite toggle tests stay green; a new test finds no
   fav-<id> forms in the list.
   Severity: other. Batch: PERF-1.
+  Resolved (2026-12-23): the star is a submit button of #bulk-form, with
+  formaction and the wanted state as its value. The new list test failed
+  before the change and passes after it.
   **Layman:** The contacts page is bigger than it needs to be.
   Kind: optimize.
   Source: review-2026-12-12 RC-32 (part); RC-P2 (contacts.html:153).

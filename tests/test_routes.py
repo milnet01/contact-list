@@ -919,15 +919,20 @@ class TestFavourites:
         assert resp.status_code == 302
         assert resp.headers['Location'].endswith(f'/contacts/{cid}')
 
-    def test_list_shows_star_and_toggle_form(self, client, app):
-        cid = self._make(app, name='Zoe')
+    def test_list_star_is_a_button_of_the_bulk_form(self, client, app):
+        """CL-0224: no form per row; the star posts through #bulk-form."""
+        starred, plain = self._make(app, name='Zoe'), self._make(app, name='Amy')
         token = _get_csrf(client)
-        client.post(f'/contacts/{cid}/favourite',
+        client.post(f'/contacts/{starred}/favourite',
                     data={'_csrf_token': token, 'favourite': '1'})
-        resp = client.get('/contacts')
-        assert resp.status_code == 200
-        assert '★'.encode() in resp.data
-        assert f'id="fav-{cid}"'.encode() in resp.data
+        page = client.get('/contacts').get_data(as_text=True)
+        assert 'id="fav-' not in page
+        start = page.index('id="bulk-form"')
+        form = page[start:page.index('</form>', start)]
+        for cid, value, glyph in ((starred, '0', '★'), (plain, '1', '☆')):
+            assert re.search(
+                rf'<button type="submit" formaction="/contacts/{cid}/favourite" '
+                rf'name="favourite" value="{value}" [^>]*>{glyph}</button>', form)
 
     def test_detail_shows_star_toggle(self, client, app):
         cid = self._make(app, name='Zoe')

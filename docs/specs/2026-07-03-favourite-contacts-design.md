@@ -157,7 +157,7 @@ def toggle_favourite(contact_id: int):
   missing or garbled `favourite` field — resolves to un-star (by design; the POST
   is still CSRF-guarded, so this is not a security issue).
 - **Return target:** reuses `_safe_ref`/`_get_ref` (local-paths-only). The
-  **list** row form submits a `ref` (see §5), so starring on list page 3 returns
+  **list** submits a `ref` (see §5), so starring on list page 3 returns
   to page 3 with filters intact. The **detail** page form submits as `ref` the
   detail page's own URL, carrying the detail page's `ref`, so starring returns
   to the same detail page with its Back target intact (CL-0120). A request with
@@ -179,24 +179,15 @@ def toggle_favourite(contact_id: int):
   already inside one big `<form id="bulk-form">` (the bulk-delete / merge form,
   which opens before `<table>` and closes after `</table>`). HTML forbids nested
   `<form>` elements, so the per-row star toggle **must not** be a `<form>` inside
-  the row. Use HTML5 form-association instead: render one
-  `<form id="fav-{{ c.id }}" method="post" action="{{ url_for('contacts.toggle_favourite', contact_id=c.id) }}">`
-  per contact **outside** `#bulk-form` — a second `{% for c in contacts %}` loop
-  placed after its `</form>` but still inside the `{% if contacts %}` block — each
-  carrying the hidden `_csrf_token`
-  (`{{ csrf_token() }}`), the desired `favourite` value
-  (`{{ 0 if c.is_favourite else 1 }}`), and a hidden `ref` =
-  `request.full_path.rstrip('?')` — the same expression the row's detail link uses,
-  here as a hidden-field value (Jinja-autoescaped; the browser re-encodes it on
-  submit), so page/sort/filter args survive. In the row itself, place the
-  `<button form="fav-{{ c.id }}" type="submit" class="fav-toggle">` inside the
-  existing Name cell's `.name-cell` div (no new column, so the `<thead>` and
-  column alignment are untouched) — the `form=` attribute binds the button to its
-  out-of-table form even though the button sits inside `#bulk-form`. The button
-  shows a filled star (★) when `c.is_favourite`, an outline star (☆) otherwise,
-  with an `aria-label` of "Remove from favourites" / "Add to favourites". (This emits
-  one tiny `<form>` per listed contact, up to `per_page` (≤200), after the table —
-  harmless for a single-user localhost app.)
+  the row. The star is instead a submit button of `#bulk-form` itself, in the
+  Name cell's `.name-cell` div (no new column):
+  `<button type="submit" formaction="{{ url_for('contacts.toggle_favourite', contact_id=c.id) }}" name="favourite" value="{{ 0 if c.is_favourite else 1 }}" class="fav-toggle">`.
+  `formaction` sends the form to the toggle route, and `#bulk-form` already
+  carries `_csrf_token` and `ref` = `request.full_path.rstrip('?')`, so
+  page/sort/filter args survive. Ticked rows are posted too, and the route
+  ignores them. The button shows a filled star (★) when `c.is_favourite`, an
+  outline star (☆) otherwise, with an `aria-label` of "Remove from favourites" /
+  "Add to favourites". A hidden form per row made the page larger (CL-0224).
 - **Detail (`contact_detail.html`):** a standalone star-toggle
   `<form method="post" action="{{ url_for('contacts.toggle_favourite', contact_id=contact.id) }}">`
   in the `.detail-header` beside the name / type badge — the detail page has no

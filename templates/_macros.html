@@ -49,12 +49,13 @@
 {%- endmacro %}
 
 {# The Name cell of a contact row: avatar (or photo) and link to the detail
-   page, plus the star and the "edited" hint where the page has them. The
+   page, plus the star and the "edited" hint where the page has them. The star
+   posts through the form around the row, which carries the CSRF token and ref. The
    Birthdays and Duplicates queries do not select has_photo, so those pages
    pass no photo_url and show the letter avatar. #}
-{% macro name_cell(c, href, photo_url=none, star_form=none, edited='') -%}
+{% macro name_cell(c, href, photo_url=none, star_url=none, edited='') -%}
 <div class="name-cell">
-    {% if star_form %}<button form="{{ star_form }}" type="submit" class="fav-toggle" aria-label="{{ 'Remove from favourites' if c.is_favourite else 'Add to favourites' }}">{{ '★' if c.is_favourite else '☆' }}</button>
+    {% if star_url %}<button type="submit" formaction="{{ star_url }}" name="favourite" value="{{ 0 if c.is_favourite else 1 }}" class="fav-toggle" aria-label="{{ 'Remove from favourites' if c.is_favourite else 'Add to favourites' }}">{{ '★' if c.is_favourite else '☆' }}</button>
     {% endif %}
     {% if photo_url %}<img class="avatar" src="{{ photo_url }}" alt="" loading="lazy">
     {% else %}{{ avatar(c.name) }}
