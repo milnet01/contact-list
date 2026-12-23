@@ -7,7 +7,9 @@ no fan-out (INV-6), filter-view treatment (INV-7), and merge tag-union (INV-8).
 """
 from __future__ import annotations
 
+import csv
 import html
+import io
 import re
 from urllib.parse import parse_qs, urlparse
 
@@ -344,3 +346,80 @@ class TestTagRoutes:
         query = parse_qs(urlparse(html.unescape(nxt.group(1))).query)
         assert query['page'] == ['2']
         assert query.get('tag') == ['many']
+
+
+# --- Tags in export and import (CL-0302) --------------------------------------
+
+class TestTagsTravelInFiles:
+    @staticmethod
+    def _import(client, body: bytes, filename: str):
+        return client.post('/contacts/import', data={
+            '_csrf_token': _get_csrf(client), 'file': (io.BytesIO(body), filename),
+        }, content_type='multipart/form-data')
+
+    @staticmethod
+    def _import_csv(client, text: str, *targets: str):
+        data = {'_csrf_token': _get_csrf(client), 'csv_text': text}
+        data.update({f'map_{i}': target for i, target in enumerate(targets)})
+        return client.post('/contacts/import/apply', data=data)
+
+    @staticmethod
+    def _tags(app, name: str) -> list[str]:
+        with app.app_context():
+            db = get_db()
+            return next(models.get_contact_tags(db, c['id'])
+                        for c in models.list_contacts(db)[0] if c['name'] == name)
+
+    def test_csv_has_one_tags_column(self, client, app):
+        with app.app_context():
+            models.create_contact(get_db(), 'individual', 'Alice', tags=['work', 'Family'])
+            models.create_contact(get_db(), 'individual', 'Bob')
+        rows = list(csv.DictReader(
+            io.StringIO(client.get('/contacts/export').get_data(as_text=True))))
+        assert [r['Tags'] for r in rows] == ['Family, work', '']
+
+    def test_csv_tag_cannot_run_as_a_formula(self, client, app):
+        with app.app_context():
+            models.create_contact(get_db(), 'individual', 'Alice', tags=['=1+1'])
+        assert b'"\'=1+1"' in client.get('/contacts/export').data
+
+    def test_csv_import_offers_and_adds_tags(self, client, app):
+        page = self._import(client, b'Name,Tags\nAlice,"work, Family"\n', 'c.csv')
+        assert '<option value="tags" selected>' in page.get_data(as_text=True)
+        self._import_csv(client, 'Name,Tags\nAlice,"work, Family"\n', 'name', 'tags')
+        assert self._tags(app, 'Alice') == ['Family', 'work']
+
+    def test_vcard_round_trip(self, client, app):
+        tags = ['a;b', 'back\\slash', 'work']
+        with app.app_context():
+            cid = models.create_contact(get_db(), 'individual', 'Alice', tags=tags)
+        body = client.get('/contacts/export/vcard').data
+        assert b'CATEGORIES:a\\;b,back\\\\slash,work\r\n' in body
+        with app.app_context():
+            models.delete_contact(get_db(), cid)
+        self._import(client, body, 'c.vcf')
+        assert self._tags(app, 'Alice') == tags
+
+    def test_vcard_without_tags_has_no_categories(self, client, app):
+        with app.app_context():
+            models.create_contact(get_db(), 'individual', 'Alice')
+        assert b'CATEGORIES' not in client.get('/contacts/export/vcard').data
+
+    def test_import_adds_to_the_tags_already_there(self, client, app):
+        # Tags are not sent to Google, so adding one is not an edit to send.
+        with app.app_context():
+            db = get_db()
+            cid = models.create_contact(db, 'individual', 'Alice', tags=['Work'])
+            db.execute('DELETE FROM contact_edits')
+            db.commit()
+        self._import_csv(client, 'Name,Tags\nAlice,"work, gym"\n', 'name', 'tags')
+        assert self._tags(app, 'Alice') == ['gym', 'Work']
+        with app.app_context():
+            assert models.get_edited_at(get_db(), cid) is None
+
+    def test_import_stops_at_the_cap_and_says_so(self, client, app):
+        many = ', '.join(f't{i:02}' for i in range(models.MAX_TAGS + 3))
+        resp = self._import_csv(client, f'Name,Tags\nAlice,"{many}"\n', 'name', 'tags')
+        assert len(self._tags(app, 'Alice')) == models.MAX_TAGS
+        assert f'3 tag(s) past the limit of {models.MAX_TAGS} were dropped' \
+            in resp.get_data(as_text=True)

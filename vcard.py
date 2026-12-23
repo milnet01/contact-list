@@ -7,7 +7,8 @@ plus vCard 2.1's quoted-printable values (CL-0075). The birthday, address and
 organization custom fields travel as the standard BDAY, ADR and ORG so other
 apps read them; every other custom field round-trips via
 `X-CL;X-LABEL=<name>:<value>`. Custom-field names are constrained to a
-param-safe character set, so X-LABEL needs no quoting.
+param-safe character set, so X-LABEL needs no quoting. Tags travel as the
+standard CATEGORIES (CL-0302).
 """
 
 from __future__ import annotations
@@ -63,8 +64,9 @@ def _unescape(value: str) -> str:
     return ''.join(out)
 
 
-def _split_structured(value: str) -> list[str]:
-    """Split a structured value (N, ADR, ORG) on unescaped ';'."""
+def _split_structured(value: str, separator: str = ';') -> list[str]:
+    """Split a structured value (N, ADR, ORG) on unescaped ';', or a list value
+    (CATEGORIES) on unescaped ','."""
     parts: list[str] = []
     buf: list[str] = []
     i = 0
@@ -73,7 +75,7 @@ def _split_structured(value: str) -> list[str]:
         if c == '\\' and i + 1 < len(value):
             buf.append(value[i:i + 2])
             i += 2
-        elif c == ';':
+        elif c == separator:
             parts.append(''.join(buf))
             buf = []
             i += 1
@@ -127,7 +129,7 @@ def _standard_property(name: str, value: str, contact_type: str | None) -> str |
 def iter_emit(contacts: Iterable[dict]) -> Iterator[str]:
     """Yield one serialised vCard 3.0 per contact, CRLF-terminated, so an export can
     stream card by card (CL-0067). Each contact is a dict with keys type, name,
-    email, phone, notes, custom_fields (list of (name, value))."""
+    email, phone, notes, custom_fields (list of (name, value)) and tags (list)."""
     for c in contacts:
         name = c['name']
         lines = ['BEGIN:VCARD', 'VERSION:3.0', f'FN:{_escape(name)}']
@@ -155,6 +157,8 @@ def iter_emit(contacts: Iterable[dict]) -> Iterator[str]:
                 _standard_property(fn, fv, c.get('type'))
                 or f'X-CL;X-LABEL={fn}:{_escape(fv)}'
             )
+        if c.get('tags'):
+            lines.append('CATEGORIES:' + ','.join(_escape(t) for t in c['tags']))
         lines.append('END:VCARD')
         yield ''.join(_fold(line) + '\r\n' for line in lines)
 
@@ -200,6 +204,7 @@ def _finalize(card: dict) -> dict | None:
         'phone': phone,
         'notes': card['notes'],
         'custom_fields': custom,
+        'tags': card['tags'],
     }
 
 
@@ -309,6 +314,7 @@ def parse(text: str) -> list[dict]:
       emails,
       phones        unescaped values in file order.
       custom        (label, unescaped value) per X-CL line or phone extension.
+      tags          unescaped CATEGORIES values, of every such line.
     A single-valued property keeps its first occurrence for ORG, BDAY and ADR
     and its last for FN, N, KIND and NOTE; a line is read once and not compared.
     """
@@ -325,7 +331,7 @@ def parse(text: str) -> list[dict]:
                 'fn': None, 'n_raw': None, 'n_given': '', 'n_family': '',
                 'org': None, 'org_label': None, 'kind': None, 'notes': None,
                 'bday': None, 'adr': None,
-                'emails': [], 'phones': [], 'custom': [],
+                'emails': [], 'phones': [], 'custom': [], 'tags': [],
             }
             continue
         if upper.startswith('END:VCARD'):
@@ -380,6 +386,8 @@ def parse(text: str) -> list[dict]:
                 card['custom'].append(('Phone extension', extension))
         elif prop == 'NOTE':
             card['notes'] = _unescape(value)
+        elif prop == 'CATEGORIES':
+            card['tags'] += [_unescape(t) for t in _split_structured(value, ',')]
         elif prop == 'X-CL':
             # Not _label: the route sanitises a name from another app.
             label = _param_value(params, 'X-LABEL')

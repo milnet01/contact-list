@@ -34,6 +34,8 @@ from db import get_db
 from models import (
     MAX_CF_VALUE_LEN,
     MAX_CUSTOM_FIELDS,
+    MAX_TAGS,
+    add_imported_tags,
     export_contacts,
     export_contacts_with_fields,
     get_custom_fields,
@@ -65,12 +67,12 @@ def export() -> ResponseReturnValue:
             buf.truncate()
             return chunk
 
-        writer.writerow(['Name', 'Type', 'Email', 'Phone', 'Notes', 'Created', 'Updated'])
+        writer.writerow(['Name', 'Type', 'Email', 'Phone', 'Notes', 'Tags', 'Created', 'Updated'])
         yield take()
         for c in export_contacts(get_db()):
             writer.writerow([
                 _csv_safe(c['name']), _csv_safe(c['type']), _csv_safe(c['email']),
-                _csv_safe(c['phone']), _csv_safe(c['notes']),
+                _csv_safe(c['phone']), _csv_safe(c['notes']), _csv_safe(c['tags']),
                 c['created_at'], c['updated_at'],
             ])
             yield take()
@@ -180,9 +182,9 @@ def _import_rows(
     """Run ``import_contact`` over (fields, custom_fields) rows, for both import
     paths. A row it refuses (ValueError) counts as ``refused`` and gets a warning
     naming it, so the summary never reads as an unqualified success. Custom
-    fields that would take a contact past ``MAX_CUSTOM_FIELDS`` are dropped, and
-    an email or phone the form would refuse is moved (_check_email_phone), each
-    with a warning naming the row.
+    fields that would take a contact past ``MAX_CUSTOM_FIELDS``, and tags past
+    ``MAX_TAGS``, are dropped, and an email or phone the form would refuse is
+    moved (_check_email_phone), each with a warning naming the row.
 
     Returns the keyword arguments the summary page takes, minus ``skipped``:
     the caller adds the rows it dropped before this point.
@@ -206,6 +208,11 @@ def _import_rows(
                     warnings.append(
                         f'{name[:40]}: {dropped} custom field(s) past '
                         f'the limit of {MAX_CUSTOM_FIELDS} were dropped.')
+                lost_tags = add_imported_tags(db, cid, fields['tags'])
+                if lost_tags:
+                    warnings.append(
+                        f'{name[:40]}: {lost_tags} tag(s) past '
+                        f'the limit of {MAX_TAGS} were dropped.')
                 if action == 'created':
                     created += 1
                 else:
@@ -263,6 +270,7 @@ def _import_vcard_text(text: str) -> ResponseReturnValue:
         fields = {
             'type': card['type'], 'name': card['name'], 'email': card['email'],
             'phone': card['phone'], 'notes': card['notes'],
+            'tags': ', '.join(card['tags']),
         }
         rows.append((fields, cfs))
     return _render_summary(_import_rows(get_db(), rows), max(unusable, 0), warnings)
@@ -384,7 +392,7 @@ def export_selected() -> ResponseReturnValue:
 
     def cards() -> Iterator[str]:
         # Opened in here for the same reason as the CSV export's rows().
-        yield from vcard.iter_emit(export_contacts_with_fields(get_db(), ids))
+        yield from vcard.iter_emit(export_contacts_with_fields(get_db(), contact_ids=ids))
 
     return Response(
         stream_with_context(cards()),

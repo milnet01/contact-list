@@ -85,7 +85,7 @@ Each `map_<i>` select is pre-selected by, in order:
 2. **Name guess** — case-insensitive match of the header against an alias table
    (`name`→Name; `first name`/`last name`→Name, §2.3; `type`/`category`→Type;
    `email`/`e-mail`/`email address`→Email; `phone`/`mobile`/`tel`/`phone 1`→
-   Phone; `notes`/`note`→Notes). Unmatched headers default to Ignore.
+   Phone; `notes`/`note`→Notes; `tags`/`tag`→Tags). Unmatched headers default to Ignore.
 3. **Ignore**.
 
 Only the pre-selection is automatic; the user reviews and can change every
@@ -155,6 +155,8 @@ For each parsed row, resolve a **match** against existing contacts:
   non-empty value. Add a custom field **only if the existing
   contact has no custom field of that name** (case-insensitive, per
   `idx_cf_unique`, `migrations/002:17`).
+  Tags the contact lacks are added (CL-0302), which does not mark it edited:
+  tags are not sent to Google.
 - **Empty rows** (no mapped name and no mapped email) are skipped.
 
 Before matching, both import paths hold the email and phone to the contact
@@ -163,7 +165,8 @@ becomes the row's next free `Email <n>` / `Phone <n>` custom field. A warning sa
 so, or says the value was not saved when a matched contact has no free field of
 that name.
 New custom fields stop at `MAX_CUSTOM_FIELDS`, counting those a matched contact
-already has; the rest are dropped with a warning (CL-0146). The Type cell is
+already has; the rest are dropped with a warning (CL-0146). Tags stop at
+`MAX_TAGS` the same way. The Type cell is
 read in any letter case (CL-0148).
 
 The summary reports: created N, updated M (listing updated names), skipped S
@@ -244,6 +247,8 @@ maintained.
     round-trips unchanged. Companies: `FN:<name>` + `N:;;;;` (RFC 2426 makes
     `N` required in 3.0) + `ORG:<name>`.
   - `EMAIL:<email>`, `TEL:<phone>`, `NOTE:<notes>` when present.
+  - `CATEGORIES:<tag>,<tag>` when the contact has tags (CL-0302). The CSV export
+    puts them in one `Tags` column, joined with `, `; a tag never holds a comma.
   - **Three custom fields map to standard properties (CL-0075)**, matched by
     name case-insensitively — the same three Google sync maps (DESIGN §8.2):
     - `birthday` → `BDAY:YYYY-MM-DD`, or `BDAY:--MM-DD` with no year — only when
@@ -297,6 +302,7 @@ POST like any other (§6).
   Additional `EMAIL`/`TEL` → custom fields labelled `Email 2`, `Phone 2`, …
   (numbered + sanitised per §2.3 — never the raw `TYPE=` param, which may hold
   characters `valid_field_name` rejects).
+- `CATEGORIES` → tags, from every such line, split at unescaped commas (CL-0302).
 - `BDAY` → custom field `birthday`, stored as `YYYY-MM-DD` or `MM-DD` when the
   value is `YYYY-MM-DD`, `YYYYMMDD`, `--MM-DD` or `--MMDD` (a trailing time is
   dropped); any other value is kept as written. `ADR` → `address`: its
@@ -489,7 +495,7 @@ up in order and must be idempotent (`CREATE TABLE IF NOT EXISTS`) — it is.
 - **INV-1.** Additive import never overwrites an existing non-empty core field or
   an existing custom-field name.
 - **INV-2.** A vCard produced by export, re-imported into an empty DB, reproduces
-  the same contacts and custom fields. (Lossless because custom-field names are
+  the same contacts, custom fields and tags. (Lossless because custom-field names are
   constrained to `valid_field_name`, and every custom field — including numbered
   extras — round-trips via `X-CL`, or via `BDAY`/`ADR`/`ORG` carrying its name
   in `X-LABEL`, never as a second `EMAIL`/`TEL`.) The exception is an email or
@@ -504,7 +510,7 @@ up in order and must be idempotent (`CREATE TABLE IF NOT EXISTS`) — it is.
 
 ## 10. Out of scope
 
-- Two-way / write-back sync (CL-0033), contact photos (CL-0026), groups/tags.
+- Two-way / write-back sync (CL-0033), contact photos (CL-0026), Google groups.
 - Column-mapping for vCard (self-describing) and a JSON API.
 
 ## 11. Cold-eyes loop log
@@ -523,3 +529,4 @@ questions the current gate asks.
 | impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0152, CL-0153, CL-0156 and CL-0292 amendment: §2.5 (name match on `name_key`), vCard values (`ORG` parts, charset fallback, skipped cards). No invariant added or withdrawn. |
 | impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0159 and CL-0161 amendment to §4.3: values over a cap that a merged contact holds, and refused ids. No invariant added or withdrawn. |
 | impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0220 amendment to §2.7: rows are saved in batches, each batch one transaction. No invariant added or withdrawn. |
+| impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0302 amendment: tags in both formats (§2.2, §2.5, §3.1, §3.2, §10), and INV-2 now covers them. |

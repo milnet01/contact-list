@@ -339,23 +339,33 @@ def get_letter_counts(db: sqlite3.Connection) -> dict[str, int]:
     return {row['letter']: row['cnt'] for row in rows}
 
 
+# A contact's tags as one text, for a SELECT whose contacts row is `c`. No tag
+# holds a comma: _normalize_tags splits on them.
+_TAGS_COLUMN = (
+    "(SELECT group_concat(name, ', ') FROM (SELECT t.name FROM contact_tags ct "
+    'JOIN tags t ON t.id = ct.tag_id WHERE ct.contact_id = c.id '
+    'ORDER BY t.name COLLATE NOCASE)) AS tags'
+)
+
+
 def export_contacts(db: sqlite3.Connection) -> sqlite3.Cursor:
-    """Return a cursor over every contact's core fields, for the CSV export.
+    """Return a cursor over every contact's core fields and tags, for the CSV
+    export.
 
     A cursor rather than a list, so the export streams rows instead of holding
     the whole table (DESIGN.md §7.2, CL-0067).
     """
     return db.execute(
-        'SELECT id, type, name, email, phone, notes, created_at, updated_at '
-        'FROM contacts ORDER BY name COLLATE NOCASE'
+        'SELECT c.id, c.type, c.name, c.email, c.phone, c.notes, c.created_at, '
+        'c.updated_at, ' + _TAGS_COLUMN + ' FROM contacts c ORDER BY c.name COLLATE NOCASE'
     )
 
 
 def export_contacts_with_fields(
-    db: sqlite3.Connection, contact_ids: Sequence[int] | None = None,
+    db: sqlite3.Connection, *, contact_ids: Sequence[int] | None = None,
 ) -> Iterator[dict]:
-    """Yield each contact with its custom fields, for the vCard export: every
-    contact, or only `contact_ids`.
+    """Yield each contact with its custom fields and tags, for the vCard export:
+    every contact, or only `contact_ids`.
 
     One LEFT JOIN instead of a custom-field query per contact (CL-0067). The
     contact id is the second sort key so two contacts whose names tie under
@@ -364,8 +374,8 @@ def export_contacts_with_fields(
     only = '' if contact_ids is None else f'WHERE c.id IN ({",".join("?" * len(contact_ids))}) '
     rows = db.execute(
         'SELECT c.id, c.type, c.name, c.email, c.phone, c.notes, '
-        'cf.field_name, cf.field_value '
-        'FROM contacts c LEFT JOIN custom_fields cf ON cf.contact_id = c.id '
+        'cf.field_name, cf.field_value, ' + _TAGS_COLUMN +
+        ' FROM contacts c LEFT JOIN custom_fields cf ON cf.contact_id = c.id '
         f'{only}'
         'ORDER BY c.name COLLATE NOCASE, c.id, cf.field_name COLLATE NOCASE',
         [*(contact_ids or ())],
@@ -380,6 +390,7 @@ def export_contacts_with_fields(
                 (r['field_name'], r['field_value'])
                 for r in contact_rows if r['field_name'] is not None
             ],
+            'tags': head['tags'].split(', ') if head['tags'] else [],
         }
 
 
@@ -930,8 +941,8 @@ def _normalize_tags(raw: str, limit: int | None = MAX_TAGS) -> list[str]:
     whitespace and collapses internal whitespace runs to one space; drops empties;
     truncates to MAX_TAG_LEN chars; de-duplicates case-insensitively preserving
     the first-seen casing and order; then keeps at most `limit` (dropping the
-    surplus). Returns [] for a blank field. Only the merge page passes a
-    `limit`: None, to name the tags that will not fit (CL-0162).
+    surplus). Returns [] for a blank field. The merge page and an import pass
+    `limit` None, to report the tags that will not fit (CL-0162, CL-0302).
     """
     out: list[str] = []
     seen: set[str] = set()
@@ -983,12 +994,30 @@ def set_contact_tags(
     of its own — composes into the caller's `with db:` block, the same way
     _write_contact handles custom fields."""
     db.execute('DELETE FROM contact_tags WHERE contact_id = ?', [contact_id])
+    _link_tags(db, contact_id, tag_names)
+    _gc_orphan_tags(db)
+
+
+def _link_tags(db: sqlite3.Connection, contact_id: int, tag_names: list[str]) -> None:
+    """Give a contact tags it does not have yet, creating any new ones. No
+    transaction of its own, like set_contact_tags."""
     for name in tag_names:
         db.execute(
             'INSERT INTO contact_tags (contact_id, tag_id) VALUES (?, ?)',
             [contact_id, _tag_id(db, name)],
         )
-    _gc_orphan_tags(db)
+
+
+def add_imported_tags(db: sqlite3.Connection, contact_id: int, raw: str) -> int:
+    """Add the tags in `raw` (comma-separated) that the contact lacks, up to
+    MAX_TAGS in all. Returns how many had no room. Runs inside the caller's
+    import_transaction. Does not mark the contact edited: tags are not sent to
+    Google, so a tag alone must not make the next sync push it."""
+    held = {fold_key(t) for t in get_contact_tags(db, contact_id)}
+    missing = [t for t in _normalize_tags(raw, limit=None) if fold_key(t) not in held]
+    to_add = missing[:max(0, MAX_TAGS - len(held))]
+    _link_tags(db, contact_id, to_add)
+    return len(missing) - len(to_add)
 
 
 def add_tags(db: sqlite3.Connection, contact_ids: Sequence[int], tag_names: list[str]) -> int:
@@ -1482,7 +1511,7 @@ def _insert_imported(
     custom_fields: list[tuple[str, str]],
 ) -> int:
     """INSERT a new contact from an import row. Runs inside the caller's
-    import_transaction. Writes no tags (an import carries none)."""
+    import_transaction. Writes no tags: add_imported_tags does."""
     cursor = db.execute(
         'INSERT INTO contacts (type, name, email, phone, notes) VALUES (?, ?, ?, ?, ?)',
         [contact_type, name, email, phone, notes],

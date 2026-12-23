@@ -401,8 +401,9 @@ created on first use and garbage-collected when its last contact drops it, so th
 in-use set is always exactly what `get_all_tags` (an INNER JOIN) surfaces. The list
 filter is an AND of scalar `id IN (subquery)` membership tests (one per selected
 tag) — no JOIN, so no row fan-out. Being a pure join table, `contact_tags` carries
-no timestamps (see §4.6). *Deliberately out of scope for CL-0037:* CSV
-export/import of tags, Google-group sync, and per-tag colours (future items).
+no timestamps (see §4.6). CSV and vCard files carry tags (CL-0302).
+*Deliberately out of scope for CL-0037:* Google-group sync and per-tag colours
+(future items).
 
 ### 4.6 Schema Conventions (for future iterations)
 

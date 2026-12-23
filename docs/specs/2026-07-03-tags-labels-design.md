@@ -15,7 +15,8 @@ Status: Implemented, released in 1.0.0.
 >    picker. Colour-coding is listed in §8 (Out of scope) as a later option.
 > 4. **App-only first cut** (spec §8): tags are *not* added to CSV export/import
 >    or Google sync in this change. Both are deferred to their own roadmap items
->    (see §8) to keep this spec to a single implementation plan. In-app **merge**
+>    (see §8) to keep this spec to a single implementation plan. CSV and vCard
+>    followed in CL-0302 (import-export spec). In-app **merge**
 >    *does* preserve tags (union) — that is a data-loss guard, not a new surface.
 
 Amends **DESIGN.md** in the same change-set as the implementation:
@@ -215,8 +216,8 @@ INSERT path):
   its own — `_write_contact` does that.)
 
 Either way a failed tag write rolls back the whole contact write (INV-5).
-`import_contact` INSERTs directly and is **not** given a tags param (CSV import
-carries no tags in this scope, §8).
+`import_contact` INSERTs directly and is **not** given a tags param; the import
+route adds tags with `add_imported_tags` (CL-0302).
 
 **Imports:** add `_normalize_tags, get_contact_tags, get_all_tags` to
 `routes/contacts.py`'s `from models import (...)` block (`_normalize_tags` for the
@@ -492,10 +493,8 @@ Applied in the same change-set as the implementation:
 
 ## 8. Out of scope
 
-- **CSV export / import of tags.** A `tags` column (semicolon-separated) so tags
-  survive a backup/restore round-trip. Deferred to its own roadmap item — it
-  touches the export writer, the import parser, and the import-profile mapping,
-  which is a separate cold-eyes surface.
+- **Tags in CSV and vCard files.** Built later as CL-0302; see the import-export
+  spec.
 - **Google sync of tags** (mapping to Google contact *groups*). The People API
   group model is fiddly and orthogonal to the local label store; its own roadmap
   item.

@@ -27,9 +27,10 @@ _ALIASES = {
     'phone': 'phone', 'mobile': 'phone', 'tel': 'phone', 'telephone': 'phone',
     'phone 1': 'phone', 'phone number': 'phone', 'cell': 'phone',
     'notes': 'notes', 'note': 'notes',
+    'tags': 'tags', 'tag': 'tags',
 }
 
-TARGETS = ('name', 'type', 'email', 'phone', 'notes', 'custom', 'ignore')
+TARGETS = ('name', 'type', 'email', 'phone', 'notes', 'tags', 'custom', 'ignore')
 
 
 def header_signature(headers: list[str]) -> str:
@@ -116,6 +117,7 @@ def apply_mapping(
         emails: list[str] = []
         phones: list[str] = []
         notes_parts: list[str] = []
+        tags: list[str] = []
         type_val = ''
         raw_customs: list[tuple[str, str]] = []
         for i in sorted(mapping):
@@ -134,6 +136,8 @@ def apply_mapping(
             elif target == 'notes':
                 if val:
                     notes_parts.append(val)
+            elif target == 'tags':
+                tags.append(val)
             elif target == 'custom' and val:
                 raw_customs.append((base_labels[i], val))
 
@@ -164,6 +168,7 @@ def apply_mapping(
             'email': email,
             'phone': phone,
             'notes': '\n'.join(notes_parts) if notes_parts else None,
+            'tags': ', '.join(tags),
         }
         built.append((fields, customs))
     return built, skipped, bad_types

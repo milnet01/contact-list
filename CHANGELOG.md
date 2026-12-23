@@ -78,6 +78,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A contact's address now has a **Show on map** link, which opens
   OpenStreetMap. The address is sent there only when you click the link.
 
+- **Tags are kept when you export and import.** (CL-0302)
+  A CSV export has a new Tags column, and a contacts file (.vcf) carries tags
+  the standard way, so other apps can read them. Importing adds the tags to
+  those a contact already has.
+
 ### Changed
 
 - **The Windows and Mac downloads are built with Python 3.15.** (CL-0214)

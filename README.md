@@ -43,9 +43,9 @@ your system tray (the small icons near the clock). Click its icon and choose
 
 **Import / export**
 - **CSV** — import with a column-matching screen that remembers your choices, and export
-  the main fields (name, type, email, phone, notes and dates). Custom fields go out in
-  vCard; tags are not exported.
-- **vCard (.vcf)** — import and export standard vCard files. Birthdays, addresses and organizations use the standard fields other contact apps read, and custom fields round-trip. Phone exports in the older quoted-printable encoding import too.
+  the main fields (name, type, email, phone, notes, tags and dates). Custom fields go out
+  in vCard only.
+- **vCard (.vcf)** — import and export standard vCard files. Birthdays, addresses and organizations use the standard fields other contact apps read, and custom fields and tags round-trip. Phone exports in the older quoted-printable encoding import too.
 
 **Google Contacts sync (optional)**
 - **Two-way** — pull your Google contacts in, and push local edits and new contacts back;
