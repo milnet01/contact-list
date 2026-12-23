@@ -4875,7 +4875,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Source: review-code-2026-12-23.
   Priority: 2 — silent loss on both sides; needs two tabs.
 
-- 📋 [CL-0340] **Pages are hard to use zoomed in, by keyboard or in some themes.**
+- ✅ [CL-0340] **Pages are hard to use zoomed in, by keyboard or in some themes.**
   static/style.css: the pinned search area can cover the list when zoomed or
   narrow; white button text has a contrast of 2.0 to 3.7 to 1 in five themes
   (4.5 is the usual minimum); faint text is lower still; tick boxes lose their
@@ -4886,7 +4886,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Source: review-code-2026-12-23.
   Priority: 2 — accessibility, on every page.
 
-- 📋 [CL-0341] **Small faults in the page script.**
+- ✅ [CL-0341] **Small faults in the page script.**
   static/app.js: "n" leaves a half-filled form; the bulk bar is not shown for
   ticks the browser restores; the confirm box focuses the destructive button;
   shortcuts are dead on a tick box; removing a field drops the focus; dragging
