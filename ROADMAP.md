@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: CL=323 -->
+<!-- ants-roadmap-id-high-water: CL=324 -->
 
 # Contact List — Roadmap
 
@@ -1475,7 +1475,7 @@ efficiency / coding standards every item must comply with.
   Kind: review-fix.
   Source: review-2026-12-12 04/RR-42.
 
-- 📋 [CL-0235] **INV-n labels in models.py and vcard.py do not say which spec they mean.**
+- ✅ [CL-0235] **INV-n labels in models.py and vcard.py do not say which spec they mean.**
   Review type: Debt.
   models.py:604, 810, 963, 1014, 1120, 1252, 1280 and vcard.py:248 cite INV
   numbers that exist in several specs. Fix: name the spec at each use, or
@@ -1485,7 +1485,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 04/RR-09.
 
-- 📋 [CL-0236] **The migration 004 comment says the mapping is a dict; it is a list.**
+- ✅ [CL-0236] **The migration 004 comment says the mapping is a dict; it is a list.**
   Review type: Debt.
   migrations/004_import_profiles.sql:7 says JSON {source_header: target};
   save_import_profile stores a list (CL-0097). schema_version records
@@ -1496,7 +1496,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 04/RR-28.
 
-- 📋 [CL-0237] **models.py comments: favourites-first sort unexplained, and one sentence written twice.**
+- ✅ [CL-0237] **models.py comments: favourites-first sort unexplained, and one sentence written twice.**
   Review type: Debt.
   models.py:290 sorts favourites first with no comment naming the rule (it
   lives only in the favourites spec); models.py:618-621 repeats the same
@@ -1507,7 +1507,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 04/RR-29, 04/RR-30.
 
-- 📋 [CL-0238] **config.py comments describe past behaviour.**
+- ✅ [CL-0238] **config.py comments describe past behaviour.**
   Review type: Debt.
   config.py:68-71 and :182-185 say "the previous behaviour", "unchanged
   behaviour", "previously it was an unhandled ValueError". Fix: state the
@@ -1517,7 +1517,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 04/RR-31.
 
-- 📋 [CL-0239] **vcard.py docstrings: _split_structured understates its use and _escape is mostly history.**
+- ✅ [CL-0239] **vcard.py docstrings: _split_structured understates its use and _escape is mostly history.**
   Review type: Debt.
   vcard.py:67 says _split_structured is only for N, but ADR (:188) uses it
   too; vcard.py:33-39 tells a nine-line story that hides the rule 'fold CR
@@ -1528,7 +1528,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 04/RR-40, 04/RR-41.
 
-- 📋 [CL-0240] **The resources.py docstring lists the wrong resources.**
+- ✅ [CL-0240] **The resources.py docstring lists the wrong resources.**
   Review type: Debt.
   resources.py:11 omits packaging/icon.png, which tray.py:33 loads through
   resource_path. Fix: drop the list or add packaging/. Proof test: none
@@ -1538,7 +1538,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 04/RR-53 (A, C).
 
-- 📋 [CL-0241] **google_sync.py docstrings: is_authenticated hides its network call, SyncResult's is history.**
+- ✅ [CL-0241] **google_sync.py docstrings: is_authenticated hides its network call, SyncResult's is history.**
   Review type: Debt.
   google_sync.py:103 is_authenticated has no docstring yet refreshes over
   the network, rewrites token.json and returns True on an outage; :31-32
@@ -1563,7 +1563,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-34.
 
-- 📋 [CL-0243] **The pull's two error branches repeat the same lines.**
+- ✅ [CL-0243] **The pull's two error branches repeat the same lines.**
   Review type: Debt.
   google_sync.py:324-327 and :329-332 hold the same four lines. Fix: one
   except Exception with the expired-token check first. Proof test: refactor;
@@ -1573,7 +1573,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-35.
 
-- 📋 [CL-0244] **_upsert_person reuses variable names for different things.**
+- ✅ [CL-0244] **_upsert_person reuses variable names for different things.**
   Review type: Debt.
   google_sync.py:866 and :925 use value for a phone and then a birthday;
   :869 and :935 compute org_name twice. Fix: reuse org_name from :869;
@@ -1583,7 +1583,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-36.
 
-- 📋 [CL-0245] **The three Google-mapped field names are listed by hand in several places.**
+- ✅ [CL-0245] **The three Google-mapped field names are listed by hand in several places.**
   Review type: Debt.
   google_sync.py:895 (SQL IN list), :531-548, :916-937 and vcard.py:24
   _STANDARD_FIELDS repeat birthday, address, organization. Fix: one
@@ -1595,7 +1595,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-38 (part not closed by CL-0114).
 
-- 📋 [CL-0246] **launcher.main is one 138-line function that writes the exit-code rule three times.**
+- ✅ [CL-0246] **launcher.main is one 138-line function that writes the exit-code rule three times.**
   Review type: Debt.
   launcher.py:92-229; three copies (:202, :223, :229) of
   server_thread.join(); return 1 if crashed.is_set() else 0. Fix: a
@@ -1607,7 +1607,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-06, 04/RR-49.
 
-- 📋 [CL-0247] **launcher.py comments are wrong or bury their rule.**
+- ✅ [CL-0247] **launcher.py comments are wrong or bury their rule.**
   Review type: Debt.
   launcher.py:6 item 2 holds only when PORT is unset; :178-180 says Ctrl-C
   calls shutdown(), but pystray resets SIGINT (pystray/_util/gtk.py:90), so
@@ -1619,7 +1619,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 04/RR-03, 04/RR-07, 04/RR-08; 02 lane E.
 
-- 📋 [CL-0248] **tray.py: a wrong delay comment, and a call into another class's private _attach.**
+- ✅ [CL-0248] **tray.py: a wrong delay comment, and a call into another class's private _attach.**
   Review type: Debt.
   tray.py:41 says there is no delay, but the 0.4 s flush
   (server_control.py:99) still runs; tray.py:83 calls another class's
@@ -1630,7 +1630,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-50, 04/RR-59.
 
-- 📋 [CL-0249] **The model-edit hook comment says it fires only on model files.**
+- ✅ [CL-0249] **The model-edit hook comment says it fires only on model files.**
   Review type: Debt.
   .claude/hook-on-model-edit.sh:5-6 says models only, but :28 also fires on
   db.py. Fix: name db.py in the comment. Proof test: none (comment).
@@ -1639,7 +1639,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 04/RR-52.
 
-- 📋 [CL-0250] **Two copies of the "download and check the checksum" step have drifted apart.**
+- ✅ [CL-0250] **Two copies of the "download and check the checksum" step have drifted apart.**
   Review type: Debt.
   packaging/wine-setup.sh:23-33 and build-linux.sh:52-60 fetch_verify differ
   (-m 300/exit vs -m 120/return). Same sitting: comments at wine-setup.sh:8
@@ -1651,7 +1651,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-02, 04/RR-54, 04/RR-55.
 
-- 📋 [CL-0251] **The PyInstaller spec hides its rule in a dated story and excludes pytest without saying why.**
+- ✅ [CL-0251] **The PyInstaller spec hides its rule in a dated story and excludes pytest without saying why.**
   Review type: Debt.
   packaging/contact-list.spec:50-78 is a 28-line incident comment hiding the
   rule; :106 excludes=['pytest'] has no reason. Fix: state the rule first,
@@ -1662,7 +1662,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 04/RR-57, 04/RR-58.
 
-- 📋 [CL-0252] **The list of GI namespaces is kept by hand in three build files.**
+- ✅ [CL-0252] **The list of GI namespaces is kept by hand in three build files.**
   Review type: Debt.
   packaging/build-linux.sh:20, packaging/contact-list.spec:30-40 and
   release.yml:47-52 each list them; only the spec points back. Fix: make
@@ -1673,7 +1673,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-51.
 
-- 📋 [CL-0253] **release.yml cites "spec §6.1" without naming the spec.**
+- ✅ [CL-0253] **release.yml cites "spec §6.1" without naming the spec.**
   Review type: Debt.
   .github/workflows/release.yml:57 comment says spec §6.1 with no file. Fix:
   name the spec file. Proof test: none (comment).
@@ -1682,7 +1682,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 04/RR-56.
 
-- 📋 [CL-0254] **run.sh name normalisation looks like a typo and has no comment.**
+- ✅ [CL-0254] **run.sh name normalisation looks like a typo and has no comment.**
   Review type: Debt.
   run.sh:45, :48 use tr 'A-Z_.' 'a-z--', which is PEP 503 name
   normalisation. Fix: one-line comment saying so. Proof test: none
@@ -1692,7 +1692,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 04/RR-61.
 
-- 📋 [CL-0255] **local-ci.sh hides two special cases.**
+- ✅ [CL-0255] **local-ci.sh hides two special cases.**
   Review type: Debt.
   local-ci.sh:98 failures=0 resets only a child's copy; :55 breaks without a
   message if the matrix stops being a one-line list. Fix: comment the first;
@@ -1703,7 +1703,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 04/RR-62, 04/RR-63.
 
-- 📋 [CL-0256] **find-python.sh needs callers to cd first and does not say so.**
+- ✅ [CL-0256] **find-python.sh needs callers to cd first and does not say so.**
   Review type: Debt.
   packaging/find-python.sh:8 uses a relative path. Fix: resolve it from the
   script's own folder, or state the rule. Proof test: refactor; packaging
@@ -1713,7 +1713,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 04/RR-64.
 
-- 📋 [CL-0257] **pre-push: a sentinel string in a file list, and a docs-only list with no pointer to ci.yml.**
+- ✅ [CL-0257] **pre-push: a sentinel string in a file list, and a docs-only list with no pointer to ci.yml.**
   Review type: Debt.
   .githooks/pre-push:85 stores a sentinel in a file-list variable; :93's
   docs-only list must match ci.yml paths-ignore but says nothing. Fix: a
@@ -1724,7 +1724,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 04/RR-65; 04/RR-60 (pre-push part).
 
-- 📋 [CL-0258] **Header CSS: a rule that does nothing, blur behind opaque backgrounds, and the dark-theme list kept in three places.**
+- ✅ [CL-0258] **Header CSS: a rule that does nothing, blur behind opaque backgrounds, and the dark-theme list kept in three places.**
   Review type: Debt.
   static/style.css:195-198 repeat :183; backdrop-filter (:189) shows only on
   the auto-dark background (:193); badge, scrollbar and header each list the
@@ -1736,7 +1736,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-04; RC-32 (style.css:189).
 
-- 📋 [CL-0259] **Mobile and card-view table rules are two copies that can drift.**
+- ✅ [CL-0259] **Mobile and card-view table rules are two copies that can drift.**
   Review type: Debt.
   static/style.css:1059-1080 and :1150-1210 repeat the td::before label,
   .td-check/.td-icon and stacked-row rules. Not covered by CL-0106. Fix: one
@@ -1747,7 +1747,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-05.
 
-- 📋 [CL-0260] **A .card-title style rule is dead, but two documents name it.**
+- ✅ [CL-0260] **A .card-title style rule is dead, but two documents name it.**
   Review type: Debt.
   static/style.css:545-555: nothing uses .card-title; page-construction spec
   :158 and DESIGN.md:669 name it. Fix: delete the rule and both mentions in
@@ -1757,7 +1757,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-11.
 
-- 📋 [CL-0261] **History comments in style.css describe rules that are gone.**
+- ✅ [CL-0261] **History comments in style.css describe rules that are gone.**
   Review type: Debt.
   static/style.css:1212-1219 and :1230-1232 talk about rules 'that used to
   live here'. Fix: cut to what is true now. Proof test: none (comments).
@@ -1766,7 +1766,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 04/RR-13.
 
-- 📋 [CL-0262] **Card-view numbers in app.js must match the CSS by hand.**
+- ✅ [CL-0262] **Card-view numbers in app.js must match the CSS by hand.**
   Review type: Debt.
   static/app.js:359-360 CARD_GAP = 14 and CARD_MIN = 240 copy
   style.css:1170-1171 with no pointer back. Fix: read them from CSS custom
@@ -1777,7 +1777,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-21.
 
-- 📋 [CL-0263] **Name and Type header cells are two hand copies of the sort-link logic.**
+- ✅ [CL-0263] **Name and Type header cells are two hand copies of the sort-link logic.**
   Review type: Debt.
   templates/contacts.html:102-105 repeat next_dir, aria-sort and the arrow.
   Fix: one sort_th(label, key) macro. Proof test: refactor; list sort tests.
@@ -1786,7 +1786,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-19.
 
-- 📋 [CL-0264] **Duplicates page: three hand copies of the group card, and a hard-coded path.**
+- ✅ [CL-0264] **Duplicates page: three hand copies of the group card, and a hard-coded path.**
   Review type: Debt.
   templates/duplicates.html:33-67 name/email/phone cards differ only in
   title, icon and column; the name card inlines an SVG. :25 hard-codes
@@ -1798,7 +1798,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-20, 04/RR-16.
 
-- 📋 [CL-0265] **The confirm handler has unstated special cases.**
+- ✅ [CL-0265] **The confirm handler has unstated special cases.**
   Review type: Debt.
   static/app.js:99-117: form.submit() drops the clicked button's name/value
   and formaction (none of the four data-confirm buttons use them yet); var
@@ -1810,7 +1810,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-17; 04 tool gap app.js:102.
 
-- 📋 [CL-0266] **The main app.js block bundles seven features, so one early error disables them all.**
+- ✅ [CL-0266] **The main app.js block bundles seven features, so one early error disables them all.**
   Review type: Debt.
   static/app.js:6-419: flash, modal, shortcuts, hamburger, bulk select,
   recently-viewed and card layout share one function; :278-282 admits the
@@ -1822,7 +1822,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-18; extends CL-0048.
 
-- 📋 [CL-0267] **settings.html loops over a variable it never uses.**
+- ✅ [CL-0267] **settings.html loops over a variable it never uses.**
   Review type: Debt.
   templates/settings.html:73 for key, pattern in date_formats.items() never
   uses pattern. Fix: loop over keys. Proof test: refactor; settings render
@@ -1832,7 +1832,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04 tool gap (settings.html:73).
 
-- 📋 [CL-0268] **base.html guards a value that is always present.**
+- ✅ [CL-0268] **base.html guards a value that is always present.**
   Review type: Debt.
   templates/base.html:23 tests contact_count is defined, though app.py:161
   always supplies it and the footer (:51) does not guard. Fix: drop is
@@ -1842,7 +1842,7 @@ efficiency / coding standards every item must comply with.
   Kind: refactor.
   Source: review-2026-12-12 04/RR-15.
 
-- 📋 [CL-0269] **The merge page action row uses .actions inside a form, where the spec says .form-actions.**
+- ✅ [CL-0269] **The merge page action row uses .actions inside a form, where the spec says .form-actions.**
   Review type: Codebase.
   templates/merge.html:98 is inside the form at :102; page-construction spec
   :241-242 requires .form-actions there (§8 says no structural change; note
@@ -1950,7 +1950,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 05a/C1.
 
-- 📋 [CL-0278] **The DESIGN file tree is badly out of date.**
+- ✅ [CL-0278] **The DESIGN file tree is badly out of date.**
   Review type: Document.
   DESIGN.md §5 Architecture tree lists 2 migrations (12 exist), 2 route
   modules (5), 2 test files (20+), and none of launcher, tray, vcard,
@@ -1961,7 +1961,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 02 note (DESIGN.md:442); 05b set-aside.
 
-- 📋 [CL-0279] **DESIGN header still says Version 1.0 Draft, and its version plan is out of step.**
+- ✅ [CL-0279] **DESIGN header still says Version 1.0 Draft, and its version plan is out of step.**
   Review type: Document.
   DESIGN.md:3-5 says Version 1.0, Status Draft while APP_VERSION is 1.3.0
   and §8.3 says shipped; the approval line says 'before implementation
@@ -1973,7 +1973,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 05a/F5, 05a/F6; 05b set-aside.
 
-- 📋 [CL-0280] **A DESIGN security table row is split by an unescaped pipe.**
+- ✅ [CL-0280] **A DESIGN security table row is split by an unescaped pipe.**
   Review type: Document.
   DESIGN.md:467: the code span containing '| e' splits the row into 3 cells
   under a 2-cell header. Fix: escape the pipe or say 'the e filter'. Proof
@@ -1983,7 +1983,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 05c/F1.
 
-- 📋 [CL-0281] **DESIGN testing standards contradict themselves on SQLite in tests.**
+- ✅ [CL-0281] **DESIGN testing standards contradict themselves on SQLite in tests.**
   Review type: Document.
   DESIGN.md §11 says unit tests use file-based SQLite, then real in-memory
   databases. Fix: read tests/conftest.py and make both bullets say what it
@@ -1993,7 +1993,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 05b set-aside (DESIGN.md:680 vs :682).
 
-- 📋 [CL-0282] **DESIGN cites a push rule in CLAUDE.md that the project CLAUDE.md does not contain.**
+- ✅ [CL-0282] **DESIGN cites a push rule in CLAUDE.md that the project CLAUDE.md does not contain.**
   Review type: Document.
   DESIGN.md:234 says CLAUDE.md's push rule exempts a security fix; the
   project CLAUDE.md names no such exemption (it is a global rule). Fix: say
@@ -2004,7 +2004,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 05b set-aside (DESIGN.md:234).
 
-- 📋 [CL-0283] **The sync spec promises lists of skipped and conflicting contacts that were never built.**
+- ✅ [CL-0283] **The sync spec promises lists of skipped and conflicting contacts that were never built.**
   Review type: Document.
   docs/specs/2026-07-02-two-way-google-sync.md §8.1, §11 and §12 promise
   named lists; SyncResult (google_sync.py:29-42) holds counts plus
@@ -2016,7 +2016,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 lane D (routes/sync.py:91); 02 for-other-skills.
 
-- 📋 [CL-0284] **Spec Status lines no longer match what shipped.**
+- ✅ [CL-0284] **Spec Status lines no longer match what shipped.**
   Review type: Document.
   docs/specs: system-tray-icon says Not yet implemented (shipped 1.1.0);
   import-export-merge says Draft (1.0.0); photo-thumbnails,
@@ -2028,7 +2028,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 05a/F1-F5; 05c/C2.
 
-- 📋 [CL-0285] **Older specs describe code and a limit that no longer exist.**
+- ✅ [CL-0285] **Older specs describe code and a limit that no longer exist.**
   Review type: Document.
   system-tray-icon spec :158-207 names _open_when_ready and run_tray(server,
   port) (now run_tray(server, port, stopper)); tray-delivery spec :216-221
@@ -2040,7 +2040,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 02 lane E; 02 for-other-skills; 05c/C4.
 
-- 📋 [CL-0286] **CHANGELOG has malformed bold markers and prose before a category heading.**
+- ✅ [CL-0286] **CHANGELOG has malformed bold markers and prose before a category heading.**
   Review type: Document.
   CHANGELOG.md:432, 435, 437, 439, 498 start '- ****', rendering stray
   asterisks; prose sits before a category at :143-146 (1.2.1) and :407-408
@@ -2051,7 +2051,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 05a lint notes.
 
-- 📋 [CL-0287] **Released work with no CHANGELOG entry and no "no entry" note.**
+- ✅ [CL-0287] **Released work with no CHANGELOG entry and no "no entry" note.**
   Review type: Document.
   CL-0091, CL-0094, CL-0096, CL-0109, CL-0110, CL-0127, CL-0129, CL-0101
   have commits but no CHANGELOG hit and no 'Release note' line; CL-0094
@@ -2062,7 +2062,7 @@ efficiency / coding standards every item must comply with.
   Kind: doc-fix.
   Source: review-2026-12-12 05a/F7.
 
-- 📋 [CL-0288] **ROADMAP item CL-0063 still lists a blocker after it was resolved.**
+- ✅ [CL-0288] **ROADMAP item CL-0063 still lists a blocker after it was resolved.**
   Review type: Document.
   CL-0063 is shipped, 'Resolved (2026-09-28)', yet keeps 'Blocked-by: a live
   restart of a built AppImage' and a 'Remaining' note. Fix: edit through
@@ -2268,17 +2268,13 @@ it changes what the app promises a user.
   covered the frozen case. So this needs the spec amended and gated
   before the code moves, not an inline edit during a fix pass.
 
-  Blocked-by: a live restart of a built AppImage (deferred for RAM).
   Progress (2026-09-25): built, not yet live-verified. The spec
-  amendment was gated (restart spec loop 6), so the Blocked-by above is
-  cleared. server_control._respawn_command() re-runs $APPIMAGE when
+  amendment was gated (restart spec loop 6). server_control._respawn_command() re-runs $APPIMAGE when
   sys.executable lies under $APPDIR, otherwise sys.executable without its
   own path, and gives a frozen child browser._system_env() plus
   PYINSTALLER_RESET_ENVIRONMENT=1. A throwaway AppImage confirmed that
   the runtime sets APPIMAGE to the file's path. The installed PyInstaller
-  6.20 bootloader reads the reset variable. Remaining: a real restart of
-  a built AppImage, which the user deferred until RAM allows the build.
-  Close this item after that run.
+  6.20 bootloader reads the reset variable.
   Progress (2026-09-28): the user approved the AppImage build and a
   real restart test (about 17 GB free). Queued after the review-derived
   items and CL-0061's build; builds run one at a time.
@@ -2752,6 +2748,7 @@ to adopt, a verification note for sessions, and one layout defect.
   beside the code when run from source, and in the config folder in the
   downloadable builds. Gated by review-contract (one loop, 2 lanes); its
   three out-of-scope findings are CL-0096.
+  Release note: none (versioning standard only).
   **Layman:** The list of things a release must not break forgets where the database lives when you run the app from source.
   Kind: doc-fix.
   Source: field pass for claude-config on versioning.md § 3, 2026-09-28.
@@ -3512,7 +3509,7 @@ item sits here because placing it would be a guess, never because nobody looked.
   Source: user-request-2026-12-22 (similar-product survey).
 
 - 💭 [CL-0312] **Let phones and mail apps sync directly, through a CardDAV server.**
-  DESIGN §13 plans this as v3.0 with no roadmap item. It needs the app to
+  It needs the app to
   listen beyond this computer, with a login and encryption, which reverses its
   localhost-only rule. Exporting to an existing server such as Radicale may be
   the smaller route. Considered: the user's decision.
@@ -3586,6 +3583,8 @@ item sits here because placing it would be a guess, never because nobody looked.
   deleted here", removed only the test contact and changed no other.
   Still to see: a contact Google has already listed, deleted there and
   then dropped by a list of changes.
+  Waiting-on: user (add "Zztest Second" at Google, sync, delete it there,
+  sync: was it deleted here?, 2026-12-23).
   **Layman:** If you delete a contact in Google, this app might keep it.
   Kind: investigate.
   Source: user-report-2026-12-23.
@@ -3626,6 +3625,14 @@ item sits here because placing it would be a guess, never because nobody looked.
   **Layman:** If Google changes its internal ID for a contact, its tags and star here could be lost.
   Kind: investigate.
   Source: review-lane-2026-12-23.
+
+- 💭 [CL-0324] **A REST JSON API.**
+  DESIGN's old version table listed it as v2.2; the table is gone (CL-0279).
+  Nothing needs it today, and the app answers only this computer.
+  Waiting-on: user (keep this idea or drop it?, 2026-12-23). Recommended: drop.
+  **Layman:** Other programs could read and change your contacts through this app.
+  Kind: feature.
+  Source: design-doc-2026-03-30 (version plan, v2.2).
 
 ## Audit & Review Follow-ups
 
@@ -4208,6 +4215,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   of the URL surface; the Google surface is the fields in
   google_sync._MANAGED_FIELDS; narrowing an environment variable's
   accepted values is breaking, widening is not.
+  Release note: none (versioning standard only).
   **Layman:** The list of things a release must not break is unclear on three points, so two people could disagree on whether a change needs a major version.
   Kind: review-fix.
   Source: review-contract-2026-10-02 versioning-overrides loop 2.
@@ -4269,6 +4277,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   width, as this Firefox window would not go below 500 px; and the
   second delete click by a real mouse. Still the user's check.
   Hand-check done by the user on 2026-12-12: no problems found.
+  Release note: none (hand-check, no change).
   **Layman:** Before the next release, click through two screens by hand to confirm they behave.
   Kind: test.
   Source: user-decision-2026-10-08 (from handoff note).
@@ -4364,6 +4373,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   held equal to SORTS by a test. Default type was already derived, not
   hand-copied. The rendered page is unchanged apart from whitespace.
   Tests: TestChoicesHaveOneHome in tests/test_settings.py.
+  Release note: none (internal refactor).
   **Layman:** The allowed sort, density and view choices are typed out in three places, so adding one can silently half-work.
   Kind: refactor.
   Source: review-readability 2026-10-31.
@@ -4379,6 +4389,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   (3) build-linux.sh and wine-setup.sh: a checksum mismatch deletes the
   cached file and says to run again, so the next run fetches a fresh
   copy. Repro: a corrupt cached file; before, it failed on every run.
+  Release note: none (developer scripts and push hook only).
   **Layman:** Three small gaps in the push hook and build scripts that only bite in unusual runs.
   Kind: fix.
   Source: review-readability 2026-10-31.
@@ -4659,6 +4670,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Shipped 2026-11-15. tests/conftest.py restores both handlers after
   each test. Proved by a probe before and after: _stop before, the
   defaults after.
+  Release note: none (test fixture only).
   **Layman:** After certain tests run, pressing Ctrl-C no longer stops the test run.
   Kind: fix.
   Source: found-while-working CL-0127, 2026-11-15.
@@ -4757,6 +4769,7 @@ they reduce duplication and query count.
   one after another; 39.6 s side by side with empty caches, 25.0 s and
   18.2 s warm. A break in the 3.14 leg alone still fails the run and
   records no pass. Stopping the run stops every leg (needs CL-0129).
+  Release note: none (local CI speed only).
   **Layman:** The check before each push tests three Python versions one after another; running them side by side could make pushes quicker.
   Kind: perf.
   Source: claude-config CI-tuning request, 2026-11-05.
