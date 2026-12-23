@@ -115,7 +115,7 @@ Otherwise an edit saved in between is lost.
 | Caller | `reason` |
 |---|---|
 | `delete_contact`, `delete_contacts` | `deleted` |
-| `merge_contacts`, for each contact merged away, as it was before the merge | `merged` |
+| `merge_contacts`, for each contact merged away, where it deletes them now | `merged` |
 | `_upsert_person`, for a contact Google says is deleted | `google` |
 
 - The delete and merge routes, and `_settle_deleted`, stop removing photo files.
@@ -123,6 +123,9 @@ Otherwise an edit saved in between is lost.
 - A contact edited here is still unlinked, not deleted, by a deletion at Google
   (two-way sync spec INV-9). It never reaches the trash.
 - `_relink_renamed` still deletes outright: it drops a copy that same sync added.
+- In a merge the move comes after `_write_contact`, which reads the other contacts to
+  allow long values they already hold. It does not change them, so the trash gets them as
+  they were.
 - **A merge** does not record the survivor's earlier values. Restoring a merged
   contact brings that contact back. It does not undo the merge.
 
@@ -147,7 +150,9 @@ delete, or never:
 - `get_creates_sent` also returns the trash rows that have a `sent_identity` and
   no `google_id`. So `_link_lost_creates` finds Google's copy and links the trash
   row, unchanged.
-- `forget_google_account` also clears `sent_identity` and `sent_at` in the trash.
+- `forget_creates_sent` (Google refused it) and `forget_google_account` also clear
+  `sent_identity` and `sent_at` in the trash. Otherwise the row could later be linked to
+  someone else's entry with the same name, email and phone.
 
 Emptying the trash sends nothing to Google.
 
@@ -162,8 +167,10 @@ Emptying the trash sends nothing to Google.
 3. If it has a `google_id`, keep the link and call
    `mark_sync_pending(db, contact_id, None)`.
 
-Step 3 is what prevents a second copy. The sync already treats a pending contact as one
-to settle against Google's live copy, so no new sync rule is needed. A `NULL`
+Step 3 is what prevents a second copy. A sync that starts later already settles a pending
+contact against Google's live copy. For a sync that is running,
+`get_edited_google_ids` also returns the linked contacts that have a `sync_pending` row, so the
+pull neither overwrites nor deletes one restored since it began. A `NULL`
 baseline means "Google may have changed since", so the newer side wins. Marking the
 contact edited instead would push the old values over a newer change at Google.
 
@@ -176,7 +183,8 @@ contact edited instead would push the old values over a newer change at Google.
 
 The linked rows were run against the current `google_sync.py` and the test suite's fake
 Google on 2026-12-23. Each ended with one contact here and at most one create. Without the
-pending mark, a reported deletion removed the contact again. That a real account answers "not
+pending mark, a reported deletion removed the contact again. The `get_edited_google_ids`
+change was tried the same way, and the existing sync tests still passed. That a real account answers "not
 found" for a deleted contact is the two-way sync spec's claim, not checked again here.
 
 After a sign-in to another Google account, the old link is not found there, so the
@@ -268,12 +276,15 @@ Restore asks nothing, since it loses nothing.
   does not keep.
 - **INV-4** — After a restore and two completed syncs there is one contact here and one
   at Google, for each row of §4.5's table, and a contact still at Google causes no create.
-  *Test:* the trash tests, against `_FakeService`, one case per row.
+  A contact restored while a sync runs keeps its values.
+  *Test:* the trash tests, against `_FakeService`, one case per row and one restoring
+  between two pages.
   *Breaks when:* restore drops the link, or omits the pending mark and Google reports the
   deletion.
 - **INV-5** — A sync does not add a contact whose trash row has reason `deleted` or
   `merged`, under its old or its renamed `google_id`, or when Google's answer to its create
-  came late. It does add one whose row has reason `google`.
+  came late. It does add one whose row has reason `google`, and one Google refused to
+  create and that was later added there by hand.
   *Test:* the trash tests, with the change arriving in a sync after the delete.
   `test_an_old_name_deleted_on_an_earlier_page_is_added_again` still passes.
   *Breaks when:* `not_added` holds only what was linked when the sync began, as today.
@@ -304,7 +315,7 @@ Restore asks nothing, since it loses nothing.
 | Google merged two contacts, one of them in the trash here | The trash row is relinked to the merged contact, so restoring it is refused as above. |
 | Google renamed the contact and only a full list showed it | A full list gives no old names, so the contact returns under its new one. Restoring then leaves two here, which the user can merge. No rename has been seen on a real account. |
 | The user typed the contact in again, then restores | Two contacts, here and at Google. The message points to Duplicates. |
-| A contact is restored while a sync runs, and that sync reports its deletion | It goes back to the trash with reason `google`. Nothing is lost. |
+| A contact is restored while a sync runs | That sync leaves its values alone; the next one settles it. If that sync reports its deletion at Google, it is unlinked and kept, and the next one creates it there. |
 | A photo file cannot be removed | Logged by `discard_photo`; the trash row is already gone. |
 | The computer's clock is wrong | Set ahead, the purge comes early. Accepted: these contacts were already deleted. |
 | JavaScript is off | The buttons work but ask nothing first, as every `data-confirm` button does today. |
