@@ -3454,6 +3454,9 @@ item sits here because placing it would be a guess, never because nobody looked.
   never call an online QR service. The runtime dependency budget is full
   (DESIGN §3), so decide between a small vendored encoder and an exception.
   Seen in: KAddressBook.
+  Waiting-on: user (vendor a small QR encoder, or allow a dependency?,
+  2026-12-23). Recommended: vendor one small MIT-licensed encoder file, since the
+  dependency budget is full.
   **Layman:** Point your phone at the screen to save a contact on it.
   Kind: feature.
   Source: user-request-2026-12-22 (similar-product survey).
@@ -3542,6 +3545,9 @@ item sits here because placing it would be a guess, never because nobody looked.
   one after another. Later syncs skip unchanged photos (CL-0088). Google has no
   batch call for photos, so the fix is a few downloads at once, keeping the
   database writes and the CL-0294 checks on one thread. Split from CL-0221.
+  Waiting-on: user (may a sync use four short-lived download threads?,
+  2026-12-23). DESIGN 7.2 forbids threads for app work. Recommended: no, and
+  drop this item: it saves a minute or two, once, on a first sync.
   **Layman:** The first sync of many contacts with photos could finish sooner.
   Kind: perf.
   Source: in-session-2026-12-22 (CL-0221).
