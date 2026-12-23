@@ -1,7 +1,7 @@
 <!-- ants-spec-format: 1 -->
 # CL-0300 — Keep deleted contacts in a trash for 30 days
 
-**Status:** spec draft (2026-12-23).
+**Status:** accepted (2026-12-23).
 **Kind:** implement.
 **Source:** ROADMAP CL-0300 (user request 2026-12-22, similar-product survey).
 **Pairs with:** CL-0301 (backups; see §9).
@@ -122,7 +122,9 @@ Otherwise an edit saved in between is lost.
   `_settle_deleted` still counts.
 - A contact edited here is still unlinked, not deleted, by a deletion at Google
   (two-way sync spec INV-9). It never reaches the trash.
-- `_relink_renamed` still deletes outright: it drops a copy that same sync added.
+- `_relink_renamed` still deletes outright a copy that same sync added. It gains a check:
+  a contact with a `sync_pending` row was restored since the sync began, so it is kept
+  and nothing is relinked, as for one edited since.
 - In a merge the move comes after `_write_contact`, which reads the other contacts to
   allow long values they already hold. It does not change them, so the trash gets them as
   they were.
@@ -278,8 +280,9 @@ Restore asks nothing, since it loses nothing.
 - **INV-4** — After a restore and two completed syncs there is one contact here and one
   at Google, for each row of §4.5's table, and a contact still at Google causes no create.
   A contact restored while a sync runs keeps its values.
-  *Test:* the trash tests, against `_FakeService`, one case per row and one restoring
-  between two pages.
+  *Test:* the trash tests, against `_FakeService`, one case per row, one restoring
+  between two pages, and one where Google then renames another contact here to the
+  restored one's name.
   *Breaks when:* restore drops the link, or omits the pending mark and Google reports the
   deletion.
 - **INV-5** — A sync does not add a contact whose trash row has reason `deleted` or
@@ -315,6 +318,7 @@ Restore asks nothing, since it loses nothing.
 | The contact is already back from Google | Restore refuses it: "Ann is already in your contacts, so it was not restored." It stays in the trash until its 30 days end. |
 | Google merged two contacts, one of them in the trash here | The trash row is relinked to the merged contact, so restoring it is refused as above. |
 | Google renamed the contact and only a full list showed it | A full list gives no old names, so the contact returns under its new one. Restoring then leaves two here, which the user can merge. No rename has been seen on a real account. |
+| Google renames a live contact to the name of one restored during that same sync | Both stay here, as when both were here before (two-way sync spec §5 Step 1). |
 | The user typed the contact in again, then restores | Two contacts, here and at Google. The message points to Duplicates. |
 | A contact is restored while a sync runs | That sync leaves its values alone; the next one settles it. If that sync reports its deletion at Google, it is unlinked and kept, and the next one creates it there. |
 | A photo file cannot be removed | Logged by `discard_photo`; the trash row is already gone. |
@@ -377,7 +381,7 @@ file gone after a delete, a merge or a deletion at Google (`test_delete_unlinks_
 These describe shipped behaviour, so each changes in the commit that builds this:
 
 - **Two-way sync spec:** §2 and §5 Step 1 (a deletion at Google moves the contact to the trash;
-  §4.4's rules) and §8.1 (the report). INV-4 and INV-9 stand.
+  §4.4's rules; a restored contact counts as edited during a running sync) and §8.1 (the report). INV-4 and INV-9 stand.
 - **Photo spec:** §8 and INV-7 (the files go when the trash row goes).
 - **Import-merge spec:** the merge moves the other contacts to the trash. INV-3 stands.
 - **DESIGN.md:** a new §4 subsection for `trash`, §4.6 (its `deleted_at` is its only
