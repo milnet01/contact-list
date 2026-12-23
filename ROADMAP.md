@@ -1313,6 +1313,8 @@ efficiency / coding standards every item must comply with.
   docs/specs/2026-07-02-two-way-google-sync.md section 5.
   Run against a real Google account on 2026-12-23: the batched read and update
   worked for two contacts. The batched create has not run there yet.
+  Seen 2026-12-23: the batched create added one contact to a real Google
+  account.
   **Layman:** A first sync with many contacts may be slow.
   Kind: perf.
   Source: review-2026-12-12 RC-29; lane P1.
@@ -3580,6 +3582,10 @@ item sits here because placing it would be a guess, never because nobody looked.
   contact the pull should have listed is read by name, and a 404 deletes
   it here. In progress until a real sync deletes it. Spec:
   docs/specs/2026-07-02-two-way-google-sync.md section 5.
+  Seen 2026-12-23: a real sync reported "436 imported from Google, 1
+  deleted here", removed only the test contact and changed no other.
+  Still to see: a contact Google has already listed, deleted there and
+  then dropped by a list of changes.
   **Layman:** If you delete a contact in Google, this app might keep it.
   Kind: investigate.
   Source: user-report-2026-12-23.
