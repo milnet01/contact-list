@@ -53,6 +53,10 @@ unobtainable=""
 # The legs must be ci.yml's legs (local-gate.md § 3): a Python added there and
 # not here would never run locally, and nothing else would say so.
 wf_pythons=$(grep -oE 'python-version: \[[^]]*\]' .github/workflows/ci.yml | grep -oE '[0-9]+\.[0-9]+' | tr '\n' ' ')
+if [ -z "$wf_pythons" ]; then
+    echo "!!! ERROR: no one-line 'python-version: [...]' list in ci.yml, which this script needs."
+    exit 1
+fi
 if [ "${wf_pythons% }" != "$CI_PYTHONS" ]; then
     echo "!!! ERROR: CI_PYTHONS ($CI_PYTHONS) != ci.yml's matrix (${wf_pythons% }). Make them agree."
     exit 1
@@ -103,6 +107,7 @@ run_step() {  # run_step "<label>" <command...>
 run_leg() {  # run_leg <version> <interpreter>
     local ver="$1" py="$2" venv="$VENV_ROOT/py$1" cache="$VENV_ROOT/py$1-cache"
     local stamp want
+    # Each leg runs in its own background shell, so this resets its copy only.
     failures=0
     echo "########## Python ${ver} ($("$py" --version 2>&1)) ##########"
 

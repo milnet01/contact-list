@@ -4,16 +4,20 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=packaging/find-python.sh
 . packaging/find-python.sh
+# shellcheck source=packaging/fetch-verify.sh
+. packaging/fetch-verify.sh
 
 # PyInstaller can only bundle what the BUILD interpreter can import. Without this
 # check the build "succeeds" while logging "Hidden import 'gi.repository.DBus' not
 # found" and ships an AppImage with no tray icon (CL-0057). Runs before the ~100 MB
 # of tool downloads below so a doomed build fails in a second, not a minute.
 # The probe mirrors every require_version() pystray actually makes: Gtk 3.0 and
-# Gio 2.0 / DBus 1.0 (via pystray/_util/notify_dbus.py — DBus is the one commit
-# 3c817fc already had to fix), then AppIndicator3 with AyatanaAppIndicator3 as the
+# Gio 2.0 / DBus 1.0 (via pystray/_util/notify_dbus.py), then AppIndicator3 with AyatanaAppIndicator3 as the
 # fallback, in that order. Checking only Ayatana would reject a host carrying the
 # older typelib, on which the tray works fine.
+# The same namespaces are listed for the bundle in contact-list.spec
+# (hiddenimports), and their apt packages in .github/workflows/release.yml:
+# change all three together.
 # Capture stderr rather than discarding it: the interpreter's last line is what
 # NAMES the missing namespace ("ValueError: Namespace DBus not available").
 if ! gi_err=$("$PY" -c "import gi
@@ -44,20 +48,6 @@ RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/download/2025110
 RUNTIME_SHA256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
 
 mkdir -p "$TOOLS"
-
-# Download to <dest> if missing, then verify the sha256 on EVERY run (so a
-# truncated/partial cached file from a killed prior run is caught, not reused).
-# A mismatch deletes the file and stops, so the next run fetches a fresh copy
-# instead of failing on the same bad one forever (CL-0110).
-fetch_verify() {  # fetch_verify <url> <dest> <sha256>
-  local url="$1" dest="$2" sha="$3"
-  [ -f "$dest" ] || curl -fL --retry 3 -m 120 "$url" -o "$dest"
-  if ! echo "${sha}  ${dest}" | sha256sum -c -; then
-    rm -f "$dest"
-    echo "Checksum mismatch: deleted ${dest}. Run again to download a fresh copy." >&2
-    return 1
-  fi
-}
 
 fetch_verify "$APPIMAGETOOL_URL" "$APPIMAGETOOL" "$APPIMAGETOOL_SHA256"
 chmod +x "$APPIMAGETOOL"

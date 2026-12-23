@@ -86,15 +86,14 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     fi
     changed="$changed$diff_out"$'\n'
 done <<<"$input"
-[ "$run_anyway" -eq 1 ] && changed="RUN_ANYWAY"
-
 # Nothing being pushed (e.g. already up to date) — let git get on with it.
-if [ -z "${changed//[[:space:]]/}" ]; then
+if [ "$run_anyway" -eq 0 ] && [ -z "${changed//[[:space:]]/}" ]; then
     exit 0
 fi
 
-if [ "$changed" != "RUN_ANYWAY" ]; then
+if [ "$run_anyway" -eq 0 ]; then
     # Docs-only? Every non-empty line must be a .md file or live under docs/.
+    # The same list as paths-ignore in .github/workflows/ci.yml: change both.
     code_files=$(printf '%s' "$changed" | grep -v '^[[:space:]]*$' \
                  | grep -vE '(\.md$|^docs/)' || true)
     if [ -z "$code_files" ]; then

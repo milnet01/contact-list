@@ -41,6 +41,8 @@ jobs:
       - uses: actions/checkout@v7
       # appindicator tray needs the Ayatana/GI/GTK stack at build time so
       # PyInstaller can bundle it; desktop-file-utils is for appimagetool.
+      # The GI namespaces these provide are also listed in
+      # packaging/build-linux.sh and packaging/contact-list.spec.
       - name: Install AppIndicator/GI build stack
         run: |
           sudo apt-get update
@@ -54,7 +56,8 @@ jobs:
       # system python3-gi (so PyInstaller can bundle the appindicator backend)
       # while installing OUR deps into its own site-packages. This avoids the
       # `sudo pip` clash with Ubuntu's Debian-managed packages (e.g. blinker has
-      # no pip RECORD, so it can't be upgraded in system Python) — see spec §6.1.
+      # no pip RECORD, so it can't be upgraded in system Python) — see
+      # docs/specs/2026-07-12-system-tray-icon.md §6.1.
       - name: Build the AppImage with a gi-capable venv
         run: |
           python3 -m venv --system-site-packages build-venv

@@ -27,6 +27,8 @@ binaries = []
 # DBus-1.0.typelib the tray dies with "Namespace DBus not available" and falls
 # back to headless (CL-0052). Listing them makes PyInstaller's built-in gi hooks
 # collect each namespace's typelib (+ libs). Harmless on Windows/macOS (no gi).
+# build-linux.sh probes for the same namespaces and .github/workflows/release.yml
+# apt-installs them: change all three together.
 hiddenimports = [
     'gi.repository.DBus',
     # Both indicator namespaces, because build-linux.sh's pre-flight accepts
@@ -42,31 +44,13 @@ hiddenimports = [
 # These load submodules dynamically and/or ship package data the import scan
 # misses; collect_all gathers modules + data + dylibs. Finalise empirically:
 # if a frozen run raises ModuleNotFoundError / missing-data, add the package here.
-# `google.oauth2` is listed for the same reason as `google.auth`, and its
-# absence was a SHIPPED defect, not a build-log annoyance: the frozen /sync page
-# raised ModuleNotFoundError: No module named 'google.oauth2' and returned 500,
-# so Google sync did not work in a locally built AppImage at all.
 #
-# Cause (measured 2026-09-07). `google` is a namespace package. run.sh builds
-# its venv with --system-site-packages, which CL-0057 requires so the tray can
-# import the system PyGObject -- and the distro ships
-# /usr/lib64/.../site-packages/google as a REGULAR package, an __init__.py
-# calling pkgutil.extend_path. Under PEP 420 a regular package anywhere on
-# sys.path wins outright over the namespace portions on earlier entries, so
-# `google` resolves to the distro copy, which has no `auth` or `oauth2`
-# subpackage. PyInstaller's scan then cannot see either, and google_sync.py
-# imports google.oauth2.credentials INSIDE its functions, so nothing else
-# dragged it in.
-#
-# It is a path-RESOLUTION problem, not a path-ORDER one: `pathex` does not fix
-# it (measured -- still sixty errors). Dropping --system-site-packages would fix
-# it and reintroduce CL-0057, shipping a tray-less AppImage. Naming the
-# subpackages explicitly is what works.
-#
-# Do not remove these entries: without them the bundle has no _internal/google/
-# directory at all. What ships google.auth and google.oauth2 is collect_all's
-# DATA half -- include_py_files defaults to True, so every .py is copied as a
-# file and imported from disk at run time.
+# Keep `google.auth` and `google.oauth2` listed: without them the frozen app has
+# neither, and every Google sync page is a 500 (CL-0080). PyInstaller cannot find
+# them itself: a distro `google` package, visible through run.sh's
+# --system-site-packages (CL-0057), shadows the venv's, and `pathex` does not
+# help. What ships them is collect_all's data half, which copies every .py file
+# to be imported from disk.
 for _pkg in ('googleapiclient', 'google_auth_oauthlib', 'google.auth',
              'google.oauth2', 'google_auth_httplib2', 'phonenumbers'):
     _d, _b, _h = collect_all(_pkg)
@@ -110,7 +94,7 @@ a = Analysis(
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
-    excludes=['pytest'],
+    excludes=['pytest'],  # a test tool the app never uses: keep it out of the download
 )
 pyz = PYZ(a.pure)
 

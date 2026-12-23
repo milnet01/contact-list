@@ -86,6 +86,8 @@ SYNC_STAMP="$VENV_DIR/.last-dependency-check"
 sync_key="$(date +%F) $(cat "$APP_DIR/requirements.txt" "$VENV_DIR/pyvenv.cfg" | cksum)"
 if [ "$(cat "$SYNC_STAMP" 2>/dev/null)" != "$sync_key" ]; then
     sync_ok=1
+    # tr 'A-Z_.' 'a-z--' puts a package name in its PEP 503 form (lower case,
+    # "_" and "." as "-"), so pip's spelling and requirements.txt's compare.
     local_pkgs=$("$VENV_DIR/bin/pip" list --local --format=freeze 2>/dev/null \
                  | cut -d= -f1 | tr 'A-Z_.' 'a-z--') || sync_ok=0
     missing=()

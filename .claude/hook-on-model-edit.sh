@@ -2,7 +2,7 @@
 #
 # hook-on-model-edit.sh — PostToolUse hook for Contact_List.
 #
-# When Claude edits models.py or anything under migrations/, run the
+# When Claude edits models.py, db.py or anything under migrations/, run the
 # pytest suite asynchronously and use the asyncRewake mechanism to wake
 # the model only if tests fail. Schema and model layers are tightly
 # coupled to SQLite (weak runtime validation), so a regression here is

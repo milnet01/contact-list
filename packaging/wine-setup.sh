@@ -8,6 +8,8 @@
 # once interactively: wine packaging/.tools/python-<PYVER>-amd64.exe
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=packaging/fetch-verify.sh
+. packaging/fetch-verify.sh
 
 # The Python release.yml builds the shipped .exe on: move the two together.
 PYVER="3.15.3"
@@ -18,20 +20,10 @@ mkdir -p "$TOOLS"
 command -v wine >/dev/null 2>&1 || { echo "wine is not installed" >&2; exit 1; }
 
 # The installer is run, so pin it, to the SHA-256 on python.org's page for the
-# release (CL-0078). Verified on EVERY run, so a cached copy is checked too --
-# build-linux.sh's pattern.
+# release (CL-0078).
 INST_SHA256="fe13ff24929b14629d05df373260205465162c847e940ecd00afe7a30b182403"
 
-# --retry/-m give the one-time ~35 MB download resilience + a hard timeout (no
-# silent -s, so progress is visible for a slow fetch).
-[ -f "$TOOLS/$INST" ] || \
-  curl -fL --retry 3 -m 300 "https://www.python.org/ftp/python/${PYVER}/${INST}" -o "$TOOLS/$INST"
-if ! echo "${INST_SHA256}  $TOOLS/$INST" | sha256sum -c -; then
-  # Delete the bad copy, or every later run fails on it (CL-0110).
-  rm -f "$TOOLS/$INST"
-  echo "Checksum mismatch: deleted $TOOLS/$INST. Run again to download a fresh copy." >&2
-  exit 1
-fi
+fetch_verify "https://www.python.org/ftp/python/${PYVER}/${INST}" "$TOOLS/$INST" "$INST_SHA256"
 
 # Silent, PER-USER install (InstallAllUsers=0): inside a Wine prefix a per-user
 # install needs no elevated "admin", lands in the prefix's user AppData, and puts
