@@ -4786,7 +4786,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Source: review-code-2026-12-23.
   Priority: 1 — silent loss on import.
 
-- 📋 [CL-0331] **Import refuses a whole contact when one value is too long.**
+- ✅ [CL-0331] **Import refuses a whole contact when one value is too long.**
   A Google note over 2000 characters exports, then models.import_contact
   refuses the row, name and phone included. Fix: keep the contact, shorten the
   value and warn.
@@ -4898,7 +4898,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Source: review-code-2026-12-23.
   Priority: 3 — annoying, little is lost.
 
-- 📋 [CL-0342] **Backups and restores: smaller faults.**
+- ✅ [CL-0342] **Backups and restores: smaller faults.**
   backup.py: ids restart after restoring a never-used address book; a failure to
   delete "ready" reports nothing restored; Ctrl-C while finishing a restore drops
   "ready"; one locked photo on Windows fails a finished restore; a newer format is
@@ -4911,7 +4911,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Source: review-code-2026-12-23.
   Priority: 3 — each needs a rare failure.
 
-- 📋 [CL-0343] **Import and export: smaller faults.**
+- ✅ [CL-0343] **Import and export: smaller faults.**
   routes/import_export.py: the quote that guards against formulas is not removed
   on import; a file with very many columns exhausts memory. vcard.py: a colon in
   a quoted parameter splits the line wrongly; folded lines and CHARSET can be
@@ -4923,7 +4923,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Source: review-code-2026-12-23.
   Priority: 3 — odd files only.
 
-- 📋 [CL-0344] **A thumbnail can show a contact's old photo.**
+- ✅ [CL-0344] **A thumbnail can show a contact's old photo.**
   photos.py writes a missing thumbnail without change_lock, so an upload or a
   restore at that moment is overwritten by the old picture. Fix: check under the
   lock that the original is unchanged.
@@ -4932,7 +4932,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Source: review-code-2026-12-23.
   Priority: 3 — needs two requests at the same moment.
 
-- 📋 [CL-0345] **Launcher and tray: smaller faults.**
+- ✅ [CL-0345] **Launcher and tray: smaller faults.**
   Two quick starts on Windows may both run; a reminder over 256 characters is
   lost on Windows; names are not escaped in Linux notifications; a browser
   started from the AppImage inherits its paths; GTK changes the language of
@@ -4943,7 +4943,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Source: review-code-2026-12-23.
   Priority: 3 — mostly Windows and macOS, not seen.
 
-- 📋 [CL-0346] **Contact data: smaller faults.**
+- ✅ [CL-0346] **Contact data: smaller faults.**
   phoneutil: 10111 becomes "+27 10111", which cannot be dialled. models.py: a cut
   tag can end in a space and its link finds nothing; a name starting with a
   sharp s is under no letter; a birth year in the future gives a negative age; an
@@ -4973,7 +4973,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Source: review-code-2026-12-23.
   Priority: 3 — needs two edits within minutes; a decision.
 
-- 📋 [CL-0349] **Push phase: smaller faults.**
+- ✅ [CL-0349] **Push phase: smaller faults.**
   google_sync: the Google-wins path reads and writes without the write lock; an
   answer under a new name is applied to the wrong contact; a new Google photo is
   missed when Google wins; a dropped copy's photo is removed without the photo
@@ -4984,7 +4984,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Source: review-code-2026-12-23.
   Priority: 3 — narrow timing.
 
-- 📋 [CL-0350] **Documents that no longer match the app.**
+- ✅ [CL-0350] **Documents that no longer match the app.**
   DESIGN: live search, the browser-open thread, "never use f-strings in SQL".
   README: a contact deleted here can come back after a full list; managed runs
   log to stdout. About page: "Show on map" sends an address out. Specs:
