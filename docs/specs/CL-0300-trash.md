@@ -184,8 +184,9 @@ contact edited instead would push the old values over a newer change at Google.
 The linked rows were run against the current `google_sync.py` and the test suite's fake
 Google on 2026-12-23. Each ended with one contact here and at most one create. Without the
 pending mark, a reported deletion removed the contact again. The `get_edited_google_ids`
-change was tried the same way, and the existing sync tests still passed. That a real account answers "not
-found" for a deleted contact is the two-way sync spec's claim, not checked again here.
+change was tried the same way, and the existing sync tests still passed. That a real
+account answers "not found" for a deleted contact is the two-way sync spec's claim, not
+checked again here.
 
 After a sign-in to another Google account, the old link is not found there, so the
 contact is created in that account.
