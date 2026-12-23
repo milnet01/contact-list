@@ -3572,10 +3572,12 @@ item sits here because placing it would be a guess, never because nobody looked.
   Kind: investigate.
   Source: user-report-2026-12-23.
 
-- 📋 [CL-0321] **Error and warning messages on other pages fade after 6 seconds.**
+- ✅ [CL-0321] **Error and warning messages on other pages fade after 6 seconds.**
   CL-0319 fixed the Google Sync page only. An error or a warning, such as the
   duplicate-name note, still fades on every other page (static/app.js). Fix:
   fade success messages only.
+  Resolved (2026-12-23): base.html marks every message except a success one to
+  stay until closed. Two test cases failed before the fix and pass after it.
   **Layman:** Problem messages can disappear before you finish reading them.
   Kind: accessibility.
   Source: user-report-2026-12-23.

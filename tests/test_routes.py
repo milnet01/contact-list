@@ -1033,14 +1033,19 @@ def test_a_very_long_search_does_not_crash(client):
     assert client.get('/contacts?q=' + 'x' * 60_000).status_code == 200
 
 
-@pytest.mark.parametrize(('path', 'kept'), [('/sync', True), ('/settings', False)])
-def test_only_the_sync_page_keeps_its_messages(app, path, kept):
-    """CL-0319: the sync report stays until the user closes it."""
+@pytest.mark.parametrize(('path', 'category', 'kept'), [
+    ('/sync', 'success', True),
+    ('/settings', 'success', False),
+    ('/settings', 'error', True),
+    ('/settings', 'warning', True),
+])
+def test_which_messages_stay_until_closed(app, path, category, kept):
+    """CL-0319, CL-0321: a problem stays on every page, a success on Sync only."""
     client = app.test_client()
     with client.session_transaction() as sess:
-        sess['_flashes'] = [('success', 'Sync complete.')]
+        sess['_flashes'] = [(category, 'A message.')]
     page = client.get(path).get_data(as_text=True)
-    assert 'Sync complete.' in page
+    assert 'A message.' in page
     assert ('data-keep' in page) is kept
 
 

@@ -87,6 +87,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The Google sync report stays on screen until you close it.** (CL-0319)
   It used to fade after six seconds.
 
+- **Error and warning messages stay on screen until you close them.** (CL-0321)
+  They used to fade after six seconds, on every page but Google Sync.
+
 - **A malformed form token now gives "Forbidden", not an error page.** (CL-0142)
 
 - **Google sign-in opens the browser in the Linux download.** (CL-0143)

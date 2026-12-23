@@ -16,8 +16,8 @@
         }
         // Auto-dismiss after 6 seconds, but only a message the user can also
         // dismiss. A form's error list has no dismiss button and must stay
-        // while the user corrects the form. A page can also ask for its
-        // messages to stay until dismissed (keep_messages in base.html).
+        // while the user corrects the form. base.html marks the messages that
+        // stay until dismissed: problems, and all of them on some pages.
         if (!btn || flash.hasAttribute('data-keep')) return;
         setTimeout(function () {
             flash.style.transition = 'opacity 0.4s ease';
