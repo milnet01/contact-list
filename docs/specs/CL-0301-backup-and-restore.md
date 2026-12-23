@@ -1,7 +1,7 @@
 <!-- ants-spec-format: 1 -->
 # CL-0301 — Back up contacts and photos daily, and restore from the app
 
-**Status:** spec draft (2026-12-23).
+**Status:** accepted (2026-12-23).
 **Kind:** implement.
 **Source:** ROADMAP CL-0301 (user-request-2026-12-22, own suggestion).
 
@@ -117,10 +117,11 @@ and switched to `DELETE` leaves a single file.
 
 ### 4.3 The daily copy
 
-An `after_request` hook in `create_app` runs on a GET of anything but `static`. When no
+An `after_request` hook in `create_app` runs on a GET answered with an HTML page. When no
 readable `daily` backup is dated today (UTC), it registers the copy with
-`response.call_on_close`. The answer for today is remembered, so the folder is not
-read on every request.
+`response.call_on_close`. Once a copy exists the answer is remembered for that day, so the
+folder is not read on every request. Photos and other files must not trigger it: measured
+2026-12-23, Werkzeug 3.1.9 never runs the callback on a `send_from_directory` answer.
 
 - **No start-up cost, and no new thread.** The copy runs at the end of that
   request, on the thread the server already gave it, so DESIGN §7.2 holds.
@@ -155,7 +156,7 @@ reaches a path. Steps 1 to 4 change nothing the user has.
 1. **Take the locks**: the backup lock, then `google_sync._sync_lock` through a small
    context manager in `google_sync`, without waiting. A running sync means "A sync is
    running. Wait for it to finish, then restore." A sync started during a restore is
-   refused by the same lock.
+   refused by the same lock. It covers this process only (§6).
 2. **Check and unpack** into a fresh `restoring/`. Refuse, saying why, unless all hold:
    - every entry is one of §4.1's, no photo is larger than `photos.MAX_PHOTO_BYTES`,
      and the manifest's `format` is 1;
@@ -169,9 +170,11 @@ reaches a path. Steps 1 to 4 change nothing the user has.
    `models.backfill_tag_keys` on the unpacked database. `db.init_db`'s loop moves into
    `db.migrate(connection)`, which both use.
 4. **Take `photos.change_lock` and hold it to the end of step 6.** Make the
-   before-restore backup of the present state. If it fails, stop. Then settle the
-   Google links (§4.6) in the unpacked database, and flush it and the unpacked photos
-   to disk. Last, create the file `ready`, holding the name of the backup being restored.
+   before-restore backup of the present state. If it fails, stop. Here a photo that exists
+   but cannot be read is a failure too, naming its contact: step 6 would delete the only
+   copy. Then settle the Google links (§4.6) in the unpacked database, and flush it and
+   the unpacked photos to disk. Last, create the file `ready`, holding two names: the backup being restored and
+   the before-restore backup just made.
 5. **Swap the database.** Set `synchronous=FULL` on `live`, then copy the unpacked
    database *into* it with `sqlite3.Connection.backup`. SQLite does that in one
    transaction: it is all there or not at all, and no file is replaced under an open
@@ -179,14 +182,14 @@ reaches a path. Steps 1 to 4 change nothing the user has.
 6. **Swap the photos.** Write each unpacked photo with `photos._atomic_write`. Then
    delete from `PHOTOS_DIR` the other files named like the app's photos, and every
    thumbnail. Flush the new photos to disk: `_atomic_write` does not.
-7. Delete `ready`, then `restoring/`. Prune, sparing the backup `ready` named. Say how many contacts are back, and that the
-   state before is in the list as "Before a restore".
+7. Delete `ready`, then `restoring/`. Prune, sparing both backups `ready` named. Say how
+   many contacts are back, and that the state before is in the list as "Before a restore".
 
 **A crash part-way.** `ready` exists only while steps 5 and 6 run. At the next start
 `create_app` calls `backup.finish_restore(config)` once the folders are set and before
 `init_db`. It takes the backup lock first, and does nothing when another copy of the app
-holds it. With `ready` there it does steps 5 to 7 again, which end the same however
-often they run. Without it, it deletes `restoring/`: nothing had been changed.
+holds it. An error here never stops the start. With `ready` there it does steps 5 to 7
+again, which end the same however often they run. Without it, it deletes `restoring/`: nothing had been changed.
 
 **An error part-way**, in steps 5 to 7 or in `finish_restore`, deletes `ready` and the app
 carries on. A later start must never repeat a restore over newer edits. Every page
@@ -208,10 +211,10 @@ All of it is done in the unpacked database, in step 4. "Present" is the live dat
 | `sync_state.sync_token` | cleared | An old token returns each deletion since the backup, and the sync would delete those contacts again. Without one Google sends its full list, which holds no deletions. |
 | `google_seen`, `push_echoes` | emptied | With a full list, only contacts named here are looked for as deleted (`google_sync._unlisted_contacts`). |
 | `sync_state.last_synced_at`, `contact_edits`, `sync_pending`, `sync_no_time` | kept as backed up | They say which edits were not yet sent. The usual rule, newest edit wins, still settles each. |
-| `contact_photo_sources` | kept as backed up | It matches the restored photos, so a sync fetches only a photo that has changed on Google. |
+| `contact_photo_sources` | kept as backed up | It matches the restored photos, so a sync does not fetch again a Google photo that has not changed. |
 | `google_id` and `etag` of a contact in both databases | the present values, empty included | The present link is newer: the contact may have been sent to Google, or renamed by it, since the backup. |
 | `google_id` of a contact only in the backup | kept, and the contact marked in `sync_pending` with `since` = the backup's `last_synced_at` | The next sync asks Google for it by name. If Google has it, newest wins. If not, the sync unlinks it and the one after creates it on Google again. |
-| `creates_sent` | contact in both: the present row, if there is one. Contact only in the backup, with no link: a new row with `sent_at` = now | A contact deleted here since may have been sent to Google first; for one in both, the present database knows. `google_sync._link_lost_creates` then links Google's copy with the same name, email and phone instead of adding a second one. |
+| `creates_sent` | contact in both: the present row if there is one, and no other. Contact only in the backup, with no link: a new row with `sent_at` = now | A contact deleted here since may have been sent to Google first; for one in both, the present database knows. `google_sync._link_lost_creates` then links Google's copy with the same name, email and phone instead of adding a second one. |
 | `sqlite_sequence` for `contacts` | the larger of the two | An id is never used twice, so an old open tab or cached photo cannot show another person. |
 
 - A contact is **in both** when its `id` and `created_at` are the same.
@@ -229,8 +232,9 @@ All of it is done in the unpacked database, in step 4. "Present" is the live dat
 **What the user sees at the next sync.** Contacts changed or added on Google since the
 backup arrive again, because Google's copy is newer. So do contacts deleted here but
 never on Google, as after any full list. A sync within `_GOOGLE_LAG` of the restore
-leaves contacts with a new `creates_sent` row for the next one. The Restore dialog says the first; §15 asks
-about it.
+leaves contacts with a new `creates_sent` row for the next one. And as after any full list,
+a photo the user chose gives way to Google's, where Google has one for that contact. The
+Restore dialog says the first; §15 asks about it.
 
 Probed 2026-12-23 with the project's fake Google service: with `google_seen` filled, a
 contact missing from the full list was deleted; with it emptied, it stayed. Marked
@@ -287,7 +291,8 @@ under `tmp_path`.
   that day starts none, and an empty address book makes none.
   *Test:* `test_daily_copy_follows_the_first_page`, which reads the response before closing
   it and checks no file exists yet.
-  *Breaks when:* the copy runs inside the request or on every page.
+  A photo fetched first starts none and does not use up the day.
+  *Breaks when:* the copy runs inside the request or on every page, or is hung on a file answer.
 - **INV-5** — After a failed daily copy the pages still answer 200 and show the notice, and
   a later success removes it.
   *Test:* `test_failed_daily_copy_is_shown`, with `BACKUPS_DIR` an ordinary file, then a folder.
@@ -301,7 +306,8 @@ under `tmp_path`.
 - **INV-7** — A refused restore changes no contact and no photo.
   *Test:* `test_refused_restore_changes_nothing`, one case each: a name not in the list
   (`../x.zip`), a flipped byte, an extra entry `../evil`, a photo that is not an image, an
-  unknown migration, a held sync lock, and a failing safety copy.
+  unknown migration, a held sync lock, a failing safety copy, and a present photo that
+  cannot be read.
   *Breaks when:* any check of §4.5 step 2 is missing or runs after step 5.
 - **INV-8** — An older backup is brought to the present schema before the swap.
   *Test:* `test_older_backup_is_migrated`, with a database built from the first ten migrations.
@@ -315,7 +321,8 @@ under `tmp_path`.
   file being restored is never pruned, even when the restore is finished by the next start.
   *Test:* `test_restore_is_left_alone_and_its_source_kept`, with the lock held by another
   connection while `finish_restore` runs, then a killed restore of the oldest kept backup.
-  *Breaks when:* the lock is a `threading.Lock`, or `ready` does not name the file.
+  The before-restore backup stays too, with five later-dated ones already there.
+  *Breaks when:* the lock is a `threading.Lock`, or `ready` does not name both files.
 - **INV-10** — An error after `ready` leaves no `ready` file, so a contact edited afterwards
   survives the next start.
   *Test:* `test_failed_restore_is_not_repeated`, failing a photo write.
@@ -352,7 +359,8 @@ this 0700 folder can already change the contacts themselves.
 | The contacts file is so damaged that the app does not start | README: move every file whose name starts with `contacts.db` out of the folder, start the app, which then has no contacts, and restore from the Backup tab. |
 | The app is stopped during a backup | A temporary file stays until the next backup removes it. |
 | A contact is saved in another tab while a restore runs | A save in the moment between the safety copy and the swap is lost, or that tab shows an error page. Accepted: one user, well under a second. |
-| A contact was sent to Google after the backup, then deleted here **and** changed on Google | It is not recognised and appears twice. The Duplicates page finds it. |
+| A contact was sent to Google after the backup, then deleted here **and** changed on Google; or it was deleted here and Google has since given it another name of its own (`resourceName`) | It is not recognised and appears twice. The Duplicates page finds it. |
+| A second copy of the app, on another port, syncs while this one restores | That sync can write its old state into the restored database, and the next sync may delete contacts again. Accepted: the launcher refuses a second copy on the same port, the sync and photo locks have this limit already, and the before-restore backup and the restored file both remain. |
 | The user connects a different Google account after a restore | Contacts marked pending are not found there, so they are created in it. That is what a restored address book should do. |
 | The computer's clock is wrong | The daily copy may come early or late. The new backup is never the one pruned. |
 
