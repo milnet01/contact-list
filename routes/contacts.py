@@ -32,6 +32,7 @@ from models import (
     MAX_CUSTOM_FIELDS,
     MAX_DUPLICATE_GROUPS,
     MAX_UPCOMING_BIRTHDAYS,
+    SORT_COLUMNS,
     _normalize_tags,
     clear_contact_photo,
     clear_photo_source,
@@ -243,6 +244,9 @@ def contact_list() -> ResponseReturnValue:
     db = get_db()
     sort = request.args.get('sort') or s['sort']
     sort_dir = request.args.get('dir') or s['sort_dir']
+    # list_contacts falls back the same way; the page must mark what it did (CL-0225).
+    sort = sort if sort in SORT_COLUMNS else 'name'
+    sort_dir = 'desc' if sort_dir == 'desc' else 'asc'
 
     contacts, total = list_contacts(
         db, page, per_page, search or None, contact_type or None, letter or None,

@@ -93,6 +93,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The contacts page is smaller.** (CL-0224)
   Each star carried a hidden form of its own; the stars now share one.
 
+- **The contacts list always marks the column it is sorted by.** (CL-0225)
+  A link with an unknown sort order or direction showed no arrow, or the wrong one.
+
 - **A malformed form token now gives "Forbidden", not an error page.** (CL-0142)
 
 - **Google sign-in opens the browser in the Linux download.** (CL-0143)

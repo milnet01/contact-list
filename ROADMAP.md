@@ -1363,13 +1363,16 @@ efficiency / coding standards every item must comply with.
   Kind: optimize.
   Source: review-2026-12-12 RC-32 (part); RC-P2 (contacts.html:153).
 
-- 📋 [CL-0225] **An unknown ?sort= value sorts by name but marks no column.**
+- ✅ [CL-0225] **An unknown ?sort= value sorts by name but marks no column.**
   Review type: Debt.
   routes/contacts.py:203-204 falls back to name order but passes the raw
   value to the template, so no header shows aria-sort or an arrow. Fix:
   normalise sort to a known key before rendering. Proof test: GET
   /contacts?sort=bogus marks the Name column.
   Severity: other. Batch: RD-1.
+  Resolved (2026-12-23): the route settles sort and direction before the page
+  is drawn. An unknown direction had the same fault: it sorted ascending and
+  showed descending. Two test cases failed before the fix and pass after it.
   **Layman:** A strange link can show a sorted list with no sign of how it is sorted.
   Kind: review-fix.
   Source: review-2026-12-12 04/RR-25.

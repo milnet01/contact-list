@@ -55,6 +55,19 @@ class TestListLinksKeepFilterState:
         assert ref == '/contacts?q=A&sort=name'
 
 
+class TestUnknownSort:
+    @pytest.mark.parametrize(('query', 'column', 'direction'), [
+        ('sort=bogus', 'name', 'ascending'),
+        ('sort=type&dir=bogus', 'type', 'ascending'),
+    ])
+    def test_the_column_really_sorted_by_is_marked(self, client, query, column, direction):
+        """CL-0225: the header says what the list did, not what the URL asked."""
+        _add(client, ['Ann', 'Ben'])
+        page = client.get(f'/contacts?{query}').get_data(as_text=True)
+        marked = re.findall(r'<th [^>]*aria-sort="(\w+)"><a href="[^"]*">(\w+)', page)
+        assert marked == [(direction, column.capitalize())]
+
+
 class TestAvatar:
     def test_non_ascii_initial_uses_the_fallback_class(self, client):
         _add(client, ['Élodie', 'Zed', '9Lives'])
