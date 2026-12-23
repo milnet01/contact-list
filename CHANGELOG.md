@@ -59,6 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A birthday reminder when the app starts.** (CL-0307)
   The tray icon shows whose birthday is today or tomorrow. Choose how many
   days ahead, or turn it off, under Settings, Dates & Time.
+
 - **Tag, star or export many contacts at once.** (CL-0303)
   Tick some contacts and the bar at the bottom can now add or remove a tag,
   star or unstar them, and save just those contacts as a vCard file.
