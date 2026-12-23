@@ -24,7 +24,8 @@ your system tray (the small icons near the clock). Click its icon and choose
 - **Photos & avatars** — upload a photo, or let Google sync pull one in; a coloured
   initial is shown otherwise.
 - **Custom fields** — add your own fields (birthday, address, anything) to any contact,
-  no setup needed.
+  no setup needed. An address has a link that shows it on OpenStreetMap; it is sent there only
+  when you click.
 - **Tags / labels** — group contacts with free-text labels like "family", "work", "gym",
   and filter the list to any combination of them.
 - **Favourites** — star the people you contact most to pin them to the top.

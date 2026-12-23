@@ -67,6 +67,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Paste them into your mail program to write to a whole group. The app says
   how many of the contacts have no email address.
 
+- **See an address on a map.** (CL-0308)
+  A contact's address now has a **Show on map** link, which opens
+  OpenStreetMap. The address is sent there only when you click the link.
+
 ### Changed
 
 - **The Windows and Mac downloads are built with Python 3.15.** (CL-0214)

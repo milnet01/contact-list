@@ -137,7 +137,7 @@ class TestLineBreaks:
                                         custom_fields=[('Address', 'Street\nCity')])
         page = client.get(f'/contacts/{cid}').get_data(as_text=True)
         assert '<dd class="multiline">one\ntwo</dd>' in page
-        assert '<dd class="multiline">Street\nCity</dd>' in page
+        assert '<dd class="multiline">Street\nCity' in page
         css = (STATIC / 'style.css').read_text(encoding='utf-8')
         assert re.search(r'dd\.multiline \{[^}]*white-space: pre-line', css)
 
@@ -163,3 +163,28 @@ class TestContactNames:
 
     def test_none_asked_for(self, client):
         assert client.get('/contacts/names').get_json() == {}
+
+
+class TestMapLink:
+    """CL-0308."""
+
+    @staticmethod
+    def _page(app, client, field: str, value: str) -> str:
+        with app.app_context():
+            cid = models.create_contact(
+                get_db(), 'individual', 'Ann', custom_fields=[(field, value)])
+        return client.get(f'/contacts/{cid}').get_data(as_text=True)
+
+    def test_an_address_links_to_a_map_search_and_says_what_is_sent(self, app, client):
+        page = self._page(app, client, 'Address', '1 High St & Co\nCape Town "x"')
+        link = re.search(r'<a href="(https://[^"]*)"([^>]*)>Show on map</a>(.*?)</dd>', page, re.S)
+        assert link, 'no map link'
+        assert link.group(1) == ('https://www.openstreetmap.org/search?query='
+                                 '1%20High%20St%20%26%20Co%20Cape%20Town%20%22x%22')
+        assert 'rel="noopener noreferrer"' in link.group(2)
+        assert 'sends this address to openstreetmap.org' in link.group(3)
+        # The link is the only mention of the site as an address: nothing loads.
+        assert page.count('//www.openstreetmap.org') == 1
+
+    def test_other_fields_have_no_map_link(self, app, client):
+        assert 'openstreetmap' not in self._page(app, client, 'Nickname', '1 High St')
