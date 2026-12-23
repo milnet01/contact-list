@@ -73,6 +73,7 @@ exclude = '^(dist|build)/'
 # A new module belongs here on the day it is written.
 files = [
     "app.py",
+    "backup.py",
     "browser.py",
     "config.py",
     "db.py",

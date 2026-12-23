@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import logging
+import sqlite3
+
 import phonenumbers
 from flask import (
     Blueprint,
     abort,
+    current_app,
     flash,
     g,
     redirect,
@@ -13,20 +17,35 @@ from flask import (
 )
 from flask.typing import ResponseReturnValue
 
+import backup
 import server_control
 import settings as settings_mod
 from config import Config
 from db import get_db
 
+log = logging.getLogger(__name__)
+
 bp = Blueprint('settings', __name__)
+
+# The page's tabs, in order; each names its panel, tab-<name>.
+_TABS = ('appearance', 'dates', 'contacts', 'backup', 'server')
+
+_BACKUP_KINDS = {
+    'daily': 'Daily', 'manual': 'Made by you', 'before-restore': 'Before a restore'}
 
 # Keys the form is allowed to submit (the full settings surface).
 _FORM_KEYS = tuple(settings_mod.SETTINGS_DEFAULTS.keys())
 
 
-def _choices() -> dict:
-    """Choice lists for the template's <select> controls."""
+def _page_data() -> dict:
+    """What the page shows besides the settings: the choice lists for its <select>
+    controls, the backups, and the tab to open."""
+    tab = request.args.get('tab')
     return {
+        'open_tab': tab if tab in _TABS else _TABS[0],
+        'backups': backup.list_backups(current_app.config['BACKUPS_DIR']),
+        'backups_dir': current_app.config['BACKUPS_DIR'],
+        'backup_kinds': _BACKUP_KINDS,
         'timezones': settings_mod.timezones(),
         'date_formats': settings_mod.DATE_FORMATS,
         'themes': list(settings_mod.THEMES),
@@ -47,7 +66,7 @@ def about() -> ResponseReturnValue:
 
 @bp.route('/settings')
 def settings_page() -> ResponseReturnValue:
-    return render_template('settings.html', settings=g.settings, **_choices())
+    return render_template('settings.html', settings=g.settings, **_page_data())
 
 
 @bp.route('/settings', methods=['POST'])
@@ -59,10 +78,42 @@ def save_settings() -> ResponseReturnValue:
         submitted = dict(g.settings)
         submitted.update(updates)
         return render_template(
-            'settings.html', settings=submitted, errors=errors, **_choices()
+            'settings.html', settings=submitted, errors=errors, **_page_data()
         ), 400
     flash('Settings saved.', 'success')
     return redirect(url_for('settings.settings_page'))
+
+
+@bp.route('/settings/backup', methods=['POST'])
+def back_up_now() -> ResponseReturnValue:
+    """Make a backup now (CL-0301)."""
+    try:
+        backup.make_backup(current_app.config, current_app.extensions['backups'])
+    except (backup.BackupError, OSError, sqlite3.Error) as exc:
+        log.exception('The backup failed')
+        flash(f'No backup was made: {backup.reason(exc)}.', 'error')
+    else:
+        flash('Your contacts and photos are backed up.', 'success')
+    return redirect(url_for('settings.settings_page', tab='backup'))
+
+
+@bp.route('/settings/restore', methods=['POST'])
+def restore_backup() -> ResponseReturnValue:
+    """Replace the contacts, photos and settings with a listed backup (CL-0301)."""
+    state = current_app.extensions['backups']
+    try:
+        count = backup.restore(current_app.config, get_db(), request.form.get('name', ''))
+    except backup.RestoreUnfinished:
+        log.exception('The restore failed part-way')
+        state.restore_failed = True     # every page says so
+    except (backup.BackupError, OSError, sqlite3.Error) as exc:
+        log.exception('The restore failed')
+        flash(f'Nothing was restored: {backup.reason(exc)}.', 'error')
+    else:
+        state.restore_failed = False
+        flash(f'{count} contact{"s are" if count != 1 else " is"} back. What you had before '
+              'is in the list as "Before a restore".', 'success')
+    return redirect(url_for('settings.settings_page', tab='backup'))
 
 
 @bp.route('/settings/server', methods=['POST'])

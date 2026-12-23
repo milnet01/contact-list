@@ -255,6 +255,8 @@ class Config:
     # Contact photos are stored as files here (not blobs in the DB), 0700 like
     # the token dir. Only the file extension is recorded in the DB (CL-0026).
     PHOTOS_DIR = os.path.join(_CONFIG_DIR, 'photos')
+    BACKUPS_DIR = os.path.join(_CONFIG_DIR, 'backups')
+    AUTO_BACKUP = True      # the daily copy (CL-0301); absent, so off, in a test app
     # The CONTACT_LIST_PORT → 5002 fallback. PORT overrides it at the bind site
     # via resolve_port(); it does not replace it (CL-0056).
     PORT = _contact_list_port()

@@ -510,7 +510,9 @@ For each id captured in Step 0:
   before that page's other work. An edit made here since is marked pending from that
   sync's start, so Google's own creation time does not beat it. Until `_GOOGLE_LAG`
   has passed the contact is not sent again, and counts as skipped.
-  Connecting to Google clears the table.
+  Connecting to Google keeps the table, so a user who reconnects first gets no
+  duplicates. In another account a row only delays its contact by `_GOOGLE_LAG`.
+  Restoring a backup writes rows too (CL-0301 spec §4.6).
   Then store the returned
   `resourceName` into `contacts.google_id` and the returned `etag` into
   `contacts.etag`, and **`db.commit()` immediately** (per-contact, mirroring the
@@ -1158,3 +1160,4 @@ older logs use.
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0322 amendment to §5 Step 1, §13 and INV-9: a contact edited since Step 0 is deferred, or unlinked by a tombstone, like one edited before it. No invariant added or withdrawn. |
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0323 amendment to §5 Step 1 and §13: a contact Google renamed is relinked, not added again. No invariant added or withdrawn. |
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0314 amendment to §5 Step 2 and §13: contacts sent without an answer are linked by the next pull, not created again. No invariant added or withdrawn. |
+| impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0301 amendment to §5 Step 2: connecting to Google no longer clears `creates_sent`, as that spec's §4.6 settled. No invariant added or withdrawn. |

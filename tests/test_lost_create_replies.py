@@ -125,11 +125,12 @@ def test_another_contact_is_not_taken_for_it(app, db, monkeypatch):
     assert models.get_contact(db, cid)['google_id'] == 'people/new1'
 
 
-def test_connecting_forgets_what_was_sent(app, db, monkeypatch):
-    """The user may have connected another Google account."""
-    _lose(app, db, monkeypatch)
+def test_connecting_keeps_what_was_sent(app, db, monkeypatch):
+    """Reconnecting before the next sync must not bring the duplicate back (CL-0301).
+    In another account such a row only delays the contact by _GOOGLE_LAG."""
+    cid, _copy = _lose(app, db, monkeypatch)
     models.forget_google_account(db)
-    assert models.get_creates_sent(db) == {}
+    assert list(models.get_creates_sent(db)) == [cid]
 
 
 def test_a_namesake_with_other_notes_is_not_taken_for_it(app, db, monkeypatch):

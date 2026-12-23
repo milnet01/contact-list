@@ -61,8 +61,7 @@ pip dependency** (§3).
 - Directory: `~/.config/contact-list/photos/` (the value of `PHOTOS_DIR`, added to
   the `Config` class in `config.py` — this spec's §10). Created `0700` by calling
   `ensure_private_dir(app.config['PHOTOS_DIR'])` inside `create_app` in `app.py`,
-  immediately after the existing `with app.app_context(): init_db()` block
-  (in `create_app`) and before the `log.info('App initialized …')` line — the same
+  before `init_db()` runs, since finishing a killed restore needs it (CL-0301) — the same
   helper that protects the Google token dir (CL-0011). (`ensure_private_dir` is currently called only from
   `google_sync` on token save and `config` on secret-key persist; this adds an
   explicit startup call.)

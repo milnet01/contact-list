@@ -350,6 +350,7 @@ CREATE TABLE google_seen (
 
 `creates_sent` (CL-0314) holds the new contacts sent to Google whose answer has not
 arrived. Google may have created them. The rule is in the same spec, §5 Step 2.
+Restoring a backup also writes it (`docs/specs/CL-0301-backup-and-restore.md` §4.6).
 
 ```sql
 CREATE TABLE creates_sent (
@@ -502,7 +503,7 @@ These are **mandatory** for all current and future code.
   - **Origin check.** A request that changes anything is refused (403) when its `Origin` is not this app's own, or its `Sec-Fetch-Site` is not `same-origin` or `none`. This runs before the CSRF token check.
   - **Cookie name.** The session cookie is `contact_list_session`, not Flask's `session`, so another local Flask app cannot overwrite it. `SameSite=Lax` (CL-0028).
 - **Response headers** on every response: the CSP below, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin` (so no other site can load a photo, CL-0132), and `Cache-Control: no-store` unless a route sets its own.
-- **Data files are private.** The database and its `-wal` and `-shm` files are made 0600 at start-up (CL-0133); the config folder is 0700.
+- **Data files are private.** The database and its `-wal` and `-shm` files are made 0600 at start-up (CL-0133); the config folder is 0700. A backup (CL-0301) is 0600 in a 0700 folder and holds the contacts and photos only, never the Google credentials, the token or the secret key.
 - **Content-Security-Policy** header: `default-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'`. Inline `style=` attributes were moved into the stylesheet so `style-src` no longer needs `'unsafe-inline'` (CL-0012).
 - **Local process control** (`POST /settings/server`, CL-0046). The Settings page can restart or shut down the server (the app is launched from a desktop icon with no terminal). This process-control power is safe because it is reachable only on `127.0.0.1`, behind the Host and Origin checks above, is CSRF-gated like every other POST, and is scoped to a `restart`/`shutdown` allow-list — nothing user-supplied ever reaches the `subprocess.Popen` argv. `server_control._respawn_command` builds it from the process's own launch — the AppImage file (`$APPIMAGE`) or `sys.executable`, plus the original arguments — and passes it as a list (no `shell=True`, no argument injection).
 
@@ -545,7 +546,7 @@ onefile every-launch extraction, ~1–2 s — is exempt.
 - **Single SQLite connection per request.** Opened on first query, closed on teardown. No connection pooling needed for SQLite.
 - **Streaming responses** for CSV and vCard export (use generators, not full in-memory buffers; CL-0067).
 - **Google sync is batched.** Use `people.connections.list` with `pageSize=1000` and `syncToken` for incremental sync. Never fetch all contacts on every sync. The push reads, creates and updates contacts in batches too (CL-0221).
-- **No background threads or task queues** for application work in v1. Sync is user-triggered. *Exception (CL-0046):* a single short-lived daemon thread may defer a server restart/shutdown until the HTTP response has flushed — it does no application work and the process respawns a fresh child then exits milliseconds later. See `docs/specs/2026-07-05-server-restart-control.md`. This carve-out extends to the launcher's (CL-0049, §15) one-shot browser-open daemon thread — it opens the browser once after the socket is up, then does no further application work. *Exception (CL-0052):* the system-tray icon owns the main thread, so the HTTP server runs on **one dedicated long-lived background thread** for the whole app lifetime — a materially stronger carve-out than the one-shot threads above (serving HTTP *is* application work). No shared mutable app state crosses threads beyond the server socket; Quit calls `server.shutdown()` then `join()`s the thread. See `docs/specs/2026-07-12-system-tray-icon.md` §5.
+- **No background threads or task queues** for application work in v1. Sync is user-triggered. *Exception (CL-0046):* a single short-lived daemon thread may defer a server restart/shutdown until the HTTP response has flushed — it does no application work and the process respawns a fresh child then exits milliseconds later. See `docs/specs/2026-07-05-server-restart-control.md`. This carve-out extends to the launcher's (CL-0049, §15) one-shot browser-open daemon thread — it opens the browser once after the socket is up, then does no further application work. *Exception (CL-0052):* the system-tray icon owns the main thread, so the HTTP server runs on **one dedicated long-lived background thread** for the whole app lifetime — a materially stronger carve-out than the one-shot threads above (serving HTTP *is* application work). No shared mutable app state crosses threads beyond the server socket; Quit calls `server.shutdown()` then `join()`s the thread. See `docs/specs/2026-07-12-system-tray-icon.md` §5. The daily backup (CL-0301) adds no thread: it runs at the end of the day's first page request, once the page is sent.
 - **Indexes** on the columns queries filter, join or sort on, where an index can serve the query. §4.1 records the deliberate gaps. Sorting by `created` or `updated` is unindexed: at 10k contacts that sort measured about 1 ms a page.
 
 ### 7.3 What to Avoid
@@ -644,6 +645,8 @@ one JSON route, `/contacts/names`, is a helper for `static/app.js`.
 | POST | `/sync/disconnect` | Revoke Google credentials |
 | GET | `/settings` | Settings page |
 | POST | `/settings` | Save settings |
+| POST | `/settings/backup` | Make a backup now (CL-0301) |
+| POST | `/settings/restore` | Replace the contacts, photos and settings with a listed backup (CL-0301) |
 | POST | `/settings/server` | Restart or shut down the local server (CL-0046) |
 | GET | `/about` | About page: version, licence, source link, Google disclaimer (CL-0103) |
 

@@ -76,7 +76,22 @@ def _applied_migrations(db: sqlite3.Connection) -> set[str]:
     return {row['filename'] for row in db.execute('SELECT filename FROM schema_version')}
 
 
+def _migration_files() -> list[str]:
+    return sorted(f for f in os.listdir(resource_path('migrations')) if f.endswith('.sql'))
+
+
+def unknown_migrations(db: sqlite3.Connection) -> set[str]:
+    """Migrations `db` has had and this app lacks: a newer version made it."""
+    return _applied_migrations(db).difference(_migration_files())
+
+
 def init_db() -> None:
+    """Bring the app's database up to date."""
+    _lock_db_file(current_app.config['DATABASE'])
+    migrate(get_db())
+
+
+def migrate(db: sqlite3.Connection) -> None:
     """Apply each migration file that schema_version does not list yet.
 
     They run in one transaction, which takes the write lock and then reads
@@ -84,8 +99,6 @@ def init_db() -> None:
     then finds the work done (CL-0167), and a failed migration leaves nothing
     behind. With nothing to apply, a start needs no write lock.
     """
-    _lock_db_file(current_app.config['DATABASE'])
-    db = get_db()
     db.execute(
         'CREATE TABLE IF NOT EXISTS schema_version ('
         '    filename    TEXT PRIMARY KEY,'
@@ -93,9 +106,7 @@ def init_db() -> None:
         ')'
     )
     migrations_dir = resource_path('migrations')
-    migration_files = sorted(
-        f for f in os.listdir(migrations_dir) if f.endswith('.sql')
-    )
+    migration_files = _migration_files()
     if _applied_migrations(db).issuperset(migration_files):
         return
     with db:

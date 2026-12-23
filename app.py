@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from flask import Flask, Response, abort, g, render_template, request, session
 from flask.typing import ResponseReturnValue
 
+import backup
 import config as config_mod
 import photos
 import settings as settings_mod
@@ -53,6 +54,24 @@ def create_app(test_config: dict | None = None) -> Flask:
     logging.getLogger('werkzeug').setLevel(logging.WARNING)
     log = logging.getLogger(__name__)
 
+    # The credentials dir holds credentials.json and the OAuth token. Lock it
+    # before the photos dir is made inside it; otherwise it is left at the
+    # umask's 0755 whenever SECRET_KEY is set, since persisting the key is what
+    # used to tighten it (CL-0069).
+    creds_dir = app.config.get('GOOGLE_CREDENTIALS_DIR', Config.GOOGLE_CREDENTIALS_DIR)
+    ensure_private_dir(creds_dir)
+    # Contact photos dir (CL-0026). Default it from the credentials dir when a
+    # test_config didn't set it explicitly (test_config uses update(), not
+    # from_object, so Config.PHOTOS_DIR isn't present), then create it 0700.
+    # The backups dir likewise, but it is created by the first backup.
+    app.config.setdefault('PHOTOS_DIR', os.path.join(creds_dir, 'photos'))
+    app.config.setdefault('BACKUPS_DIR', os.path.join(creds_dir, 'backups'))
+    ensure_private_dir(app.config['PHOTOS_DIR'])
+
+    # Before the database is opened: a restore may have been killed part-way.
+    backups = backup.DailyState(restore_failed=not backup.finish_restore(app.config))
+    app.extensions['backups'] = backups
+
     # Database lifecycle
     app.teardown_appcontext(close_db)
 
@@ -65,18 +84,6 @@ def create_app(test_config: dict | None = None) -> Flask:
         # contact has a row.
         backfill_lookup(get_db())
         backfill_tag_keys(get_db())
-
-    # The credentials dir holds credentials.json and the OAuth token. Lock it
-    # before the photos dir is made inside it; otherwise it is left at the
-    # umask's 0755 whenever SECRET_KEY is set, since persisting the key is what
-    # used to tighten it (CL-0069).
-    creds_dir = app.config.get('GOOGLE_CREDENTIALS_DIR', Config.GOOGLE_CREDENTIALS_DIR)
-    ensure_private_dir(creds_dir)
-    # Contact photos dir (CL-0026). Default it from the credentials dir when a
-    # test_config didn't set it explicitly (test_config uses update(), not
-    # from_object, so Config.PHOTOS_DIR isn't present), then create it 0700.
-    app.config.setdefault('PHOTOS_DIR', os.path.join(creds_dir, 'photos'))
-    ensure_private_dir(app.config['PHOTOS_DIR'])
 
     log.info('App initialized — database: %s', app.config['DATABASE'])
 
@@ -183,6 +190,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             'settings': current_settings(),
             'photo_limit': megabytes_text(photos.MAX_PHOTO_BYTES),
             'contact_types': config_mod.VALID_CONTACT_TYPES,
+            'backup_notices': backups.notices(),
             'cf_limits': {
                 'count': MAX_CUSTOM_FIELDS,
                 'name': MAX_CF_NAME_LEN,
@@ -244,6 +252,15 @@ def create_app(test_config: dict | None = None) -> Flask:
         # is left alone -- an image the user already has is not the exposure,
         # and re-downloading every avatar per navigation is what CL-0034 fixed.
         response.headers.setdefault('Cache-Control', 'no-store')
+        return response
+
+    @app.after_request
+    def _daily_backup(response: Response) -> Response:
+        """Make the daily copy once this page has been sent (CL-0301). A file answer
+        never runs the callback, so only a page may set it."""
+        if (app.config.get('AUTO_BACKUP') and request.method == 'GET'
+                and response.mimetype == 'text/html' and backup.daily_due(backups)):
+            response.call_on_close(lambda: backup.make_daily(app.config, backups))
         return response
 
     # ------------------------------------------------------------------

@@ -717,7 +717,6 @@ def forget_google_account(db: sqlite3.Connection) -> None:
     with db:
         db.execute('DELETE FROM google_seen')
         db.execute('DELETE FROM push_echoes')
-        db.execute('DELETE FROM creates_sent')
 
 
 def get_edited_google_ids(db: sqlite3.Connection, since: str) -> set[str]:

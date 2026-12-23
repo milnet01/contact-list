@@ -155,7 +155,7 @@ class TestSettingsRoute:
         assert b'Settings' in resp.data
 
     # CL-0047: the page works without JavaScript, so the server renders every tab.
-    @pytest.mark.parametrize('panel', ['appearance', 'dates', 'contacts', 'server'])
+    @pytest.mark.parametrize('panel', ['appearance', 'dates', 'contacts', 'backup', 'server'])
     def test_every_tab_panel_is_rendered(self, client, panel):
         assert f'id="tab-{panel}"' in client.get('/settings').get_data(as_text=True)
 
@@ -166,7 +166,7 @@ class TestSettingsRoute:
     def test_no_tab_button_submits_the_form(self, client):
         page = client.get('/settings').get_data(as_text=True)
         tabs = re.findall(r'<button[^>]*role="tab"[^>]*>', page)
-        assert len(tabs) == 4
+        assert len(tabs) == 5
         assert all('type="button"' in tab for tab in tabs)
 
     def test_post_persists_and_redirects(self, client, db):

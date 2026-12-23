@@ -56,6 +56,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Automatic backups, and a button to restore them.** (CL-0301)
+  Once a day, when you use the app, it saves a copy of your contacts and
+  photos on this computer. A new **Backup** tab under Settings lists the
+  copies, makes one on demand and restores one. What you had before a restore
+  is saved first, so you can undo it.
+
 - **A birthday reminder when the app starts.** (CL-0307)
   The tray icon shows whose birthday is today or tomorrow. Choose how many
   days ahead, or turn it off, under Settings, Dates & Time.

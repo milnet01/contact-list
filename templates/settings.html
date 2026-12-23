@@ -14,13 +14,15 @@
 <div class="tabs">
     <div class="tab-bar" role="tablist" aria-label="Settings sections">
         <button type="button" class="tab" role="tab" id="tabbtn-appearance"
-                aria-controls="tab-appearance" aria-selected="true" tabindex="0">Appearance</button>
+                aria-controls="tab-appearance" aria-selected="{{ 'true' if open_tab == 'appearance' else 'false' }}" tabindex="{{ 0 if open_tab == 'appearance' else -1 }}">Appearance</button>
         <button type="button" class="tab" role="tab" id="tabbtn-dates"
-                aria-controls="tab-dates" aria-selected="false" tabindex="-1">Dates &amp; Time</button>
+                aria-controls="tab-dates" aria-selected="{{ 'true' if open_tab == 'dates' else 'false' }}" tabindex="{{ 0 if open_tab == 'dates' else -1 }}">Dates &amp; Time</button>
         <button type="button" class="tab" role="tab" id="tabbtn-contacts"
-                aria-controls="tab-contacts" aria-selected="false" tabindex="-1">Contacts &amp; Phone</button>
+                aria-controls="tab-contacts" aria-selected="{{ 'true' if open_tab == 'contacts' else 'false' }}" tabindex="{{ 0 if open_tab == 'contacts' else -1 }}">Contacts &amp; Phone</button>
+        <button type="button" class="tab" role="tab" id="tabbtn-backup"
+                aria-controls="tab-backup" aria-selected="{{ 'true' if open_tab == 'backup' else 'false' }}" tabindex="{{ 0 if open_tab == 'backup' else -1 }}">Backup</button>
         <button type="button" class="tab" role="tab" id="tabbtn-server"
-                aria-controls="tab-server" aria-selected="false" tabindex="-1">Server</button>
+                aria-controls="tab-server" aria-selected="{{ 'true' if open_tab == 'server' else 'false' }}" tabindex="{{ 0 if open_tab == 'server' else -1 }}">Server</button>
     </div>
 
     <form method="post" action="{{ url_for('settings.save_settings') }}">
@@ -132,6 +134,53 @@
             <button type="submit" class="btn">Save settings</button>
         </div>
     </form>
+
+    <section class="tab-panel" id="tab-backup" role="tabpanel" aria-labelledby="tabbtn-backup">
+        <h2>Backup</h2>
+        <p>
+            {% if backups %}Last backup: {{ backups[0].made_at|friendly_date }}.{% else %}No backup has been made yet.{% endif %}
+            The app makes one each day you use it.
+        </p>
+        <form method="post" action="{{ url_for('settings.back_up_now') }}">
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="btn">Back up now</button>
+        </form>
+        {% if backups %}
+        <form method="post" action="{{ url_for('settings.restore_backup') }}">
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+            <table class="contacts-table">
+                <thead>
+                    <tr><th>Date</th><th>Kind</th><th>Contacts</th><th>Photos</th><th>Size</th><th></th></tr>
+                </thead>
+                <tbody>
+                    {% for b in backups %}
+                    {% set date = b.made_at|friendly_date %}
+                    <tr>
+                        <td data-label="Date">{{ date }}</td>
+                        <td data-label="Kind">{{ backup_kinds[b.kind] }}</td>
+                        {% if b.damaged %}
+                        <td colspan="2" data-label="">Damaged, cannot be restored</td>
+                        {% else %}
+                        <td data-label="Contacts">{{ b.contacts }}</td>
+                        <td data-label="Photos">{{ b.photos }}</td>
+                        {% endif %}
+                        <td data-label="Size">{{ '%.1f'|format(b.size / 1048576) }} MB</td>
+                        <td data-label="">
+                            {% if not b.damaged %}
+                            <button type="submit" class="btn btn-small btn-secondary" name="name" value="{{ b.name }}"
+                                    aria-label="Restore the backup of {{ date }}"
+                                    data-confirm="Replace all your contacts, photos and settings with the copy from {{ date }} ({{ b.contacts }} contact{{ 's' if b.contacts != 1 }})? What you have now is saved first, so you can undo this. The next Google sync brings back newer changes from Google.">Restore</button>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </form>
+        {% endif %}
+        <p class="form-hint">The backups are in <code>{{ backups_dir }}</code>. These copies are on this
+            computer. Copy the newest one to a USB stick now and then, in case the disk fails.</p>
+    </section>
 
     <section class="tab-panel" id="tab-server" role="tabpanel" aria-labelledby="tabbtn-server">
         <fieldset>

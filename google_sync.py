@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import datetime
 import http.client
 import itertools
@@ -13,7 +14,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from http.client import HTTPMessage
 from typing import IO, Any
@@ -247,6 +248,17 @@ def _is_expired_sync_token(exc: Exception) -> bool:
 SYNC_RUNNING_MESSAGE = 'A sync is already running. Wait for it to finish.'
 
 _sync_lock = threading.Lock()
+
+
+@contextlib.contextmanager
+def sync_held_off() -> Iterator[bool]:
+    """Let no sync start meanwhile. Yields False when one is already running."""
+    held = _sync_lock.acquire(blocking=False)
+    try:
+        yield held
+    finally:
+        if held:
+            _sync_lock.release()
 
 
 def sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncResult:
@@ -940,6 +952,15 @@ def _sent_identity(person: dict) -> str:
     all that is sent when it has neither email nor phone."""
     brief = _identity(person, _CREATED_KEYS[1])
     return json.dumps(brief if any(brief[1:]) else _identity(person, _CREATED_KEYS[0]))
+
+
+def create_identity(db: sqlite3.Connection, contact_id: int) -> str:
+    """_sent_identity of the person this contact would be created as."""
+    contact = models.get_contact(db, contact_id)
+    if contact is None:
+        raise LookupError(f'no contact {contact_id}')
+    return _sent_identity(_person_body_for_push(
+        contact, models.get_custom_fields(db, contact_id), None)[0])
 
 
 def _link_lost_creates(

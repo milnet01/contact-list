@@ -143,10 +143,21 @@ Names that start with a dot are hidden on Linux and macOS. In the macOS Finder, 
 The folder holds your contacts (`contacts.db`), a `photos` folder, and the Google sign-in if
 you use sync.
 
-- **To back up,** quit the app, then copy the whole folder somewhere safe. Keep the copy
-  private: it holds your contacts and your Google sign-in.
-- **To restore, or move to another computer,** quit the app there and put the folder back in
-  the place shown above.
+**The app backs up your contacts and photos once a day** when you use it, into the `backups`
+folder there. Under **Settings → Backup** you can see the copies, make one now, or restore one.
+What you had before a restore is saved first, so you can undo it. The app keeps the newest 14
+daily copies.
+
+- **Keep a copy somewhere else too.** The backups are on the same disk as your contacts. Copy
+  the newest `.zip` file to a USB stick now and then, and keep it private.
+- **To move to another computer,** start the app there once, put the `.zip` file in its
+  `backups` folder without renaming it, and restore it under **Settings → Backup**. Then connect
+  to Google again if you use sync: a backup never holds your Google sign-in.
+- **If the app does not start** because the contacts file is damaged, move every file whose name
+  starts with `contacts.db` out of the folder. Start the app, which then has no contacts, and
+  restore the newest backup.
+- **To copy everything, the Google sign-in included,** quit the app and copy the whole folder. To
+  use the copy, quit the app and put the folder back in the place shown above.
 
 When you [run from source](#option-2--run-from-source-for-developers), `contacts.db` is in the
 project folder instead, so copy that file too.
@@ -251,6 +262,7 @@ google_auth.py    Standalone OAuth helper
 importer.py       Shared helpers for CSV and vCard import
 vcard.py          vCard reader and writer
 photos.py         Contact photo storage, checks and thumbnails
+backup.py         Backups of the contacts and photos, and restoring one
 phoneutil.py      Phone number formatting
 tray.py           System-tray icon
 browser.py        Opens the web browser, also from a packaged app

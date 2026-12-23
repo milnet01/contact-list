@@ -43,6 +43,9 @@
                 {% endfor %}
             {% endif %}
         {% endwith %}
+        {% for notice in backup_notices %}
+        <div class="flash flash-error" data-keep>{{ notice }}</div>
+        {% endfor %}
         {% block content %}{% endblock %}
     </main>
     <footer>

@@ -94,12 +94,10 @@ class Config:
 all of those are created **lazily on first use**, so on a fresh frozen install the
 dir may not exist yet when the DB is first opened there. `_load_or_create_secret_key`
 creates it only as a side effect of *persisting* a key, and that
-path is skipped when a `SECRET_KEY` env var is set; `init_db`
-(`create_app`'s `init_db()` call) opens `contacts.db` **before** `create_app`'s
-`ensure_private_dir(PHOTOS_DIR)`. Therefore the frozen launcher **must
-`ensure_private_dir(_CONFIG_DIR)` before the DB is opened** — `_install_file_logging`
-(§3 point 2) does exactly that, since it also writes into this dir before
-`create_app`→`init_db`. Putting `contacts.db` there means
+path is skipped when a `SECRET_KEY` env var is set. Therefore the folder **must be
+made with `ensure_private_dir` before the DB is opened**. `_install_file_logging`
+(§3 point 2) does that, since it also writes into this dir before
+`create_app`→`init_db`, and `create_app` does it again before `init_db` (CL-0301). Putting `contacts.db` there means
 **all** mutable state lives in one persistent, private, per-user folder. No new
 directory concept is introduced. `PHOTOS_DIR`, `GOOGLE_*`, and the `secret_key`
 path are already absolute under `_CONFIG_DIR`, so they need **no** change — they

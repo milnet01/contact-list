@@ -710,7 +710,7 @@ startFeature(function () {
         function panelFor(tab) {
             return document.getElementById(tab.getAttribute('aria-controls'));
         }
-        // The Save action row is shown only on settings tabs, hidden on Server.
+        // The Save action row is shown only on the tabs inside its form.
         var saveRow = tabs.querySelector('[data-tab-scope="settings-save"]');
 
         function select(tab, focus) {
@@ -721,7 +721,7 @@ startFeature(function () {
                 var panel = panelFor(t);
                 if (panel) panel.hidden = !on;
             });
-            if (saveRow) saveRow.hidden = (tab.getAttribute('aria-controls') === 'tab-server');
+            if (saveRow) saveRow.hidden = !saveRow.closest('form').contains(panelFor(tab));
             if (focus) tab.focus();
         }
 
