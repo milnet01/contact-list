@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: CL=325 -->
+<!-- ants-roadmap-id-high-water: CL=351 -->
 
 # Contact List — Roadmap
 
@@ -4733,6 +4733,269 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   **Layman:** The app's own Google setup steps miss a few things, so connecting can fail or stop working after a week.
   Kind: fix.
   Source: in-session-2026-12-22 (README check).
+
+- 📋 [CL-0326] **A birthday typed as words is deleted by the second Google sync.**
+  google_sync._upsert_person deletes every standard field Google does not
+  send back, though the push had left this one out as unreadable. Fix: keep a
+  stored value the push could not have sent. Also check that a date is real
+  before sending it: 1990-02-30 is sent today and probably refused.
+  **Layman:** A birthday such as "5 May 1980" disappears after two syncs.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 1 — silent loss of what the user typed.
+
+- 📋 [CL-0327] **Edits are overwritten after a first sync that stopped part-way.**
+  With no last_synced_at, models.get_dirty_linked reports nothing, although
+  pages of the first sync are already linked. The same happens after restoring
+  a backup made before the first sync. Fix: with no baseline, treat every
+  linked contact with an edited_at as edited.
+  **Layman:** If the very first sync is cut off, the next one can undo changes you made in between.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 1 — silent loss of edits; needs an interrupted first sync.
+
+- 📋 [CL-0328] **Editing a contact here can remove a phone, email or note just added on Google.**
+  The push clears a Google value when the local field is empty
+  (google_sync._merge_primary). The pull skips a contact edited here, so the
+  field can be empty because Google's new value was never brought in. Fix: clear
+  only a value this app has held.
+  **Layman:** Add a phone number on your phone, edit the same contact here, and the number can vanish.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 1 — silent loss on both sides in ordinary use.
+
+- 📋 [CL-0329] **One damaged photo makes every backup impossible to restore.**
+  backup._add_photos stores any bytes; _unpack refuses the whole backup when a
+  photo does not match its type or is too large. Fix: check while making the
+  backup, and leave out and log a photo that fails.
+  **Layman:** If one picture file is broken, the app makes backups that it then refuses to restore.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 1 — defeats the backups; not released yet.
+
+- 📋 [CL-0330] **Two people in one import file who share an email or a name become one.**
+  import_contact matches rows added earlier in the same import
+  (routes/import_export._import_rows). The second person's phone and notes are
+  dropped without a warning. Fix: match only contacts that were here before the
+  import. Breaks import-merge INV-2.
+  **Layman:** Importing a file with a couple who share an email address keeps only one of them.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 1 — silent loss on import.
+
+- 📋 [CL-0331] **Import refuses a whole contact when one value is too long.**
+  A Google note over 2000 characters exports, then models.import_contact
+  refuses the row, name and phone included. Fix: keep the contact, shorten the
+  value and warn.
+  **Layman:** A contact with a very long note from Google cannot be imported again from your own export.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 2 — loses the contact, but says so.
+
+- 📋 [CL-0332] **Tags should be the last CSV column.**
+  routes/import_export.py writes Tags before Created.
+  docs/standards/versioning-overrides.md fixes the column order. v1.3.0 has no
+  Tags column. Fix: write Tags last and add it to that document.
+  **Layman:** Spreadsheets and scripts that read the exported file by position would get the wrong column.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 1 — free before the next release, a breaking change after it.
+
+- 📋 [CL-0333] **Edits to a contact that also has a Google profile may never reach Google.**
+  Google refuses an update with more than one entry in names, birthdays or
+  biographies. google_sync reads contacts without limiting the sources, so
+  profile entries come back and are sent again. Fix: read contact entries only
+  and send one entry for these fields.
+  **Layman:** Changes to some contacts may be refused by Google every time.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 2 — documented by Google, not seen on a real account.
+
+- 📋 [CL-0334] **Moving custom fields up or down is not saved.**
+  models.get_custom_fields sorts by name. Rows are written in form order, so
+  sorting by id keeps it.
+  **Layman:** You can drag your own fields into order, but the order is forgotten when you save.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 2 — a visible control does nothing.
+
+- 📋 [CL-0335] **A phone or email that came from Google can block saving the contact.**
+  routes/contacts.py checks the form of a phone or email even when it is the
+  stored value. A long stored value is already excused (CL-0115). Fix: excuse an
+  unchanged one here too, in the merge as well.
+  **Layman:** If Google gave a contact an unusual number such as *111#, you cannot save any change to it.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 2 — blocks every edit of such a contact.
+
+- 📋 [CL-0336] **A merge can drop a "Phone 2" and the star.**
+  Two contacts that each have a "Phone 2" or "Email 2" collide by name, and the
+  one not picked is dropped (routes/merge.py). A favourite mark on a contact
+  merged away is lost too. Fix: give the other value the next free number, and
+  star the survivor if any of them was starred.
+  **Layman:** Merging two copies of a person can lose an extra phone number and the star.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 2 — the page promises that no phone is lost.
+
+- 📋 [CL-0337] **A sync does not say when a contact could not be brought in.**
+  google_sync: a record that fails to import is only logged and the new sync
+  token is still saved; a contact with no name is dropped without a word; a
+  Google-wins result with nothing applied is reported as done. Fix: count and
+  report them, keep the old token after a failure, and use the organisation,
+  email or phone when there is no name (see CL-0198).
+  **Layman:** The sync can report success although some contacts were skipped.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 2 — silent; the change is lost until it changes again.
+
+- 📋 [CL-0338] **Connecting to Google again is not a clean start.**
+  forget_google_account keeps the old sync token (the account-switch half is
+  CL-0290), and authorising does not wait for a running sync, which can write the
+  old account's names back. Fix: clear the token and refuse while a sync runs.
+  Waiting-on: user (after signing in again, may contacts deleted only here come
+  back?, 2026-12-24). Recommended: yes, it is the price of a clean start.
+  **Layman:** Signing in with another Google account can leave traces of the first one behind.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 2 — can confuse two accounts; Google's answer is untested.
+
+- 📋 [CL-0339] **A form opened before a sync overwrites what the sync brought in.**
+  The edit form and the merge page carry no version of the contact. Fix: post
+  updated_at, and show the form again when the contact has changed since.
+  **Layman:** If a sync runs while you have a contact open for editing, saving undoes what it changed.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 2 — silent loss on both sides; needs two tabs.
+
+- 📋 [CL-0340] **Pages are hard to use zoomed in, by keyboard or in some themes.**
+  static/style.css: the pinned search area can cover the list when zoomed or
+  narrow; white button text has a contrast of 2.0 to 3.7 to 1 in five themes
+  (4.5 is the usual minimum); faint text is lower still; tick boxes lose their
+  focus outline; smooth scrolling ignores "reduce motion"; no menu on a narrow
+  window without JavaScript. templates: active filters are not announced.
+  **Layman:** Low contrast, hidden focus marks and a pinned bar that can cover the list.
+  Kind: accessibility.
+  Source: review-code-2026-12-23.
+  Priority: 2 — accessibility, on every page.
+
+- 📋 [CL-0341] **Small faults in the page script.**
+  static/app.js: "n" leaves a half-filled form; the bulk bar is not shown for
+  ticks the browser restores; the confirm box focuses the destructive button;
+  shortcuts are dead on a tick box; removing a field drops the focus; dragging
+  text drags the row; an emoji initial breaks. Templates: a mailto link is not
+  encoded; a chosen photo is lost without a word when the form is refused; the
+  email box refuses addresses the server takes; cards print badly.
+  **Layman:** Keys and buttons that do the wrong thing in rare moments.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — annoying, little is lost.
+
+- 📋 [CL-0342] **Backups and restores: smaller faults.**
+  backup.py: ids restart after restoring a never-used address book; a failure to
+  delete "ready" reports nothing restored; Ctrl-C while finishing a restore drops
+  "ready"; one locked photo on Windows fails a finished restore; a newer format is
+  called damaged; a daily failure notice stays though a copy exists; the settings
+  page can fail while a copy is pruned; a clock before 1980 gives an error page.
+  db.py: a half set-up connection is reused; extended error codes are not
+  recognised. The backups folder is missing until the first backup.
+  **Layman:** Rare problems around making or restoring a backup.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — each needs a rare failure.
+
+- 📋 [CL-0343] **Import and export: smaller faults.**
+  routes/import_export.py: the quote that guards against formulas is not removed
+  on import; a file with very many columns exhausts memory. vcard.py: a colon in
+  a quoted parameter splits the line wrongly; folded lines and CHARSET can be
+  slow; a blank FN drops the card. importer.py: repeated labels cost quadratic
+  time; a header with a line break is not remembered. models.py: a name keeps
+  its line breaks.
+  **Layman:** Some unusual import files are read wrongly or take very long.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — odd files only.
+
+- 📋 [CL-0344] **A thumbnail can show a contact's old photo.**
+  photos.py writes a missing thumbnail without change_lock, so an upload or a
+  restore at that moment is overwritten by the old picture. Fix: check under the
+  lock that the original is unchanged.
+  **Layman:** A new photo can keep its old small picture.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — needs two requests at the same moment.
+
+- 📋 [CL-0345] **Launcher and tray: smaller faults.**
+  Two quick starts on Windows may both run; a reminder over 256 characters is
+  lost on Windows; names are not escaped in Linux notifications; a browser
+  started from the AppImage inherits its paths; GTK changes the language of
+  dates; early warnings are lost in packaged builds; port 0 is accepted; macOS
+  stop and signal handling; a request with an unknown Host gives 500.
+  **Layman:** Rare problems when starting, stopping or showing the tray icon.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — mostly Windows and macOS, not seen.
+
+- 📋 [CL-0346] **Contact data: smaller faults.**
+  phoneutil: 10111 becomes "+27 10111", which cannot be dialled. models.py: a cut
+  tag can end in a space and its link finds nothing; a name starting with a
+  sharp s is under no letter; a birth year in the future gives a negative age; an
+  import of custom fields alone leaves updated_at; no cap on a duplicate group;
+  an edit after the clock moves back is never sent.
+  **Layman:** Small mistakes in phone numbers, tags, letters and ages.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — small and visible.
+
+- 📋 [CL-0347] **A photo you chose is replaced by Google's.**
+  After an upload the next sync fetches Google's photo again
+  (google_sync._store_person_photo, photos spec section 5).
+  Waiting-on: user (keep a chosen photo until Google's changes?, 2026-12-24).
+  Recommended: yes.
+  **Layman:** The app can swap your own picture for the one Google has.
+  Kind: enhancement.
+  Source: review-code-2026-12-23.
+  Priority: 3 — the photos spec says so; a decision.
+
+- 📋 [CL-0348] **An edit made during a sync can beat a newer one made on the phone.**
+  mark_edited_during_sync dates such an edit from the end of the sync (CL-0124).
+  Waiting-on: user (should the newer edit always win?, 2026-12-24).
+  Recommended: yes, by comparing with the time Google returned for the contact.
+  **Layman:** If you edit the same contact here and on your phone during one sync, the older edit can win.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — needs two edits within minutes; a decision.
+
+- 📋 [CL-0349] **Push phase: smaller faults.**
+  google_sync: the Google-wins path reads and writes without the write lock; an
+  answer under a new name is applied to the wrong contact; a new Google photo is
+  missed when Google wins; a dropped copy's photo is removed without the photo
+  lock; the sign-in window can report a timeout after success; disconnecting says
+  nothing when Google did not confirm.
+  **Layman:** Rare timing problems while changes are sent to Google.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — narrow timing.
+
+- 📋 [CL-0350] **Documents that no longer match the app.**
+  DESIGN: live search, the browser-open thread, "never use f-strings in SQL".
+  README: a contact deleted here can come back after a full list; managed runs
+  log to stdout. About page: "Show on map" sends an address out. Specs:
+  import-export (formula guard, Tags target), tags (sort in links), launchers
+  (log rotation).
+  **Layman:** Some help and design texts describe the app as it used to be.
+  Kind: doc-fix.
+  Source: review-code-2026-12-23.
+  Priority: 4 — wording only.
+
+- 📋 [CL-0351] **Review the build, packaging and CI files.**
+  The lane's brief is ready but was not run, to save allowance. Files: run.sh,
+  local-ci.sh, scripts/, .githooks/, .github/, packaging/, requirements, and
+  pyproject.toml.
+  **Layman:** One part of the project was not checked in the last review.
+  Kind: investigate.
+  Source: review-code-2026-12-23.
+  Priority: 3 — the only part the 2026-12-23 review left out.
 
 ## Efficiency & Refactoring
 
