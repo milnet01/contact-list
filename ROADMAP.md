@@ -3529,13 +3529,17 @@ item sits here because placing it would be a guess, never because nobody looked.
   Kind: feature.
   Source: user-request-2026-12-22 (own suggestion).
 
-- 📋 [CL-0314] **A lost reply from Google can make the next sync create the same contacts twice.**
+- ✅ [CL-0314] **A lost reply from Google can make the next sync create the same contacts twice.**
   If Google creates contacts but its reply never arrives, they stay unlinked
   here and are created again by the next sync.
   Google offers no repeat-safe key. The gap is older than CL-0221, but one
   lost reply now covers up to 200 contacts, not one. Fix idea: after such a
   failure, have the next pull link a new Google contact to an unlinked local
   one with the same name, email and phone. Found while building CL-0221.
+  Fixed 2026-12-23: contacts are noted before they are sent, and the next
+  pull links Google's copy. Not seen on a real account: whether Google lists
+  the name, email and phone exactly as sent. If it rewords them, the
+  duplicate returns.
   **Layman:** If the connection drops at the wrong moment, some contacts could appear twice in Google.
   Kind: fix.
   Source: in-session-2026-12-22 (CL-0221).
