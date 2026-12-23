@@ -318,6 +318,16 @@ class TestAContactGoogleRenamed:
         assert models.get_contact(db, lee)['google_id'] == 'people/lee'
         assert db.execute('SELECT COUNT(*) FROM contacts').fetchone()[0] == 3
 
+    def test_an_edit_waits_when_only_the_push_sees_the_new_name(self, app, db, monkeypatch):
+        """CL-0349: Google's copy used to be stored as a second contact."""
+        _service, lee = self._renamed(db, monkeypatch, 'OLD')
+        _make_dirty_edit(db, lee, '2021-01-01T00:00:00Z')
+        service = _Service([], get_responses={
+            'people/lee': _person('people/lee2', '2022-01-01T00:00:00Z', 'Lee')})
+        result = _run_sync(app, db, service, monkeypatch)
+        assert _names(db) == ['ann', 'lee'] and result.skipped == 1
+        assert [r['contact_id'] for r in db.execute('SELECT contact_id FROM sync_pending')] == [lee]
+
     def test_one_deleted_here_is_not_added_under_its_new_name(self, app, db, monkeypatch):
         service, lee = self._renamed(db, monkeypatch, 'OLD')
         _echo(db, 'lee')

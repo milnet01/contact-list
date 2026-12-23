@@ -146,9 +146,11 @@ class TestImportApply:
             cid = models.list_contacts(db)[0][0]['id']
             assert len(models.get_custom_fields(db, cid)) == models.MAX_CUSTOM_FIELDS
 
-    def test_refused_row_is_counted_and_named(self, client, app):
-        # A row import_contact refuses (over-long name) counts as skipped and the
-        # warning names the row, as it does for a refused vCard.
+    def test_refused_row_is_counted_and_named(self, client, app, monkeypatch):
+        # A row import_contact refuses counts as skipped and the warning names the
+        # row, as it does for a refused vCard. A long name is cut first (CL-0331),
+        # so that is switched off here.
+        monkeypatch.setattr(import_export, 'MAX_NAME_LEN', 10 ** 6)
         token = _csrf(client)
         resp = client.post('/contacts/import/apply', data={
             '_csrf_token': token,
@@ -270,11 +272,10 @@ class TestImportFixes:
         assert '"call me" is not a valid phone and was not saved' in page
         assert 'put in' not in page
 
-    def test_a_value_too_long_for_a_field_is_refused_under_its_own_name(self, client):
+    def test_a_value_longer_than_the_form_allows_still_moves(self, client):
         resp = self._apply(client, 'Name,Phone\nAlice,' + 'x' * 501 + '\n', 'name', 'phone')
         page = html.unescape(resp.get_data(as_text=True))
-        assert 'Phone 2' not in page
-        assert f'exceeds {models.MAX_PHONE_LEN} characters' in page
+        assert 'put in "Phone 2"' in page and 'Created: 1' in page
 
     def test_imported_phone_is_formatted_like_the_form(self, client, app):
         self._apply(client, 'Name,Phone\nAlice,0821234567\n', 'name', 'phone')
@@ -294,11 +295,13 @@ class TestImportFixes:
         with app.app_context():
             assert models.list_contacts(get_db())[1] == 5
 
-    def test_a_refused_row_leaves_the_rest_of_its_batch_saved(self, client, app):
-        # Bob's note is written before his field is found too long.
+    def test_a_refused_row_leaves_the_rest_of_its_batch_saved(self, client, app, monkeypatch):
+        # Bob's note is written before his field is found too long. Such a value
+        # is cut first (CL-0331), so that is switched off here.
+        monkeypatch.setattr(import_export, 'MAX_IMPORTED_LEN', 10 ** 6)
         with app.app_context():
             bob = models.create_contact(get_db(), 'individual', 'Bob')
-        too_long = 'x' * (models.MAX_CF_VALUE_LEN + 1)
+        too_long = 'x' * (models.MAX_IMPORTED_LEN + 1)
         resp = self._apply(
             client, f'Name,Notes,Extra\nAlice,a,1\nBob,b,{too_long}\nCarol,c,3\n',
             'name', 'notes', 'custom')
@@ -307,6 +310,37 @@ class TestImportFixes:
             db = get_db()
             assert {c['name'] for c in models.list_contacts(db)[0]} == {'Alice', 'Bob', 'Carol'}
             assert models.get_contact(db, bob)['notes'] is None
+
+    def test_a_value_too_long_is_cut_and_the_contact_kept(self, client, app):
+        """CL-0331: the whole contact used to be refused."""
+        name, note = 'N' * (models.MAX_NAME_LEN + 1), 'x' * (models.MAX_IMPORTED_LEN + 1)
+        resp = self._apply(client, f'Name,Notes,Email\n{name},{note},a@x.com\n',
+                           'name', 'notes', 'email')
+        page = resp.get_data(as_text=True)
+        assert 'Name was too long and was cut to 200 characters' in page
+        assert 'Notes was too long and was cut to 20000 characters' in page
+        with app.app_context():
+            [row] = models.list_contacts(get_db())[0]
+            assert (row['name'], row['email']) == (name[:-1], 'a@x.com')
+            assert models.get_contact(get_db(), row['id'])['notes'] == note[:-1]
+
+    def test_an_exported_file_imports_without_its_guard_quotes(self, client, app):
+        """CL-0343."""
+        self._apply(client, "Name,Notes\n'@Ann,'- met at the fair\n'Tis Bob,'quoted'\n",
+                    'name', 'notes')
+        with app.app_context():
+            db = get_db()
+            found = {c['name']: models.get_contact(db, c['id'])['notes']
+                     for c in models.list_contacts(db)[0]}
+        assert found == {'@Ann': '- met at the fair', "'Tis Bob": "'quoted'"}
+
+    @pytest.mark.parametrize(('commas', 'refused'), [(500, True), (499, False)])
+    def test_a_file_with_too_many_columns_is_refused(self, client, commas, refused):
+        data = _upload((',' * commas + '\n').encode(), 'contacts.csv')
+        data['_csrf_token'] = _csrf(client)
+        page = client.post('/contacts/import', data=data, content_type='multipart/form-data',
+                           follow_redirects=True).get_data(as_text=True)
+        assert ('too many columns' in page) == refused
 
     def test_unknown_type_is_reported(self, client):
         # CL-0148

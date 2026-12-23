@@ -52,6 +52,10 @@ MAX_EMAIL_LEN = 254
 MAX_PHONE_LEN = 30
 MAX_NOTES_LEN = 2000
 MAX_CF_VALUE_LEN = 500
+# What an import accepts for notes and custom values. A Google sync stores longer
+# ones than the form allows, and a file this app exported must import whole
+# (CL-0331).
+MAX_IMPORTED_LEN = 20_000
 
 # CL-0066: DESIGN 7.2 requires every list endpoint to bound its result set
 # ("max 200 per page"). The duplicates scan and the birthday list returned
@@ -59,6 +63,7 @@ MAX_CF_VALUE_LEN = 500
 # callers report truncation rather than silently showing a prefix -- a cap with
 # no flag reads as completeness.
 MAX_DUPLICATE_GROUPS = 200
+MAX_DUPLICATE_GROUP_SIZE = 200
 MAX_UPCOMING_BIRTHDAYS = 200
 
 # CL-0068: the most contacts one bulk action accepts -- DESIGN 7.1's 10k-contact
@@ -96,7 +101,7 @@ def _first_letter(name: str | None) -> str:
     ch = name.strip()[:1]
     if not ch:
         return '#'
-    base = unicodedata.normalize('NFD', ch)[0].upper()
+    base = unicodedata.normalize('NFD', ch)[0].upper()[:1]     # 'ß' becomes 'SS'
     return base if base.isascii() and base.isalpha() else '#'
 
 
@@ -485,7 +490,8 @@ def find_all_duplicates(
     ``limit`` caps the number of groups per category (CL-0066) -- the scan used
     to return every match, so a large address book rendered an unbounded page.
     A caller that needs to tell a full result from a truncated one asks for one
-    more group than it will show.
+    more group than it will show. A group holds at most one contact more than
+    MAX_DUPLICATE_GROUP_SIZE, for the same reason.
     """
     limit = max(1, limit)
     result: dict[str, list[list[sqlite3.Row]]] = {'name': [], 'email': [], 'phone': []}
@@ -501,8 +507,8 @@ def find_all_duplicates(
         contacts = db.execute(
             f'SELECT {cols} FROM contacts '
             'JOIN contact_lookup l ON l.contact_id = contacts.id '
-            'WHERE l.name_key = ? ORDER BY name COLLATE NOCASE',
-            [row['name_key']],
+            'WHERE l.name_key = ? ORDER BY name COLLATE NOCASE LIMIT ?',
+            [row['name_key'], MAX_DUPLICATE_GROUP_SIZE + 1],
         ).fetchall()
         result['name'].append(contacts)
 
@@ -516,8 +522,8 @@ def find_all_duplicates(
     for row in email_groups:
         contacts = db.execute(
             f"SELECT {cols} FROM contacts "
-            "WHERE LOWER(email) = ? ORDER BY name COLLATE NOCASE",
-            [row['norm_email']],
+            "WHERE LOWER(email) = ? ORDER BY name COLLATE NOCASE LIMIT ?",
+            [row['norm_email'], MAX_DUPLICATE_GROUP_SIZE + 1],
         ).fetchall()
         result['email'].append(contacts)
 
@@ -537,8 +543,8 @@ def find_all_duplicates(
         contacts = db.execute(
             f'SELECT {cols} FROM contacts '
             'JOIN contact_lookup l ON l.contact_id = contacts.id '
-            'WHERE l.phone_key = ? ORDER BY name COLLATE NOCASE',
-            [row['phone_key']],
+            'WHERE l.phone_key = ? ORDER BY name COLLATE NOCASE LIMIT ?',
+            [row['phone_key'], MAX_DUPLICATE_GROUP_SIZE + 1],
         ).fetchall()
         result['phone'].append(contacts)
 
@@ -597,12 +603,13 @@ def _mark_edited(db: sqlite3.Connection, contact_id: int) -> None:
     Called only by the user-facing writers (create_contact, _write_contact,
     import_contact) — never by the Google-sync pull — so edited_at stays an
     honest "last edited by you" signal, immune to a sync refreshing the row.
-    Runs inside the caller's transaction (no commit of its own)."""
+    It is never before the last sync, or a clock moved back would keep the edit
+    from ever being sent (CL-0346). Runs inside the caller's transaction (no commit of its own)."""
     db.execute(
         "INSERT INTO contact_edits (contact_id, edited_at) "
-        "VALUES (?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now')) "
-        "ON CONFLICT(contact_id) DO UPDATE SET "
-        "edited_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
+        "VALUES (?, MAX(strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), "
+        "COALESCE((SELECT last_synced_at FROM sync_state WHERE id = 1), ''))) "
+        "ON CONFLICT(contact_id) DO UPDATE SET edited_at = excluded.edited_at",
         [contact_id],
     )
 
@@ -858,6 +865,12 @@ def export_birthdays(db: sqlite3.Connection) -> Iterator[dict]:
             break
 
 
+def _age(turning_in: int, born: str | None) -> int | None:
+    """None too for a mistyped year, such as 2062 for 1962 (CL-0346)."""
+    age = turning_in - int(born) if born else 0
+    return age if 0 < age < 150 else None
+
+
 def upcoming_birthdays(
     db: sqlite3.Connection,
     within_days: int = 30,
@@ -892,7 +905,7 @@ def upcoming_birthdays(
             'day': day,
             'next_date': next_date,
             'days_until': days_until,
-            'age': next_date.year - int(year) if year else None,
+            'age': _age(next_date.year, year),
         })
 
     result.sort(key=lambda r: (r['days_until'], r['name'].casefold()))
@@ -1033,7 +1046,7 @@ def _normalize_tags(raw: str, limit: int | None = MAX_TAGS) -> list[str]:
         name = ' '.join(piece.split())  # strip + collapse internal whitespace
         if not name:
             continue
-        name = name[:MAX_TAG_LEN]
+        name = name[:MAX_TAG_LEN].rstrip()     # a link to the tag comes through here again
         key = fold_key(name)
         if key in seen:
             continue
@@ -1679,7 +1692,7 @@ def sanitize_field_name(raw: str) -> str:
     whitespace, trim, cap at MAX_CF_NAME_LEN. Returns '' if nothing survives — the caller
     then falls back to a generated name (e.g. 'Field 2')."""
     cleaned = _FIELD_NAME_STRIP_RE.sub(' ', raw)
-    return ' '.join(cleaned.split())[:MAX_CF_NAME_LEN]
+    return ' '.join(cleaned.split())[:MAX_CF_NAME_LEN].rstrip()
 
 
 @contextmanager
@@ -1712,13 +1725,15 @@ def import_contact(
     (ValueError) undoes its own writes only, so the caller may carry on."""
     contact_type = (fields.get('type') or '').strip() or 'individual'
     _validate_contact_type(contact_type)
-    name = (fields.get('name') or '').strip()
+    name = re.sub(r'\s*\n\s*', ' ', unix_lines(fields.get('name') or '').strip())
     email = (fields.get('email') or '').strip() or None
     phone = (fields.get('phone') or '').strip() or None
     # The CSV preview form re-posts the file, which turns line breaks into CRLF.
     notes = unix_lines(fields.get('notes') or '').strip() or None
     custom_fields = [(fn, unix_lines(fv)) for fn, fv in custom_fields or []]
-    _validate_field_lengths(name, email, phone, notes)
+    _validate_field_lengths(name, email, phone, None)
+    if notes and len(notes) > MAX_IMPORTED_LEN:
+        raise ValueError(f'Notes exceeds {MAX_IMPORTED_LEN} characters')
 
     # The custom fields are checked inside the transaction, once it is known
     # which will be written: a field dropped anyway must not refuse the row
@@ -1728,7 +1743,7 @@ def import_contact(
         match_id = _find_import_match(db, email, name, phone, last_id)
         if match_id is None:
             kept = custom_fields[:MAX_CUSTOM_FIELDS]
-            _validate_custom_field_names(kept)
+            _validate_custom_field_names(kept, _importable(kept))
             contact_id = _insert_imported(db, contact_type, name, email, phone, notes, kept)
             action, dropped = 'created', len(custom_fields) - len(kept)
         else:
@@ -1740,6 +1755,11 @@ def import_contact(
         raise
     db.execute('RELEASE import_row')
     return contact_id, action, dropped
+
+
+def _importable(custom_fields: list[tuple[str, str]]) -> set[str]:
+    """The values within MAX_IMPORTED_LEN, as custom_value_over_cap's `held`."""
+    return {fv.strip() for _, fv in custom_fields if len(fv) <= MAX_IMPORTED_LEN}
 
 
 def _find_import_match(
@@ -1818,15 +1838,6 @@ def _fill_existing(
     new_phone = _fill(phone, existing['phone'])
     new_notes = _fill(notes, existing['notes'])
     core_changed = (new_phone, new_notes) != (existing['phone'], existing['notes'])
-    if core_changed:
-        db.execute(
-            "UPDATE contacts SET phone=?, notes=?, "
-            "updated_at=strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id=?",
-            [new_phone, new_notes, match_id],
-        )
-        # CL-0066: this path never changes the name, but it can fill a blank
-        # phone, which re-keys the contact for duplicate detection.
-        sync_lookup(db, match_id, existing['name'], new_phone)
     # Add only custom-field names the contact doesn't already have
     # (case-insensitive, matching idx_cf_unique).
     existing_names = {
@@ -1838,7 +1849,16 @@ def _fill_existing(
     missing = [(fn, fv) for fn, fv in custom_fields if fn.lower() not in existing_names]
     # A Google-synced contact can already be past the cap: no room, not negative.
     to_add = missing[:max(0, MAX_CUSTOM_FIELDS - len(existing_names))]
-    _validate_custom_field_names(to_add)
+    if core_changed or to_add:
+        db.execute(
+            "UPDATE contacts SET phone=?, notes=?, "
+            "updated_at=strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id=?",
+            [new_phone, new_notes, match_id],
+        )
+        # CL-0066: this path never changes the name, but it can fill a blank
+        # phone, which re-keys the contact for duplicate detection.
+        sync_lookup(db, match_id, existing['name'], new_phone)
+    _validate_custom_field_names(to_add, _importable(to_add))
     if to_add:
         insert_custom_fields(db, match_id, to_add)
     # Mark edited only when the import actually changed data -- a pure no-op

@@ -3,36 +3,48 @@ from __future__ import annotations
 import phonenumbers
 
 
-def format_phone(raw: str, region: str) -> str:
-    """Parse and format a phone number to international format.
+def _parse(raw: str, region: str) -> phonenumbers.PhoneNumber | None:
+    """The number ``raw`` holds, or None when it is not one to rewrite.
 
-    Returns the raw input unchanged if it can't be parsed. Accepts a number that
-    is merely "possible" as well as a valid one, so a real but unusual number
-    still gets formatted; normalize_e164 applies the same test, and the two must
-    agree or displayed numbers and duplicate keys would disagree.
+    A number that is merely "possible" counts, so a real but unusual one still
+    gets formatted. One typed without its area code does not, nor does a short
+    service number such as 10111: with a country code neither can be dialled
+    (CL-0346).
     """
     try:
         parsed = phonenumbers.parse(raw, region)
-        if phonenumbers.is_valid_number(parsed) or phonenumbers.is_possible_number(parsed):
-            return phonenumbers.format_number(
-                parsed, phonenumbers.PhoneNumberFormat.INTERNATIONAL
-            )
     except phonenumbers.NumberParseException:
-        pass
-    return raw
+        return None
+    if phonenumbers.is_valid_number(parsed):
+        return parsed
+    possible = (phonenumbers.is_possible_number_with_reason(parsed)
+                == phonenumbers.ValidationResult.IS_POSSIBLE)
+    typed_short = '+' not in raw and len(str(parsed.national_number)) <= _SERVICE_DIGITS
+    return parsed if possible and not typed_short else None
+
+
+# The longest service number, such as 116 117 (Europe's doctor on call).
+_SERVICE_DIGITS = 6
+
+
+def format_phone(raw: str, region: str) -> str:
+    """``raw`` in international format, or unchanged when _parse gives nothing.
+    normalize_e164 reads it the same way: displayed numbers and duplicate keys
+    must agree."""
+    parsed = _parse(raw, region)
+    if parsed is None:
+        return raw
+    return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.INTERNATIONAL)
 
 
 def normalize_e164(raw: str, region: str) -> str | None:
-    """Return the E.164 form of ``raw`` (e.g. ``+12025550123``), or ``None`` if
-    it can't be parsed to a valid/possible number.
+    """Return the E.164 form of ``raw`` (e.g. ``+12025550123``), or ``None`` when
+    _parse gives nothing.
 
     Used to compare two phone numbers for equality regardless of how they were
-    typed or formatted (CL-0013). Same valid-or-possible test as format_phone.
+    typed or formatted (CL-0013).
     """
-    try:
-        parsed = phonenumbers.parse(raw, region)
-        if phonenumbers.is_valid_number(parsed) or phonenumbers.is_possible_number(parsed):
-            return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
-    except phonenumbers.NumberParseException:
-        pass
-    return None
+    parsed = _parse(raw, region)
+    if parsed is None:
+        return None
+    return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)

@@ -91,7 +91,8 @@
 {# One duplicates group: a table of its contacts. `matched_on` is name, email or
    phone; a matching email or phone is shown in bold. Only the Duplicates page
    uses it, so its links name that page as Back (CL-0120). #}
-{% macro dup_group(group, matched_on) -%}
+{% macro dup_group(group, matched_on, cap) -%}
+{% if group|length > cap %}<p class="toolbar-meta">Showing the first {{ cap }} contacts of this group.</p>{% endif %}
 <table class="mb-md">
     <thead class="has-controls">
         <tr>
@@ -103,7 +104,7 @@
         </tr>
     </thead>
     <tbody>
-        {% for c in group %}
+        {% for c in group[:cap] %}
         <tr>
             <td data-label="" class="td-check"><input type="checkbox" name="selected" value="{{ c.id }}" data-email="{{ c.email or '' }}" class="row-select" aria-label="Select {{ c.name }}"></td>
             <td data-label="Name">{{ name_cell(c, url_for('contacts.detail', contact_id=c.id, ref=url_for('contacts.duplicates'))) }}</td>

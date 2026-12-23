@@ -202,6 +202,16 @@ class TestAvatarFilename:
         assert os.path.exists(thumb)
         assert max(_thumb_dims(thumb)) == 256
 
+    def test_no_thumbnail_is_made_while_a_photo_changes(self, config):
+        """CL-0344: it could show the old photo, and stay."""
+        os.makedirs(config['PHOTOS_DIR'], exist_ok=True)
+        with open(os.path.join(config['PHOTOS_DIR'], '7.png'), 'wb') as fh:
+            fh.write(_real_png(512, 512))
+        with photos.change_lock:
+            assert photos.avatar_filename(config, 7, 'png') == '7.png'
+        assert os.listdir(config['PHOTOS_DIR']) == ['7.png']
+        assert photos.avatar_filename(config, 7, 'png') == '7_thumb.png'
+
     def test_falls_back_to_original_when_undecodable(self, config):
         os.makedirs(config['PHOTOS_DIR'], exist_ok=True)
         with open(os.path.join(config['PHOTOS_DIR'], '9.png'), 'wb') as fh:

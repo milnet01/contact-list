@@ -181,8 +181,9 @@ def _stored_token_secret(token_path: str) -> str | None:
     return secret if isinstance(secret, str) and secret else None
 
 
-def revoke_credentials(config: dict) -> None:
-    """Revoke the grant at Google, then delete the local token.
+def revoke_credentials(config: dict) -> bool:
+    """Revoke the grant at Google, then delete the local token. False when Google
+    did not confirm, so that the user can be told (CL-0349).
 
     Deleting the local file alone left the refresh token live at Google
     indefinitely, so any copy of token.json -- a backup, a synced home
@@ -197,6 +198,7 @@ def revoke_credentials(config: dict) -> None:
     """
     token_path = config['GOOGLE_TOKEN_FILE']
     secret = _stored_token_secret(token_path)
+    revoked = True
     if secret is not None:
         try:
             request = urllib.request.Request(
@@ -208,6 +210,7 @@ def revoke_credentials(config: dict) -> None:
             # URLError and HTTPError are OSErrors; Google answers 400 for a
             # token it has already revoked. A malformed reply (for example from
             # a proxy) raises HTTPException, which is not an OSError.
+            revoked = False
             log.warning(
                 'Could not revoke the token at Google; removing the local copy '
                 'anyway. The grant may still be listed in the Google account.',
@@ -215,6 +218,7 @@ def revoke_credentials(config: dict) -> None:
             )
     if os.path.isfile(token_path):
         os.remove(token_path)
+    return revoked
 
 
 # ---------------------------------------------------------------------------
@@ -621,7 +625,8 @@ def _settle_unlisted(
             unanswered.add(google_id)
         else:
             if copy:
-                photos.discard_photo(config, copy['id'], copy['ext'])
+                with photos.change_lock:
+                    photos.discard_photo(config, copy['id'], copy['ext'])
     return gone, unanswered
 
 
@@ -1153,11 +1158,18 @@ def _resolve_update(
 ) -> _Update | None:
     """Decide one edited contact against Google's live copy (§7). Returns the
     update to send, or None when there is nothing to send: the contact is
-    settled, or marked pending for want of a Google time."""
+    settled, or marked pending for want of a Google time. The caller holds the
+    write lock, so no edit lands between the reads and the writes, and commits."""
     contact_id = row['id']
     contact = models.get_contact(db, contact_id)
     if contact is None:
         return None     # deleted here during the push (CL-0173)
+    if person['resourceName'] != row['google_id']:
+        # Google renamed it. The next pull relinks it, and the edit goes after
+        # that (CL-0349).
+        result.skipped += 1
+        models.mark_sync_pending(db, contact_id, row['since'])
+        return None
     prev_dt = _parse_dt(row['since'])
     google_dt = _contact_update_time(person)
     if google_dt is None:
@@ -1172,7 +1184,6 @@ def _resolve_update(
             _apply_google_to_local(db, person, region)
             models.clear_sync_pending(db, contact_id)
             result.no_time_google.append(contact['name'])
-        db.commit()
         return None
     local_dt = _parse_dt(models.get_edited_at(db, contact_id))
     # Whole seconds, as the baseline has: a push this app made in the
@@ -1183,7 +1194,6 @@ def _resolve_update(
         # Both changed and Google is newer-or-equal -> Google wins.
         _apply_google_to_local(db, person, region)
         models.clear_sync_pending(db, contact_id)
-        db.commit()
         result.conflicts_google += 1
         return None
     cfs = models.get_custom_fields(db, contact_id)
@@ -1191,7 +1201,6 @@ def _resolve_update(
         contact, cfs, person, _cleared_here(db, contact_id, person, region))
     if not fields:
         models.clear_sync_pending(db, contact_id)
-        db.commit()
         return None
     body['etag'] = person.get('etag')
     # Google refuses an update that does not name the contact's source (CL-0318).
@@ -1292,8 +1301,10 @@ def _push_updates(
             if row['id'] not in unsettled:
                 continue
             try:
+                db.execute('BEGIN IMMEDIATE')
                 update = _resolve_update(
                     db, region, row, people.pop(row['google_id']), result)
+                db.commit()
             except Exception as exc:  # noqa: BLE001 -- logged by give_up
                 db.rollback()
                 give_up(row, exc)

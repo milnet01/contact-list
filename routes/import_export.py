@@ -34,8 +34,9 @@ import vcard
 from config import VALID_CONTACT_TYPES, Config, megabytes_text
 from db import get_db
 from models import (
-    MAX_CF_VALUE_LEN,
     MAX_CUSTOM_FIELDS,
+    MAX_IMPORTED_LEN,
+    MAX_NAME_LEN,
     MAX_TAGS,
     add_imported_tags,
     export_birthdays,
@@ -128,6 +129,33 @@ def _csv_safe(value: object) -> str:
     return text
 
 
+def _csv_unsafe(text: str) -> str:
+    """The value _csv_safe wrote as ``text``: a file this app exported imports
+    without the quotes it added (CL-0343)."""
+    return text[1:] if text[:1] == "'" and _csv_safe(text[1:]) == text else text
+
+
+# Columns the mapping page can show. Each is a form field, and Flask refuses a
+# form of more than 1000.
+_MAX_COLUMNS = 500
+
+
+def _read_csv(text: str) -> tuple[list[str], list[list[str]]] | None:
+    """(headers, rows) of a CSV file, or None after saying why it cannot be used."""
+    try:
+        headers, rows = importer.parse_csv(text)
+    except csv.Error:
+        flash('Could not parse that CSV file.', 'error')
+        return None
+    if not headers:
+        flash('That file has no columns to import.', 'error')
+        return None
+    if len(headers) > _MAX_COLUMNS:
+        flash(f'That file has too many columns to import (limit {_MAX_COLUMNS}).', 'error')
+        return None
+    return headers, [[_csv_unsafe(cell) for cell in row] for row in rows]
+
+
 def _as_the_form_stores(key: str, value: str) -> str | None:
     """An email or phone as the contact form would store it, or None when the
     form would refuse it. ``key`` is 'email' or 'phone'."""
@@ -151,9 +179,7 @@ def _check_email_phone(
     used = {label.lower() for label, _ in custom_fields}
     for key, kind in (('email', 'Email'), ('phone', 'Phone')):
         value = fields[key]
-        # A value too long even for a custom field stays put: import_contact
-        # then refuses the row, naming the column the user knows.
-        if not value or len(value) > MAX_CF_VALUE_LEN:
+        if not value:
             continue
         fields[key] = _as_the_form_stores(key, value)
         if fields[key] is None:
@@ -184,6 +210,27 @@ def _moved_warnings(
     return warnings
 
 
+def _shorten(
+    fields: dict, custom_fields: list[tuple[str, str]],
+) -> tuple[dict, list[tuple[str, str]], list[str]]:
+    """Cut each value import_contact would refuse the row for. Returns (fields,
+    custom_fields, warnings). A long email or phone is not cut: _check_email_phone
+    moves it whole."""
+    cut: list[str] = []
+
+    def fit(label: str, value: str, cap: int) -> str:
+        if len(value) <= cap:
+            return value
+        cut.append(f'{label} was too long and was cut to {cap} characters.')
+        return value[:cap]
+
+    fields = {**fields, 'name': fit('Name', fields['name'], MAX_NAME_LEN)}
+    for key in ('notes', 'email', 'phone'):
+        fields[key] = fit(key.capitalize(), fields[key] or '', MAX_IMPORTED_LEN) or None
+    return fields, [(label, fit(f'"{label}"', value, MAX_IMPORTED_LEN))
+                    for label, value in custom_fields], cut
+
+
 # Rows imported per save. A save costs far more than a row, so one per row made a
 # large import slow; one for a whole file would keep other saves waiting (CL-0220).
 _ROWS_PER_SAVE = 500
@@ -212,6 +259,8 @@ def _import_rows(
                 last_id = last_contact_id(db)
             for fields, cfs in batch:
                 name = fields['name'] or '(unnamed)'
+                fields, cfs, cut = _shorten(fields, cfs)
+                warnings.extend(f'{name[:40]}: {text}' for text in cut)
                 fields, cfs, moved = _check_email_phone(fields, cfs)
                 try:
                     cid, action, dropped = import_contact(db, fields, cfs, last_id)
@@ -276,7 +325,7 @@ def _import_vcard_text(text: str) -> ResponseReturnValue:
         # one ('Nickname 2'), as the CSV path does, so one odd label can't fail
         # the whole contact's import and numbering drops no value. Only fields
         # past MAX_CUSTOM_FIELDS are dropped, by import_contact, with a warning.
-        used: set[str] = set()
+        used: dict[str, int] = {}
         cfs: list[tuple[str, str]] = []
         for name, value in card['custom_fields']:
             clean = sanitize_field_name(name)
@@ -316,14 +365,10 @@ def import_view() -> ResponseReturnValue:
     if file.filename.lower().endswith('.vcf') or text.lstrip().upper().startswith('BEGIN:VCARD'):
         return _import_vcard_text(text)
 
-    try:
-        headers, rows = importer.parse_csv(text)
-    except csv.Error:
-        flash('Could not parse that CSV file.', 'error')
+    parsed = _read_csv(text)
+    if parsed is None:
         return redirect(url_for('contacts.import_view'))
-    if not headers:
-        flash('That file has no columns to import.', 'error')
-        return redirect(url_for('contacts.import_view'))
+    headers, rows = parsed
 
     mapping = importer.guess_mapping(headers)
     db = get_db()
@@ -354,14 +399,10 @@ def import_apply() -> ResponseReturnValue:
     default_type = request.form.get('default_type', 'individual')
     if default_type not in VALID_CONTACT_TYPES:
         default_type = 'individual'
-    try:
-        headers, rows = importer.parse_csv(csv_text)
-    except csv.Error:
-        flash('Could not parse the CSV.', 'error')
+    parsed = _read_csv(csv_text)
+    if parsed is None:
         return redirect(url_for('contacts.import_view'))
-    if not headers:
-        flash('Nothing to import.', 'error')
-        return redirect(url_for('contacts.import_view'))
+    headers, rows = parsed
 
     mapping: dict[int, str] = {}
     for i in range(len(headers)):

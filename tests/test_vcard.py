@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import time
+
+import pytest
+
 import vcard
 
 
@@ -328,3 +332,36 @@ class TestQuotedPrintable:
 def test_a_parameter_is_found_whatever_the_case_of_its_name():
     """CL-0234: for the caller's key as well as the file's."""
     assert vcard._param_value(['charset=x'], 'charset') == 'x'
+
+
+class TestOddFiles:
+    """CL-0343."""
+
+    def _card(self, *lines: str) -> dict:
+        [card] = vcard.parse('\r\n'.join(['BEGIN:VCARD', *lines, 'END:VCARD', '']))
+        return card
+
+    def test_a_quoted_parameter_may_hold_a_colon(self):
+        card = self._card('FN:Ann', 'ADR;GEO="geo:12.3;78.9";LABEL="a;b:c":;;1 Main Street;Town;;;')
+        assert card['custom_fields'] == [('address', '1 Main Street, Town')]
+
+    def test_a_quote_that_never_closes_is_read_as_before(self):
+        assert self._card('FN:Ann', 'NOTE;X="a:some note')['notes'] == 'some note'
+
+    def test_a_blank_fn_falls_back_to_n(self):
+        assert self._card('FN: ', 'N:Lee;Ann;;;')['name'] == 'Ann Lee'
+
+    @pytest.mark.parametrize(('charset', 'read'), [
+        ('ISO-8859-1', 'caf\N{LATIN SMALL LETTER E WITH ACUTE}'),
+        ('windows-1252', 'caf\N{LATIN SMALL LETTER E WITH ACUTE}'),
+        ('punycode', 'caf\N{REPLACEMENT CHARACTER}'),
+    ])
+    def test_only_known_character_sets_are_used(self, charset, read):
+        line = f'NOTE;ENCODING=QUOTED-PRINTABLE;CHARSET={charset}:caf=E9'
+        assert self._card('FN:Ann', line)['notes'] == read
+
+    def test_a_long_folded_line_is_not_slow(self):
+        """Each piece used to be added to a copy of all before it."""
+        started = time.process_time()
+        assert len(self._card('FN:Ann', 'NOTE:', *[' ='] * 300_000)['notes']) == 300_000
+        assert time.process_time() - started < 5

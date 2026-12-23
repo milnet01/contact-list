@@ -29,6 +29,7 @@ from models import (
     MAX_CF_NAME_LEN,
     MAX_CF_VALUE_LEN,
     MAX_CUSTOM_FIELDS,
+    MAX_DUPLICATE_GROUP_SIZE,
     MAX_DUPLICATE_GROUPS,
     MAX_TAGS,
     MAX_UPCOMING_BIRTHDAYS,
@@ -308,7 +309,7 @@ def duplicates() -> ResponseReturnValue:
     total = sum(len(groups) for groups in dupes.values())
     return render_template(
         'duplicates.html', dupes=dupes, total=total,
-        truncated=truncated, cap=cap,
+        truncated=truncated, cap=cap, group_cap=MAX_DUPLICATE_GROUP_SIZE,
     )
 
 

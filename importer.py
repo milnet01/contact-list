@@ -13,7 +13,7 @@ import io
 from collections import Counter
 
 from config import VALID_CONTACT_TYPES
-from models import MAX_CF_NAME_LEN, sanitize_field_name
+from models import MAX_CF_NAME_LEN, sanitize_field_name, unix_lines
 
 # Column-header aliases → mapping target, for the pre-filled guess on the
 # mapping screen. Not exhaustive; the user can override every column.
@@ -36,8 +36,9 @@ TARGETS = ('name', 'type', 'email', 'phone', 'notes', 'tags', 'custom', 'ignore'
 def header_signature(headers: list[str]) -> str:
     """A stable signature of a CSV header layout: each header trimmed and
     lower-cased, joined in source order, hashed. Used to look up and store a
-    remembered column mapping (CL-0022)."""
-    norm = '\x1f'.join(h.strip().lower() for h in headers)
+    remembered column mapping (CL-0022). The browser sends the file back with
+    other line breaks, which a header may hold."""
+    norm = '\x1f'.join(unix_lines(h).strip().lower() for h in headers)
     return hashlib.sha256(norm.encode('utf-8')).hexdigest()
 
 
@@ -72,18 +73,20 @@ def guess_mapping(headers: list[str]) -> dict[int, str]:
     return {i: guess_target(h) for i, h in enumerate(headers)}
 
 
-def unique_label(base: str, used: set[str]) -> str:
+def unique_label(base: str, used: dict[str, int]) -> str:
     """Return `base`, or `base 2`/`base 3`/… so the result is unique
-    (case-insensitive) within `used`; records the choice in `used`. Both import
+    (case-insensitive) within `used`; records the choice in `used`, with the number
+    to try next for it, so a file that repeats a label is not slow. Both import
     paths number a repeated custom-field label with this rather than drop it.
     A numbered label is cut back so it still fits MAX_CF_NAME_LEN."""
     label = base
-    n = 2
+    n = used.get(base.lower(), 2)
     while label.lower() in used:
         suffix = f' {n}'
         label = base[:MAX_CF_NAME_LEN - len(suffix)].rstrip() + suffix
         n += 1
-    used.add(label.lower())
+    used[base.lower()] = n
+    used.setdefault(label.lower(), 2)
     return label
 
 
@@ -153,7 +156,7 @@ def apply_mapping(
                 continue
             name = email
 
-        used: set[str] = set()
+        used: dict[str, int] = {}
         customs = [
             (unique_label(label, used), val)
             for label, val in (raw_customs + email_extras + phone_extras)

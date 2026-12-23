@@ -755,6 +755,27 @@ class TestWhatThePullCannotBringIn:
             ('Ann', 'a@x.com')]
 
 
+def test_a_conflict_is_settled_under_the_write_lock(app, db, monkeypatch):
+    """CL-0349: an edit saved between the reads and the write was lost."""
+    cid = models.create_contact(db, 'individual', 'Lee')
+    _link(db, cid, 'people/lee')
+    _make_dirty_edit(db, cid, '2021-01-01T00:00:00Z')
+    _set_prev_sync(db, '2020-01-01T00:00:00Z')
+    locked = []
+    real = models.get_edited_at
+
+    def spy(conn, contact_id):
+        locked.append(conn.in_transaction)
+        return real(conn, contact_id)
+
+    monkeypatch.setattr(models, 'get_edited_at', spy)
+    service = _FakeService(get_responses={
+        'people/lee': _person('people/lee', '2022-01-01T00:00:00Z', 'Google Lee')})
+    result = _run_sync(app, db, service, monkeypatch)
+    assert result.conflicts_google == 1 and models.get_contact(db, cid)['name'] == 'Google Lee'
+    assert locked and all(locked)
+
+
 def test_a_google_profile_does_not_stop_an_edit(app, db, monkeypatch):
     # CL-0333: Google refuses an update with two names, birthdays or notes. The
     # profile's email is not the contact's, but leaving it in does no harm.

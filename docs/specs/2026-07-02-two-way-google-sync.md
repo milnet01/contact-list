@@ -271,7 +271,8 @@ edit to a Google-linked contact isn't retroactively pushed on the first two-way
 sync; the user re-touching it makes it dirty. Accepted.
 
 **Write rule (the one invariant that makes it honest, INV-1):** `edited_at` is
-upserted to `now` by **exactly** the user-facing writers in `models.py`, via a
+upserted to `now`, or to the last sync's time when the clock is behind it
+(CL-0346), by **exactly** the user-facing writers in `models.py`, via a
 single private helper `_mark_edited(db, contact_id)` called inside the caller's
 existing `with db:` transaction (no extra commit):
 
@@ -833,7 +834,9 @@ tuple-unpackable, so the current `count, error = sync_contacts(...)` becomes
 `result = sync_contacts(...)` then attribute reads. It flashes a one-line summary
 of the counts ("Sync complete: 12 imported from Google, 3 created on Google, 2
 updated."). The only contacts it names are those in `no_time_google` (§7); it
-does not list skipped or conflicting contacts.
+does not list skipped or conflicting contacts. A contact that Google answers for
+under another name during the push stays pending and counts as skipped; the next
+pull relinks it (CL-0349).
 The Sync page's messages stay until dismissed; other pages' fade
 after a few seconds (CL-0319). This replaces the current bare "N synced" message. Tests that call
 `sync_contacts` must be updated for the new return type in the same commit (§13).

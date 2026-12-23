@@ -750,6 +750,42 @@ class TestDisconnectRoute:
         assert not os.path.isfile(app.config['GOOGLE_TOKEN_FILE'])
         assert b'Disconnected from Google.' in client.get('/sync').data
 
+    def test_disconnect_says_when_google_did_not_confirm(self, app, asked, monkeypatch):
+        """CL-0349."""
+        import urllib.request
+
+        def down(req, timeout=None):
+            raise OSError('down')
+
+        monkeypatch.setattr(urllib.request, 'urlopen', down)
+        client = app.test_client()
+        client.get('/contacts/new')
+        with client.session_transaction() as sess:
+            token = sess['_csrf_token']
+        client.post('/sync/disconnect', data={'_csrf_token': token})
+        page = client.get('/sync').data
+        assert b'Google did not confirm it' in page and b'Disconnected from Google.' not in page
+        assert not os.path.isfile(app.config['GOOGLE_TOKEN_FILE'])
+
+    @pytest.mark.skipif(os.name == 'nt', reason='uses a POSIX shell')
+    @pytest.mark.parametrize(('code', 'says'), [
+        (0, b'Successfully'), (1, b'Authentication failed')])
+    def test_a_browser_left_open_does_not_hold_up_the_sign_in(
+            self, app, monkeypatch, caplog, code, says):
+        """CL-0349: it can keep the script's output open long after the script."""
+        import time
+        monkeypatch.setattr('google_sync.has_credentials', lambda config: True)
+        monkeypatch.setattr('routes.sync._auth_command', lambda frozen: [
+            'sh', '-c', f'sleep 10 & echo the reason >&2; exit {code}'])
+        client = app.test_client()
+        client.get('/contacts/new')
+        with client.session_transaction() as sess:
+            token = sess['_csrf_token']
+        started = time.monotonic()
+        page = client.post('/sync/authorize', data={'_csrf_token': token}, follow_redirects=True)
+        assert says in page.data and time.monotonic() - started < 8
+        assert ('the reason' in caplog.text) == bool(code)
+
 
 class TestReconsent:
     def test_no_token_neither_authenticated_nor_reconsent(self, app):

@@ -276,13 +276,19 @@ def avatar_filename(config: Mapping[str, Any], contact_id: int, ext: str) -> str
     if _thumbnail_is_current(config, contact_id, ext):
         return thumb_name
     orig_name = f'{int(contact_id)}.{ext}'
+    # An upload or a restore between the read and the write would be left with the
+    # old photo's thumbnail (CL-0344). While one runs, the original will do.
+    if not change_lock.acquire(timeout=1):
+        return orig_name
     try:
         with open(_photo_path(config, contact_id, ext), 'rb') as fh:
             data = fh.read()
+        if _write_thumbnail(config, contact_id, ext, data):
+            return thumb_name
     except OSError:
-        return orig_name                 # original gone — let send_from_directory 404
-    if _write_thumbnail(config, contact_id, ext, data):
-        return thumb_name
+        pass                             # original gone — let send_from_directory 404
+    finally:
+        change_lock.release()
     return orig_name                     # undecodable original — serve it full-size
 
 

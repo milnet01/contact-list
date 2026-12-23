@@ -165,6 +165,11 @@ form's rules (CL-0147): the phone is formatted, and a value the form would refus
 becomes the row's next free `Email <n>` / `Phone <n>` custom field. A warning says
 so, or says the value was not saved when a matched contact has no free field of
 that name.
+Notes and custom values may be longer than the form allows, up to
+`MAX_IMPORTED_LEN`: a Google sync stores such values. A longer one, or a name
+past `MAX_NAME_LEN`, is cut with a warning (CL-0331). A CSV cell loses the
+leading quote that §3.1's export adds against formulas, and a file of more than
+`_MAX_COLUMNS` columns is refused (CL-0343).
 New custom fields stop at `MAX_CUSTOM_FIELDS`, counting those a matched contact
 already has; the rest are dropped with a warning (CL-0146). Tags stop at
 `MAX_TAGS` the same way. The Type cell is
@@ -509,6 +514,7 @@ up in order and must be idempotent (`CREATE TABLE IF NOT EXISTS`) — it is.
   in `X-LABEL`, never as a second `EMAIL`/`TEL`.) The exception is an email or
   phone the contact form would refuse or reformat, which a Google sync or an
   import before CL-0147 can have stored: import applies §2.5's check to it.
+  A value past §2.5's import limits is cut.
 - **INV-3.** Merge is atomic: on any failure survivor and all losers are left
   exactly as before (single `with db:` block).
 - **INV-4.** No import/merge value bypasses `_validate_contact_type` /

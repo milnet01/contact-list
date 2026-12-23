@@ -5,6 +5,7 @@ import unicodedata
 import pytest
 
 import models
+import phoneutil
 from app import create_app
 from db import get_db
 
@@ -792,7 +793,7 @@ class TestFieldCaps:
             models.import_contact(db, {'name': overlong, 'type': 'individual'})
 
     def test_import_rejects_overlong_notes(self, db):
-        overlong = 'N' * (models.MAX_NOTES_LEN + 1)
+        overlong = 'N' * (models.MAX_IMPORTED_LEN + 1)
         with pytest.raises(ValueError):
             models.import_contact(
                 db, {'name': 'X', 'type': 'individual', 'notes': overlong}
@@ -822,7 +823,7 @@ class TestFieldCaps:
 
     def test_a_field_that_is_dropped_anyway_cannot_refuse_the_row(self, db):
         fields = [(f'F{i}', 'v') for i in range(models.MAX_CUSTOM_FIELDS)]
-        fields.append(('Last', 'V' * (models.MAX_CF_VALUE_LEN + 1)))
+        fields.append(('Last', 'V' * (models.MAX_IMPORTED_LEN + 1)))
         row = {'name': 'X', 'type': 'individual'}
         assert models.import_contact(db, row, custom_fields=fields)[1:] == ('created', 1)
         assert models.import_contact(db, row, custom_fields=fields)[1:] == ('updated', 1)
@@ -832,15 +833,23 @@ class TestFieldCaps:
         with pytest.raises(ValueError):
             models.import_contact(
                 db, {'name': 'Alice', 'type': 'individual', 'phone': '0115550001'},
-                custom_fields=[('Bio', 'V' * (models.MAX_CF_VALUE_LEN + 1))])
+                custom_fields=[('Bio', 'V' * (models.MAX_IMPORTED_LEN + 1))])
         assert models.get_contact(db, cid)['phone'] is None
 
     def test_import_rejects_overlong_custom_field_value(self, db):
-        overlong_value = [('Bio', 'V' * (models.MAX_CF_VALUE_LEN + 1))]
+        overlong_value = [('Bio', 'V' * (models.MAX_IMPORTED_LEN + 1))]
         with pytest.raises(ValueError):
             models.import_contact(
                 db, {'name': 'X', 'type': 'individual'}, custom_fields=overlong_value
             )
+
+    def test_import_takes_longer_values_than_the_form(self, db):
+        """CL-0331: a Google sync stores such values, and an export holds them."""
+        notes, value = 'N' * 5000, 'V' * 5000
+        row = {'name': 'X', 'type': 'individual', 'notes': notes}
+        cid, _action, _dropped = models.import_contact(db, row, custom_fields=[('Bio', value)])
+        assert models.get_contact(db, cid)['notes'] == notes
+        assert models.get_custom_fields(db, cid)[0]['field_value'] == value
 
     def test_import_normal_contact_still_succeeds(self, db):
         # A rejection-only test would pass even if the cap rejected everything,
@@ -1023,3 +1032,64 @@ class TestListBounds:
         db.commit()
         rows = models.upcoming_birthdays(db, within_days=30, today=today, limit=2)
         assert [r['name'] for r in rows] == ['B2', 'B3']
+
+
+class TestSmallDataFaults:
+    """CL-0346, and the name's line breaks from CL-0343."""
+
+    @pytest.mark.parametrize(('typed', 'region', 'stored', 'key'), [
+        ('10111', 'ZA', '10111', None),
+        ('112', 'ZA', '112', None),
+        ('555-1234', 'US', '555-1234', None),               # no area code
+        ('0821234567', 'ZA', '+27 82 123 4567', '+27821234567'),
+        ('+27 10111', 'ZA', '+27 10111', '+2710111'),       # typed that way
+    ])
+    def test_only_a_whole_number_gets_a_country_code(self, typed, region, stored, key):
+        assert phoneutil.format_phone(typed, region) == stored
+        assert phoneutil.normalize_e164(typed, region) == key
+
+    @pytest.mark.parametrize(('name', 'letter'), [
+        ('\N{LATIN SMALL LETTER SHARP S}eta', 'S'), ('\N{LATIN SMALL LIGATURE FI}n', 'F')])
+    def test_a_letter_that_becomes_two_is_under_the_first(self, db, name, letter):
+        models.create_contact(db, 'individual', name)
+        assert models.get_letter_counts(db) == {letter: 1}
+
+    def test_a_cut_tag_does_not_end_in_a_space(self):
+        long = 'x' * (models.MAX_TAG_LEN - 1) + ' yyy'
+        once = models._normalize_tags(long)
+        assert models._normalize_tags(once[0]) == once == ['x' * (models.MAX_TAG_LEN - 1)]
+
+    @pytest.mark.parametrize(('born', 'age'), [('1986', 41), ('2062', None), ('0000', None)])
+    def test_an_impossible_birth_year_gives_no_age(self, db, born, age):
+        models.create_contact(db, 'individual', 'Ann',
+                              custom_fields=[('birthday', f'{born}-01-05')])
+        found = models.upcoming_birthdays(db, today=datetime.date(2026, 12, 24))
+        assert [b['age'] for b in found] == [age]
+
+    def test_an_import_of_custom_fields_alone_moves_updated_at(self, db):
+        cid = models.create_contact(db, 'individual', 'Ann')
+        db.execute("UPDATE contacts SET updated_at = '2020-01-01T00:00:00Z'")
+        models.import_contact(db, {'name': 'Ann', 'type': 'individual'}, [('Nick', 'A')])
+        assert models.get_contact(db, cid)['updated_at'] > '2026'
+
+    def test_a_group_of_duplicates_is_capped(self, db, monkeypatch):
+        monkeypatch.setattr(models, 'MAX_DUPLICATE_GROUP_SIZE', 2)
+        for _ in range(5):
+            models.create_contact(db, 'individual', 'Ann', email='a@x.com', phone='0821234567')
+        found = models.find_all_duplicates(db)
+        assert {key: [len(g) for g in groups] for key, groups in found.items()} == {
+            'name': [3], 'email': [3], 'phone': [3]}
+
+    def test_an_edit_is_sent_after_the_clock_moved_back(self, db):
+        later = '2099-01-01T00:00:00Z'
+        cid = models.create_contact(db, 'individual', 'Ann')
+        db.execute("UPDATE contacts SET google_id = 'people/a'")
+        db.execute('INSERT INTO sync_state (id, last_synced_at) VALUES (1, ?)', [later])
+        db.commit()
+        models.update_contact(db, cid, 'individual', 'Ann B', None, None, None)
+        assert models.get_edited_at(db, cid) == later
+
+    def test_an_imported_name_is_one_line(self, db):
+        cid, _action, _dropped = models.import_contact(
+            db, {'name': 'Ann \r\n Lee  Ray', 'type': 'individual'})
+        assert models.get_contact(db, cid)['name'] == 'Ann Lee  Ray'

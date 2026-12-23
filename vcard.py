@@ -13,6 +13,7 @@ standard CATEGORIES (CL-0302).
 
 from __future__ import annotations
 
+import codecs
 import quopri
 import re
 from collections.abc import Iterable, Iterator
@@ -22,6 +23,7 @@ from models import (
     _BIRTHDAY_RE,
     STANDARD_CUSTOM_FIELDS,
     classify_contact_type,
+    unix_lines,
     valid_field_name,
 )
 
@@ -165,13 +167,13 @@ def iter_emit(contacts: Iterable[dict]) -> Iterator[str]:
 
 def _finalize(card: dict) -> dict | None:
     """Turn accumulated properties into a contact dict, or None to skip."""
-    name = card['fn']
+    name = (card['fn'] or '').strip()
     if not name and card['n_raw'] is not None:
         parts = [_unescape(p) for p in _split_structured(card['n_raw'])]
         family = parts[0] if len(parts) > 0 else ''
         given = parts[1] if len(parts) > 1 else ''
         name = ' '.join(x for x in (given, family) if x).strip()
-    if not name or not name.strip():
+    if not name:
         return None
 
     has_personal_name = bool(card['n_given'] or card['n_family'])
@@ -199,7 +201,7 @@ def _finalize(card: dict) -> dict | None:
 
     return {
         'type': contact_type,
-        'name': name.strip(),
+        'name': name,
         'email': email,
         'phone': phone,
         'notes': card['notes'],
@@ -232,20 +234,46 @@ def _is_quoted_printable(params: list[str]) -> bool:
     return any(p.upper() in ('ENCODING=QUOTED-PRINTABLE', 'QUOTED-PRINTABLE') for p in params)
 
 
+# A quoted parameter value may hold ':' and ';' (RFC 6350 §3.3).
+_HEAD_RE = re.compile(r'(?:[^":]++|"[^"]*+")*+(?=:)')
+_SEGMENT_RE = re.compile(r'(?:"[^"]*"|[^;])+')
+
+
+def _split_line(line: str) -> tuple[list[str], str]:
+    """([property, *parameters], value) of a content line that holds a ':'."""
+    match = _HEAD_RE.match(line)
+    end = match.end() if match else line.index(':')     # a quote that never closes
+    return _SEGMENT_RE.findall(line[:end]) or [''], line[end + 1:]
+
+
 def _head_params(line: str) -> list[str]:
-    return line.split(':', 1)[0].split(';')[1:] if ':' in line else []
+    return _split_line(line)[0][1:] if ':' in line else []
+
+
+# The character sets real address books use, by Python's names for them. Any
+# other is read as UTF-8: some of Python's codecs take very long.
+_CHARSETS = frozenset({
+    'utf-8', 'utf-16', 'ascii', 'big5', 'gb2312', 'gbk', 'gb18030', 'shift_jis', 'cp932',
+    'euc_jp', 'iso2022_jp', 'euc_kr', 'cp949', 'koi8-r', 'koi8-u', 'mac-roman',
+})
+
+
+def _known_charset(name: str) -> bool:
+    try:
+        found = codecs.lookup(name).name
+    except (LookupError, ValueError):       # ValueError: a name with a NUL in it
+        return False
+    return found in _CHARSETS or found.startswith(('iso8859-', 'cp125'))
 
 
 def _decode_quoted_printable(value: str, params: list[str]) -> str:
     raw = quopri.decodestring(value.encode('utf-8'))
-    charset = _param_value(params, 'CHARSET') or 'utf-8'
+    charset = _param_value(params, 'CHARSET') or ''
     try:
-        text = raw.decode(charset, errors='replace')
+        text = raw.decode(charset if _known_charset(charset) else 'utf-8', errors='replace')
         text.encode('utf-8')  # half a character decodes, but cannot be stored
         return text
-    except (LookupError, ValueError):
-        # A charset Python does not know, or one such as idna that cannot decode
-        # this value (UnicodeError is a ValueError) (CL-0152).
+    except ValueError:      # UnicodeError is one (CL-0152)
         return raw.decode('utf-8', errors='replace')
 
 
@@ -257,20 +285,35 @@ def _label(params: list[str], default: str) -> str:
     return label if label and valid_field_name(label) else default
 
 
+# A property's name and parameters are looked for in this much of a line.
+_MAX_HEAD = 2000
+
+
 def _unfold(text: str) -> list[str]:
     """Split a vCard document into logical content lines. A line starting with
     space/tab continues the previous line, and a quoted-printable line ending
     in '=' (a soft break) continues onto the next line, which has no leading
     space."""
-    normalised = text.replace('\r\n', '\n').replace('\r', '\n').split('\n')
     lines: list[str] = []
-    for raw in normalised:
-        if lines and lines[-1].endswith('=') and _is_quoted_printable(_head_params(lines[-1])):
-            lines[-1] = lines[-1][:-1] + raw
-        elif raw[:1] in (' ', '\t') and lines:
-            lines[-1] += raw[1:]
+    pieces: list[str] = []      # of the line being read; joined once, or a long one is slow
+    quoted_printable: bool | None = None       # of that line, once asked
+    for raw in unix_lines(text).split('\n'):
+        if pieces and pieces[-1].endswith('='):
+            if quoted_printable is None:
+                line = ''.join(pieces)
+                if ':' in line or len(line) > _MAX_HEAD:
+                    quoted_printable = _is_quoted_printable(_head_params(line))
+            if quoted_printable:
+                pieces[-1] = pieces[-1][:-1]
+                pieces.append(raw)
+                continue
+        if raw[:1] in (' ', '\t') and pieces:
+            pieces.append(raw[1:])
         else:
-            lines.append(raw)
+            if pieces:
+                lines.append(''.join(pieces))
+            pieces, quoted_printable = [raw], None
+    lines.append(''.join(pieces))
     return lines
 
 
@@ -344,8 +387,7 @@ def parse(text: str) -> list[dict]:
         if card is None or ':' not in line:
             continue
 
-        head, value = line.split(':', 1)
-        segments = head.split(';')
+        segments, value = _split_line(line)
         # RFC 6350 §3.3 allows a group prefix on a content line:
         # [group "."] name *(";" param) ":" value. Google Contacts and Apple
         # both emit grouped properties for custom-labelled entries

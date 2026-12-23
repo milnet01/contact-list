@@ -9,7 +9,7 @@ class TestUniqueLabel:
     def test_a_label_at_the_cap_stays_within_it_when_numbered(self):
         from models import MAX_CF_NAME_LEN, valid_field_name
         base = 'L' * MAX_CF_NAME_LEN
-        used: set[str] = set()
+        used: dict[str, int] = {}
         first = importer.unique_label(base, used)
         second = importer.unique_label(base, used)
         third = importer.unique_label(base, used)
@@ -17,7 +17,27 @@ class TestUniqueLabel:
         assert all(valid_field_name(x) for x in (first, second, third))
 
 
+    def test_a_label_repeated_very_often_is_not_slow(self):
+        """CL-0343: numbering started at 2 again for each repeat."""
+        looked = 0
+
+        class Used(dict):
+            def __contains__(self, key):
+                nonlocal looked
+                looked += 1
+                return super().__contains__(key)
+
+        used = Used()
+        labels = [importer.unique_label('Note', used) for _ in range(1000)]
+        assert labels[0] == 'Note' and labels[-1] == 'Note 1000'
+        assert len(set(labels)) == 1000 and looked < 3000
+
+
 class TestHeaderSignature:
+    def test_a_line_break_in_a_header_reads_the_same_when_posted_back(self):
+        assert importer.header_signature(['First\nName']) == \
+               importer.header_signature(['First\r\nName'])
+
     def test_stable_and_case_insensitive(self):
         assert importer.header_signature(['Name', 'Email']) == \
                importer.header_signature([' name ', 'EMAIL'])

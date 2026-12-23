@@ -125,6 +125,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Smaller faults in syncing and photos.** (CL-0344, CL-0349)
+  A new photo no longer keeps its old small picture. An edit saved while a
+  sync settles the same contact is kept, disconnecting says when Google did not
+  confirm it, and signing in no longer waits for the browser to close.
+
+- **Importing keeps long notes.** (CL-0331)
+  A contact with a note or a value longer than the form allows, as Google can
+  send, was refused whole when you imported your own export. It is now kept.
+
+- **Unusual import files are read correctly.** (CL-0343)
+  A file exported as CSV comes back without the quotes the export adds to text
+  starting with `=`, `@` or `-`. vCards with quoted settings or a blank full
+  name are read, and very odd files no longer take minutes.
+
+- **Short numbers such as 10111 stay as you typed them.** (CL-0346)
+  They were given a country code, which cannot be dialled. A mistyped birth year
+  no longer shows a negative age, and an edit made after the computer's clock
+  went back is still sent to Google.
+
 - **Small faults in the pages are gone.** (CL-0341)
   Pressing `n` no longer leaves a half-filled form, holding Enter no longer
   confirms a deletion, shortcuts work after ticking a box, selecting text in a

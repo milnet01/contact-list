@@ -4,6 +4,7 @@ import logging
 import os
 import subprocess
 import sys
+import tempfile
 
 from flask import (
     Blueprint,
@@ -78,16 +79,20 @@ def _sign_in() -> None:
     # Use InstalledAppFlow via the standalone auth script (or this binary, frozen)
     cmd = _auth_command(getattr(sys, 'frozen', False))
     try:
-        result = subprocess.run(
-            cmd,
-            capture_output=True, text=True, timeout=120,
-            check=False,  # the return code is read below
-        )
+        # A file, not a pipe: a browser the script starts can keep a pipe open, and
+        # the wait for its end then outlasts the sign-in (CL-0349).
+        with tempfile.TemporaryFile() as said:
+            result = subprocess.run(
+                cmd, stdout=subprocess.DEVNULL, stderr=said, timeout=120,
+                check=False,  # the return code is read below
+            )
+            said.seek(0)
+            errors = said.read().decode('utf-8', errors='replace')
         if result.returncode == 0:
             log.info('Google authentication succeeded')
             flash('Successfully connected to Google.', 'success')
         else:
-            log.error('Auth script failed (rc=%d): %s', result.returncode, result.stderr)
+            log.error('Auth script failed (rc=%d): %s', result.returncode, errors)
             flash('Authentication failed. Check the logs for details.', 'error')
     except subprocess.TimeoutExpired:
         log.error('Auth script timed out after 120s')
@@ -172,6 +177,9 @@ def _summary_parts(r: google_sync.SyncResult) -> list[str]:
 
 @bp.route('/sync/disconnect', methods=['POST'])
 def disconnect() -> ResponseReturnValue:
-    google_sync.revoke_credentials(current_app.config)
-    flash('Disconnected from Google.', 'success')
+    if google_sync.revoke_credentials(current_app.config):
+        flash('Disconnected from Google.', 'success')
+    else:
+        flash('Disconnected here, but Google did not confirm it. To be sure, remove this '
+              "app's access in your Google Account, under third-party connections.", 'warning')
     return redirect(url_for('sync.sync_page'))
