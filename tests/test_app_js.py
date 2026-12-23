@@ -231,6 +231,24 @@ class TestDuplicatesSelection:
         assert got == [False, True, '2']
 
 
+def _at_rest(run_js, width: int) -> dict:
+    return run_js('/contacts', '''
+        var style = getComputedStyle($('#bulk-form tbody tr'));
+        return {left: style.borderLeftColor, top: style.borderTopColor, topWidth: style.borderTopWidth};''',
+                  width=width)
+
+
+@pytest.mark.parametrize('layout', ['card view', 'narrow window'])
+def test_a_card_has_a_line_on_its_left_edge(run_js, app, layout):
+    """CL-0106."""
+    _contact(app, 'Ann')
+    if layout == 'card view':
+        _use_card_view(app)
+    card = _at_rest(run_js, 1200 if layout == 'card view' else 500)
+    assert card['topWidth'] == '1px'    # drawn as a card, not a table row
+    assert card['left'] == card['top']
+
+
 class TestListSelection:
     def test_select_all_and_clear(self, run_js, app):
         for name in ('Ann', 'Ben'):

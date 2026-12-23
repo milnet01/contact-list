@@ -1083,7 +1083,7 @@ input:focus, select:focus, textarea:focus {
         border: 1px solid var(--border);
         border-radius: var(--radius);
         padding: 0.75rem;
-        border-left: 3px solid transparent;
+        border-left-width: 3px;     /* takes the accent colour on hover */
     }
     td { border: none; padding: 0.25rem 0; }
     td::before { content: attr(data-label); }
@@ -1198,7 +1198,7 @@ body.view-card tbody.masonry {
 body.view-card tbody tr {
     background: var(--surface);
     border: 1px solid var(--border);
-    border-left: 3px solid transparent;
+    border-left-width: 3px;     /* takes the accent colour on hover */
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow);
     padding: 1rem;

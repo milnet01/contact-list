@@ -86,6 +86,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Contact cards have an outline on all four sides.** (CL-0106)
+  In card view and in a narrow window, the left edge had no line until you
+  pointed at the card.
+
 - **Edits to contacts already on Google are sent to Google.** (CL-0318)
   The app never asked Google when a contact last changed, so it held every such
   edit back. Edits still waiting are sent on the next sync.
