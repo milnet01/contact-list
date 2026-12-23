@@ -1,11 +1,5 @@
 # Contact List App — Design Document
 
-**Version:** 1.0
-**Date:** 2026-03-30
-**Status:** Draft
-
----
-
 ## 1. Overview
 
 A lightweight, secure contact management application for storing, searching, and syncing contacts. Supports both individual and company contacts, standard contact fields, user-defined custom fields, and bidirectional Google Contacts integration.
@@ -235,7 +229,7 @@ take is a judgement about this project.
 **Except a known vulnerability, which does not wait for the ask.** Where step 5
 turns up an advisory naming a version we ship, it stops being a version question
 and becomes a security fix: taken now, ahead of queued work, and pushed without
-batching (`CLAUDE.md`'s push rule exempts a security fix by name). Being behind
+batching. Being behind
 is not urgent; being exploitable is. **Step 5 is the step that makes this rule
 reachable** — the other steps report staleness and can never produce an
 advisory, so a sweep that skips it cannot fire this clause and cannot tell.
@@ -450,33 +444,7 @@ filter, search, import's name match and both duplicate finders read this table.
 
 ## 5. Architecture
 
-```
-Contact_List/
-├── DESIGN.md              # This document
-├── requirements.txt       # Dependencies, major-capped (§3)
-├── app.py                 # Entry point — Flask app factory
-├── config.py              # Configuration (env-based)
-├── db.py                  # SQLite connection management
-├── models.py              # Data access layer (plain functions, no ORM)
-├── google_sync.py         # Google People API integration
-├── routes/
-│   ├── contacts.py        # CRUD routes
-│   └── sync.py            # Google sync routes
-├── templates/
-│   ├── base.html          # Layout shell
-│   ├── contacts.html      # Contact list view
-│   ├── contact_detail.html
-│   └── contact_form.html
-├── static/
-│   ├── style.css
-│   ├── select-arrow.svg   # Dropdown arrow; a file because the CSP blocks data: images
-│   └── app.js             # Minimal JS for search/filter/custom fields
-├── migrations/
-│   └── NNN_<name>.sql     # Numbered; each runs once, in order
-└── tests/
-    ├── test_models.py
-    └── test_routes.py
-```
+The file map is in [README.md § Project layout](README.md#project-layout).
 
 ### 5.1 Design Principles
 
@@ -496,7 +464,7 @@ These are **mandatory** for all current and future code.
 | Rule | Implementation |
 |------|---------------|
 | SQL injection prevention | **Parameterized queries only.** Never use f-strings or `.format()` in SQL. |
-| XSS prevention | Jinja2 autoescaping enabled globally (`autoescape=True`, Flask default). Manual `| e` filter on any `Markup()` usage. |
+| XSS prevention | Jinja2 autoescaping enabled globally (`autoescape=True`, Flask default). Manual `\| e` filter on any `Markup()` usage. |
 | CSRF protection | Signed token in every state-changing form. Validate on every method except GET/HEAD/OPTIONS/TRACE. |
 | Input validation | Whitelist validation: `type` must be `individual` or `company`. `field_name` must match `[a-zA-Z0-9_ ]{1,64}` as a whole string (`re.fullmatch`; a `$` anchor lets a trailing newline through). Phone/email validated with regex, not sanitized. |
 | File uploads | CSV/vCard import (v1.1) and contact photos (v1.2, CL-0026). Photos are validated by magic bytes (JPEG/PNG/GIF/WebP allow-list; SVG rejected) and a 4 MiB cap, stored on disk under `PHOTOS_DIR` (never blobs in the DB), and served same-origin with `nosniff` — see `photos.py`. CL-0035 additionally decodes/re-encodes each photo via Pillow to make a 256 px thumbnail, but only **behind** that magic-byte allow-list + size cap (the allow-list stays the gatekeeper; a decode failure is non-fatal and falls back to the original) — see `docs/specs/2026-07-04-photo-thumbnails-design.md` §6. |
@@ -631,7 +599,7 @@ onefile every-launch extraction, ~1–2 s — is exempt.
 
 ## 9. API / Route Design
 
-Pages are server-rendered HTML. No REST/JSON API in v1 (add in v2 if needed); the
+Pages are server-rendered HTML. There is no REST API; the
 one JSON route, `/contacts/names`, is a helper for `static/app.js`.
 
 | Method | Path | Description |
@@ -706,8 +674,8 @@ Every page is built to one standard so the app reads as one product. Full spec:
   title + optional right-aligned actions; `contact_detail` keeps its richer
   `.detail-header` variant.
 - **Sections:** the `.card` look is canonical. A `<fieldset>` in a form renders
-  identically to a `<div class="card">` (shared surface/border/radius/shadow, and
-  the `<legend>` / `.card-title` full-width underlined header).
+  identically to a `<div class="card">` (shared surface/border/radius/shadow); its
+  `<legend>` is a full-width underlined header.
 - **Forms:** each field is a `.form-group` (label above control); actions in a
   `.form-actions` row.
 - **Tabs:** multi-section pages (Settings) use `.tabs` — progressive enhancement,
@@ -718,9 +686,9 @@ Every page is built to one standard so the app reads as one product. Full spec:
 
 ## 11. Testing Standards
 
-- **Unit tests** for all `models.py` functions (use `tmp_path` file-based SQLite).
+- **Unit tests** for all `models.py` functions.
 - **Route tests** using Flask test client.
-- **No mocking of SQLite.** Tests use real in-memory databases.
+- **No mocking of SQLite.** Tests use real database files under `tmp_path`.
 - **Page-script tests** (`tests/test_app_js.py`) run `static/app.js` in headless
   Chrome or Chromium, with no driver package. Without either they are skipped,
   except under `scripts/gate.sh`, where they fail.
@@ -746,15 +714,8 @@ Every page is built to one standard so the app reads as one product. Full spec:
 
 ## 13. Versioning & Iteration Plan
 
-| Version | Scope |
-|---------|-------|
-| **v1.0** | Local CRUD, custom fields, Google import, search, pagination |
-| v1.1 | CSV import, vCard import/export, merge duplicates |
-| v1.2 | Contact photos/avatars (Google-synced + manual upload, CL-0026) |
-| v2.0 | Bidirectional Google sync (CL-0033) + honest last-edited timestamp |
-| v2.1 | Contact groups/tags |
-| v2.2 | REST JSON API |
-| v3.0 | CardDAV server (sync with phone contacts apps) |
+[CHANGELOG.md](CHANGELOG.md) records what each version shipped. Planned work is in
+[ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -849,6 +810,6 @@ icon is not covered.
 
 ---
 
-## Approval
+## Compliance
 
-This document must be reviewed and approved before implementation begins. All future iterations must comply with the security, efficiency, and coding standards defined above. Deviations require a documented rationale.
+All code must comply with the security, efficiency, and coding standards defined above. Deviations require a documented rationale.

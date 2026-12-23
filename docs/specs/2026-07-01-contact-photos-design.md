@@ -1,10 +1,6 @@
 # Contact Photos / Avatars — Design (CL-0026)
 
-Status: Implemented (v1.2). Passed `/cold-eyes` — 5 loops, 15 independent
-reviews, zero Critical throughout; findings decayed from real contract errors
-(loop 1) → a real bug caught (loop 3: photo cap vs the 5 MiB request ceiling) →
-a real layout risk (loop 4: photo in the JS masonry) → wording polish (loop 5).
-All verified findings fixed; no fix regressed.
+Status: Implemented, released in 1.0.0.
 Date: 2026-07-01
 Amends DESIGN.md in the same change-set as the implementation (all § below are
 **DESIGN.md** sections; references to this spec's own sections say "this spec's"):

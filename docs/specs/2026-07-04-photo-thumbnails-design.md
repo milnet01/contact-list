@@ -1,11 +1,6 @@
 # Photo Thumbnails — Design (CL-0035)
 
-Status: **Signed off** (2026-07-04) — passed `/cold-eyes` to convergence
-(10 loops: findings decayed from a real decompression-bomb exception-taxonomy
-catch → doc-vs-code accuracy fixes → a genuine "track-latest" Pillow-major
-violation caught at loop 8 → clean at loop 10; zero verified findings on the
-final pass). Signed off by the implementing session per the project's delegated
-sign-off convention. Ready to implement.
+Status: Implemented, released in 1.0.0.
 Date: 2026-07-04
 
 > **Confirmed design decisions (user-approved 2026-07-04):**

@@ -1,20 +1,6 @@
 # Tags / Labels for Contacts — Design (CL-0037)
 
-Status: **Implemented** (2026-07-03) — shipped as migration `008_tags.sql`,
-`_normalize_tags`/`set_contact_tags`/`get_contact_tags`/`get_all_tags`/`_gc_orphan_tags`
-+ `tags` params threaded through create/update/merge, the `?tag=` AND filter,
-detail chips + list filter bar, and merge tag-union, with 31 tests (all green;
-328 suite total). Passed `/cold-eyes` to convergence over
-**9 loops**, findings decaying from structural (a merge-union `TypeError`, the
-search/type `<form>`-vs-`url_for` filter-preservation mechanism, the
-`maxlength` 50/500/2600 coherence) → filter & GC correctness (pagination silently
-dropping the tag filter; the empty-state/Clear guards; a merge loser-delete that
-orphaned a pruned tag, breaking INV-3; `update_contact` needing the `tags` param;
-a `create_contact` persistence gap) → wording precision (INV-6 fan-out phrasing,
-a fourth Google-sync delete path, import-note off-by-one). Final pass:
-**0 Critical / 0 High / 0 Medium**; last LOW (a latent-trap note undercount) fixed.
-Sign-off is self-delegated per the user's standing instruction (cold-eyes
-converged, polish-only remainder). Date: 2026-07-03
+Status: Implemented, released in 1.0.0.
 
 > **Design decisions (Claude's call, 2026-07-03 — user delegated "leave it to
 > you"; recommended defaults, flagged for later review):**

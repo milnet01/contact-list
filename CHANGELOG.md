@@ -414,9 +414,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Theme:** Tidy-ups after 1.2.0
 
+### Fixed
+
 Tagged but never published: the Linux build failed. These changes ship in 1.2.2.
 
-### Fixed
+- **The README says what the CSV export holds.** (CL-0094)
+  It said "everything". The CSV file holds the main fields; custom fields go
+  out in the vCard export, and tags are not exported.
 
 - **CSV import remembers your choice for each column, even when two share a heading.** (CL-0097)
   With two columns both called "Email", the app kept one choice for both the
@@ -676,10 +680,10 @@ Tagged but never published: the Linux build failed. These changes ship in 1.2.2.
 
 ## [1.0.0] - 2026-07-12
 
+### Added
+
 First public release. Bundles the full feature set built to date into
 self-contained one-file downloads for Linux, Windows, and macOS.
-
-### Added
 
 - **Core contact manager — the foundation.**
   Contact CRUD for individuals and companies (name, email, phone, notes),
@@ -701,14 +705,14 @@ self-contained one-file downloads for Linux, Windows, and macOS.
 - **Tags / labels for contacts, with filter-by-tag** (CL-0037)
   Group contacts under free-text labels (e.g. "family", "work", "gym"), typed as a comma-separated list on the contact form and shown as chips on the detail page. A filter bar on the contact list narrows to contacts carrying all selected tags (AND). Tags are created on first use and removed when their last contact drops them; merging contacts keeps the union of their tags. No new dependency.
 
-- ****Favourite / pinned contacts (CL-0039).** Star a contact to pin it to the top of the list.** (CL-0039)
+- **Favourite / pinned contacts (CL-0039).** Star a contact to pin it to the top of the list. (CL-0039)
   Star the people you contact most and they pin to the top of the contact list (favourites first, then your chosen sort). A star toggle sits on each list row and on the contact page. Favourites are stored locally and never synced to Google.
 
-- ****Honest “Last edited” timestamp.** A per-contact last-edit time that only moves when you edit a contact (never when a Google sync refreshes it), shown on the contact page and as a hint in the list; the footer shows the last Google sync time on every page.** (CL-0033)
+- **Honest “Last edited” timestamp.** A per-contact last-edit time that only moves when you edit a contact (never when a Google sync refreshes it), shown on the contact page and as a hint in the list; the footer shows the last Google sync time on every page. (CL-0033)
 
-- ****Two-way Google sync (CL-0033).** Google Sync now also pushes your changes back: local edits to synced contacts, and brand-new local contacts become new Google contacts. Conflicts (both sides changed since the last sync) resolve by newest edit, with a fresh-etag safety check; multi-valued emails/phones on Google are preserved. Deletions are not pushed. Requires the read-write `contacts` scope — a previously-connected read-only account is detected and prompted to reconnect.** (CL-0033)
+- **Two-way Google sync (CL-0033).** Google Sync now also pushes your changes back: local edits to synced contacts, and brand-new local contacts become new Google contacts. Conflicts (both sides changed since the last sync) resolve by newest edit, with a fresh-etag safety check; multi-valued emails/phones on Google are preserved. Deletions are not pushed. Requires the read-write `contacts` scope — a previously-connected read-only account is detected and prompted to reconnect. (CL-0033)
 
-- ****Upcoming Birthdays view** — a new page listing contacts whose birthday falls within the next N days (default 30, `?days=` to widen), month-aware with leap-day handling and the age they'll turn.** (CL-0038)
+- **Upcoming Birthdays view** — a new page listing contacts whose birthday falls within the next N days (default 30, `?days=` to widen), month-aware with leap-day handling and the age they'll turn. (CL-0038)
 
 - **Contact photos/avatars (CL-0026)**
   Contacts can now have a real photo instead of the coloured initial. Photos are pulled from Google on sync (real photos only, not the grey placeholder) and can be uploaded by hand on the Add/Edit page. They're stored privately on your machine and served by the app itself, so the strict security policy is unchanged and photos work offline. Uploads are checked to be genuine JPEG/PNG/GIF/WebP images under 4 MB.
@@ -767,7 +771,7 @@ self-contained one-file downloads for Linux, Windows, and macOS.
   this change get a thumbnail generated lazily on first view. Adds Pillow as a
   runtime dependency (the no-C-extension rule was lifted for this; DESIGN.md §3).
 
-- ****Contact photos are now browser-cacheable** — the avatar route sends a one-day `Cache-Control` max-age (ETag/Last-Modified still allow revalidation), so list pages no longer re-download every photo on each navigation.** (CL-0034)
+- **Contact photos are now browser-cacheable** — the avatar route sends a one-day `Cache-Control` max-age (ETag/Last-Modified still allow revalidation), so list pages no longer re-download every photo on each navigation. (CL-0034)
 
 - **Cache the nav-badge contact count per request; the unfiltered contact-list page no longer runs a second `COUNT(*)`.** (CL-0031)
 

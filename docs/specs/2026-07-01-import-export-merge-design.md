@@ -1,6 +1,6 @@
 # Import / Export / Merge — Design (CL-0022, CL-0023, CL-0024)
 
-Status: Draft (in cold-eyes review)
+Status: Implemented, released in 1.0.0.
 Date: 2026-07-01
 Extends DESIGN.md §9 (routes), §13 (version plan), §14 (file budget). The
 DESIGN.md §13 (v1.1 row) and §14 (budget) edits land in the same change-set as

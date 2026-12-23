@@ -1,11 +1,6 @@
 # System-tray icon with Open / Restart / Quit (CL-0052)
 
-**Status:** REVIEWED — design approved by the user (2026-07-12); §4 (Linux backend)
-and §6 (AppImage bundling) finalised from a completed deep-research pass (run
-`wf_0fe49d44-bb6`, 24 confirmed claims / 21 sources; cited inline and in §11).
-**Cold-eyes converged** (2026-07-12) after 7 cold loops to polish-only — verdict
-"implementable as-is"; all substantive findings verified against source and fixed.
-Awaiting user sign-off, then implementation. Not yet implemented.
+**Status:** Implemented, released in 1.1.0.
 
 <details><summary>Cold-eyes loop log</summary>
 
@@ -155,7 +150,7 @@ AppKit), so:
   such handle). **`threaded=True` is required, not optional:** today's
   `app.run(...)` runs threaded (Flask sets `threaded` default `True`), but
   `make_server` defaults `threaded=False` — omitting it would silently serialize
-  every request (page + its static assets + the `_open_when_ready` poll) onto one
+  every request (page + its static assets) onto one
   worker, a concurrency regression. This preserves current behaviour exactly. **Thread-lifecycle contract:** the thread is non-daemon so the
   process cannot exit while it is still serving; `server.shutdown()` makes
   `serve_forever()` return, after which the thread ends and we `join()` it — this
@@ -163,8 +158,8 @@ AppKit), so:
   **headless fallback** (§7) there is no tray on the main thread, so the main
   thread simply `join()`s this server thread and the process lives exactly as long
   as the server does.
-- Open the browser when the socket is ready (existing `_open_when_ready` logic,
-  unchanged).
+- When the page opens in a browser is set by
+  [tray delivery and page opening](2026-08-06-tray-delivery-and-page-opening.md).
 - Run the tray icon loop on the **main thread** (in `tray.py`, see §10). On Linux,
   set `os.environ.setdefault('PYSTRAY_BACKEND', 'appindicator')` **before**
   importing pystray — this is the backend-forcing mechanism whose rationale §4.2
@@ -172,19 +167,10 @@ AppKit), so:
   override). **Load-order:** pystray is imported by `tray.py`, and its backend is
   chosen at import time, so `launcher.py` must set the env var **before**
   `import tray` (or `tray.py` must `import pystray` lazily inside `run_tray`).
-- **`run.sh`** is changed from `exec … python app.py` to `exec … python
-  launcher.py` so the from-source path gets the same tray + startup logic. Because
-  `launcher.py` now owns browser-open (`_open_when_ready`), the standalone
-  `xdg-open` line currently in `run.sh` is **removed** in the same
-  change — otherwise `./run.sh` would open the browser twice. **Stale-venv fix:**
-  `run.sh` today pip-installs `requirements.txt` **only when the venv is first
-  created** (the venv-creation block in `run.sh`); an existing from-source user who pulls this update
-  would launch a venv with no `pystray` and silently get headless (§7). So the
-  run.sh change also moves the `pip install -r requirements.txt` to run on the
-  first launch of each day and after any change to `requirements.txt` (CL-0222;
-  idempotent — ~1–3 s while pip re-resolves, no rebuild), so the from-source tray promise (§2.3) actually holds after an
-  upgrade — not only on a fresh venv. (This is the `run.sh` launch path, not the
-  DESIGN.md §7.1 `python app.py` cold-start target, so that budget is untouched.)
+- **`run.sh`** ends in `exec … python launcher.py`, so the from-source path gets
+  the same tray and startup logic. It opens no browser itself. It installs
+  `requirements.txt` on the first launch of each day and after any change to that
+  file (CL-0222), so an existing venv gets the tray dependency (§2.3).
 - The **already-running second-launch** check (`_port_is_serving` → open browser
   → exit) is unchanged: the tray belongs to the first instance only; a second
   launch never creates a second icon.
@@ -196,18 +182,18 @@ try/except at the call site:
 
 ```python
 # tray.py
-def run_tray(server, port: int) -> None:
+def run_tray(server, port: int, stopper: TrayStopper) -> None:
     """Build the icon from packaging/icon.png (§6.2) and run the pystray event
-    loop ON THE CALLING (main) thread — blocks until Quit. Wires the three menu
+    loop ON THE CALLING (main) thread. Wires the three menu
     actions (Open/Restart/Quit) as below. Raises on any tray-init failure so the
-    caller can fall back to headless; never returns until the user Quits."""
+    caller can fall back to headless; blocks until Quit or stopper.stop()."""
 ```
 
 `launcher.main()` calls it as: build the server handle + start its thread, then
-`try: run_tray(server, port)` / `except Exception: <log INFO + join server thread>`
-(§7). `run_tray` needs only the stoppable `server` handle (for Quit's
-`shutdown()`/`join()`) and the `port` (for Open's URL); Restart goes through
-`server_control` and needs neither. Keeping the surface this small is what lets
+`try: run_tray(server, port, stopper)` / `except Exception: <log INFO + join server thread>`
+(§7). `run_tray` takes the stoppable `server` handle (for Quit's
+`shutdown()`), the `port` (for Open's URL) and the `stopper`, which takes the icon
+down when the server stops (CL-0108). Restart goes through `server_control`. Keeping the surface this small is what lets
 INV-3 (tray failure ⇒ headless) be a single except-clause.
 
 ### Menu action semantics

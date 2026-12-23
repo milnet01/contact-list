@@ -1,14 +1,6 @@
 # Standalone one-file launchers for Linux / Windows / macOS (CL-0049)
 
-**Status:** Signed off (2026-07-10) — passed `/cold-eyes` to polish-convergence
-(6 loops, 2 independent cold reviewers per loop). Loops 1–3 cleared
-accuracy/consistency/completeness findings; loop 4 caught a self-introduced
-`create_app()`-outside-`try` regression (fixed, did not resurface); loop 5 caught
-a factual error 3 prior passes missed — the CHANGELOG already carries a `[1.0.0]`
-section, so §1/§8 were corrected; loop 6 returned **zero CRITICAL/HIGH**, with only
-polish left (stale "untracked" labels after the icon masters were committed, plus
-wording precision). No structural/mechanical/architectural findings remain. Pending
-user review before the implementation plan.
+**Status:** Implemented, released in 1.0.0.
 
 ## 1. Problem & overview
 

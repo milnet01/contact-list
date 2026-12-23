@@ -1,13 +1,6 @@
 # Server restart / shutdown control (CL-0046)
 
-**Status:** Signed off (2026-07-05) — passed `/cold-eyes` to polish-convergence
-(5 loops, 2 independent cold reviewers per loop). The CRITICAL (inline-`confirm`
-blocked by CSP → `data-confirm`) and HIGH (daemon thread vs the DESIGN.md §7.2
-"no background threads" rule → documented carve-out) were fixed at loops 1–2 and
-did not resurface; loops 3–5 surfaced only
-accuracy/precision polish (all fixed), incl. grounding the restart-window in a
-**measured ~150 ms cold start**. No structural/mechanical/architectural findings
-remained.
+**Status:** Implemented, released in 1.0.0.
 
 **Post-sign-off correction (2026-07-05):** implementation smoke-testing (real
 server on port 5099) found the signed-off restart mechanism — in-place
@@ -267,10 +260,8 @@ all** (scripts fall back to `default-src 'self'`, and inline handlers are never
 silently never fire. The existing `static/app.js` `[data-confirm]` handler (used by
 `sync.html`'s Disconnect button and `contact_detail.html`'s Delete button) intercepts the button **click**,
 `preventDefault()`s it, shows the modal (markup already in `base.html`:
-`#confirm-modal`), and on confirm calls `form.submit()`. Because programmatic
-`form.submit()` does **not** include the clicked button's `name`/`value`, the
-`action` value is carried in a **hidden input**, not on the button. Mirror that
-exactly:
+`#confirm-modal`), and on confirm submits the form. The `action` value
+is carried in a **hidden input**, not on the button. Mirror that exactly:
 
 ```html
 <fieldset class="settings-form">

@@ -1,14 +1,8 @@
 # Two-Way Google Sync — Design (CL-0033)
 
-Status: **Implemented (v2.0).** Passed `/cold-eyes` — 4 loops, 16 independent cold
-reviews, zero Critical throughout; findings decayed from real contract bugs
-(loop 1: scope-detection tautology, under-specified dirty-defer) → design gaps
-(loop 2: dishonest backfill, NULL-prev_sync edge, multi-value ambiguity) →
-correctness details (loop 3: last_synced_at gating, RFC3339 parsing) → wording
-consistency (loop 4). Implemented test-first in 4 commits; 31 tests added, full
-suite 276 green. One external-API assumption (People `get` returns a CONTACT-source
-`updateTime` when `metadata` is requested) is confirmed at runtime with a safe
-Google-wins fallback.
+Status: Implemented, released in 1.0.0. One external-API assumption (People `get`
+returns a CONTACT-source `updateTime` when `metadata` is requested) is confirmed
+at runtime with a safe Google-wins fallback.
 Date: 2026-07-02
 Target release: **v2.0** (DESIGN.md §13 already lists v2.0 as "Bidirectional
 Google sync").
@@ -821,9 +815,10 @@ The `/sync` route (`start_sync`) reads the result by **attribute access**
 (`result.pulled`, `result.error`, …) — a plain `@dataclass` is **not**
 tuple-unpackable, so the current `count, error = sync_contacts(...)` becomes
 `result = sync_contacts(...)` then attribute reads. It flashes a one-line summary
-("Synced: 12 imported, 3 created on Google, 2 updated, 1 conflict kept your
-version.") and the page can list the skipped/conflict contacts by name for
-transparency. The Sync page's messages stay until dismissed; other pages' fade
+of the counts ("Sync complete: 12 imported from Google, 3 created on Google, 2
+updated."). The only contacts it names are those in `no_time_google` (§7); it
+does not list skipped or conflicting contacts.
+The Sync page's messages stay until dismissed; other pages' fade
 after a few seconds (CL-0319). This replaces the current bare "N synced" message. Tests that call
 `sync_contacts` must be updated for the new return type in the same commit (§13).
 
@@ -949,7 +944,7 @@ No new route (no path added or removed), but two existing handlers change:
   gains one line). `sync.html` must branch on `needs_reconsent` **before** the
   plain `is_authenticated` check, or a legacy-token user sees the ordinary
   "authorise" prompt with no signal that a new permission is needed. The template
-  also gains a Reconnect button (§3) and the post-sync summary list (§8).
+  also gains a Reconnect button (§3).
 
 `POST /sync/authorize` and `POST /sync/disconnect` are unchanged.
 
@@ -961,10 +956,10 @@ No new route (no path added or removed), but two existing handlers change:
 | `google_auth.py` | `SCOPES` → `contacts` | ~1 |
 | `google_sync.py` | scope const; file-scope re-consent probe in `_load_credentials` + `needs_reconsent(config)` helper + `is_authenticated` (§3); Step-0 snapshot (`dirty_google_ids`); `skip_google_ids` param on `_upsert_person`; push phase (`_push_local_changes`, `_person_body_for_push`, `_apply_google_to_local` reuse); `SyncResult` | ~190 |
 | `models.py` | `_mark_edited` (called by `create_contact`/`_write_contact`/`import_contact` per §4); `get_edited_at`; dirty-linked + local-only id-set helpers; `edited_at` scalar-subquery column in `_build_contact_query` | ~40 |
-| `routes/sync.py` | unpack `SyncResult`; flash summary; pass `needs_reconsent` + skipped/conflict lists to template | ~15 |
+| `routes/sync.py` | unpack `SyncResult`; flash summary; pass `needs_reconsent` to template | ~15 |
 | `routes/contacts.py` | detail route passes `edited_at` (via `get_edited_at`) to the template | ~3 |
 | `app.py` | inject `last_synced` in `_inject_globals` (footer, §8.3), `try/except`→None like `contact_count()` | ~6 |
-| `templates/sync.html` | re-consent notice; post-sync summary + skipped/conflict list | ~25 |
+| `templates/sync.html` | re-consent notice | ~25 |
 | `templates/contact_detail.html` | honest `Last edited` line replacing `Updated` (§8.2) | ~4 |
 | `templates/contacts.html` | muted per-row `edited …` hint (§8.4) | ~4 |
 | `templates/base.html` | footer `Last synced …` (§8.3) | ~2 |

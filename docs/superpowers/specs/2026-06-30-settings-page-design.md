@@ -1,7 +1,7 @@
 # Settings Page & User Preferences — Design
 
 **Date:** 2026-06-30
-**Status:** Draft (pending cold-eyes + user review)
+**Status:** Implemented, released in 1.0.0.
 **Roadmap items:** CL-0001, CL-0002, CL-0003, CL-0004, CL-0005, CL-0006, CL-0007
 (folds in CL-0016 — shared phone helper)
 

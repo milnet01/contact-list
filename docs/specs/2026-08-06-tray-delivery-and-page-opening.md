@@ -1,9 +1,6 @@
 # Deliver the tray icon everywhere, and stop opening the page by itself (CL-0057, CL-0060)
 
-**Status:** accepted (2026-08-06) — `/cold-eyes` converged by cap after 3 loops,
-2 independent cold lanes per loop, 60 findings verified and 60 closed (59 fixed,
-1 escalated to the user as a design decision and answered: decision 6). No verified
-finding remains. Ready to implement.
+**Status:** Implemented, released in 1.2.0.
 **Kind:** fix.
 **Source:** ROADMAP CL-0057 (in-session finding, root cause corrected by the user
 2026-08-06) and CL-0060 (user decision, 2026-08-06).
@@ -211,12 +208,8 @@ spellings resolve.) `gi` is still borrowed — it is not in `requirements.txt`, 
 `pip install -r requirements.txt` completed in 0.68 s as a no-op, preserving
 `run.sh`'s per-launch budget.
 
-**The known limit, stated rather than papered over.** `--ignore-installed` runs
-only at venv creation, so a dependency **added to `requirements.txt` later** is
-resolved by the ordinary per-launch `pip install`, which will borrow a
-distro-supplied copy if one already satisfies it. The remedy is
-`rm -rf venv && ./run.sh`, and INV-2's *breaks when* clause carries the case. Doing
-it per-launch instead was rejected in §8 on cost.
+**A dependency added to `requirements.txt` later** is installed into the venv with
+`--ignore-installed` by `run.sh`'s package sync (CL-0078).
 
 **Nothing in §4.1 reaches CI.** `local-ci.sh` builds its own per-Python environments
 under `.ci-venvs/`, explicitly "separate from the project's `./venv` used to run the
@@ -465,9 +458,7 @@ fatal, and only at build time.
   *Breaks when:* the venv is created without `--ignore-installed` on a distro whose
   system Python already satisfies a dependency — Flask and Pillow are named
   directly in `requirements.txt`, Jinja2 and Werkzeug arrive transitively, and all
-  four are satisfied by the system Python on this machine today. **Also breaks for
-  any dependency added to `requirements.txt` after the venv was built** — see §4.2,
-  which owns that limit and its remedy.
+  four are satisfied by the system Python on this machine today.
 
 - **INV-3** — `run.sh` rebuilds a venv that is unusable for either reason — its
   `pyvenv.cfg` lacks `include-system-site-packages = true`, or its base interpreter
@@ -667,8 +658,7 @@ Baseline before this change: `400 tests collected` (`pytest tests/ -q --collect-
   INV-2 for free — but it is non-idiomatic, ABI-couples the venv to the exact system
   Python build, and diverges from what `release.yml` already does. Matching CI's
   mechanism is worth more than the elegance.
-- **`--ignore-installed` on every launch** rather than at creation. It would close
-  §4.2's later-added-dependency hole outright, but it reinstalls the full dependency
+- **`--ignore-installed` on every launch** rather than at creation. It reinstalls the full dependency
   tree on every single launch, defeating the idempotent per-launch sync `run.sh` is
   built around (measured: 0.68 s as a no-op today). Rejected on cost.
 - **Suppress the auto-open only under an external manager.** This was CL-0060's

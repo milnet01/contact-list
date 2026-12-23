@@ -1,13 +1,6 @@
 # Page Construction Standard (CL-0047)
 
-**Status:** Signed off (2026-07-05) — passed `/cold-eyes` to convergence (6 loops,
-2 independent cold reviewers per loop). Loops 1–5 caught and fixed real defects
-that would have shipped broken UI: a tab `<button>` submitting the settings form,
-the `page_header` macro escaping its action markup, the `.detail-header` JS
-coupling, the floated-legend clear failing on an inline `<small>`, the control
-selector stretching the photo checkbox/file input, and the print/specificity
-issues. Loop 6 returned **zero CRITICAL/HIGH/MEDIUM** from both reviewers — only
-LOW/INFO polish (all applied) — i.e. polish-convergence.
+**Status:** Implemented, released in 1.0.0.
 
 ## 1. Goal
 
@@ -155,14 +148,6 @@ form fieldset becomes a card with **no per-form class**:
   `display:block` that `<small>` would ride up into the legend row. The other
   first-children (`.form-group` / `#custom-fields` divs) are already block, so
   `display:block` is a harmless no-op for them.
-- **`.card-title`** (new rule): for `.card` sections that want the same header, a
-  `<h2 class="card-title">` styled to match the `legend`'s **visual** treatment —
-  `border-bottom:1px solid var(--border-light); margin:0 0 1.25rem; padding:0 0
-  .65rem; font-size:1rem; font-weight:700; letter-spacing:-0.01em` — but **without**
-  the legend's `float:left; width:100%` (an `<h2>` is already a full-width block, so
-  it needs no float, and the `fieldset > legend + *` clear does not apply inside a
-  `.card`; floating it would leave the card body riding up beside it). Optional;
-  most `.card`s have no title today and stay as-is.
 - Delete **only** the now-redundant `.settings-form`-scoped rules by name —
   `.settings-form fieldset`, `.settings-form legend`, `.settings-form label`,
   `.settings-form fieldset label:last-child`, `.settings-form select /
@@ -199,7 +184,7 @@ One convention across `contact_form`, `settings`, and any future form.
   top margin must not leak onto the list-chrome filter toolbar select on
   `contacts.html` (`<select name="type">`, §5.3(d), unchanged); (2) `contact_form`'s
   Photo `.form-group` contains a `remove_photo` **checkbox**
-  and a `photo` **file** input (`:82`) — the base rule deliberately excludes those
+  and a `photo` **file** input — the base rule deliberately excludes those
   types, and a bare `.form-group input` would stretch them to a full-width 26rem
   block (a detached, oversized checkbox). Move the declarations from the
   `.settings-form select/input[number]` rule to this scoped rule.
@@ -314,13 +299,9 @@ full attribute set in §7.1):
 
 ### 7.3 Behavior — handler in `static/app.js`
 
-A **dedicated IIFE** (its own `(function(){…})()`). This is **required**, not
-stylistic: `app.js` is currently a single IIFE whose custom-fields
-guard `return;`s when `#custom-fields` is absent — which exits the
-**entire** IIFE, so on Settings a tab handler appended to it would never run. (That
-early return also strands the existing back-to-top / `--header-h` code on every
-page without the contact form — a pre-existing bug tracked separately as CL-0048;
-this standard only requires the new tab handler to stand alone.)
+Its **own `startFeature` block**. This is **required**, not stylistic: the
+custom-fields block `return`s early on a page without `#custom-fields`, so a tab
+handler inside it would never run on Settings.
 
 - **On load:** find each `.tabs`; add the `js-tabs` class (reveals the tab bar,
   §7.4); add `hidden` to every `.tab-panel` except the one whose tab has
@@ -390,7 +371,7 @@ test asserts the old strings (verified), so the suite stays green.
 | `contacts.html` | Add `{% call page_header('Contacts') %}<a class="btn" href="{{ url_for('contacts.new_contact') }}">+ New</a>{% endcall %}` (today it has **no** `<h1>`); `.list-controls` / `.toolbar` / `.bulk-bar` unchanged (list chrome). |
 | `sync.html` | `page_header('Google Sync')`; already `.card` — no structural change. |
 | `import.html` | `page_header('Import')`; already `.card` stages — no structural change. |
-| `merge.html` | `page_header('Merge Contacts')`; already `.card` — no structural change. |
+| `merge.html` | `page_header('Merge Contacts')`; already `.card`; its action row becomes `.form-actions` (§6). |
 | `duplicates.html` | `page_header('Duplicates')`; already `.card` — no structural change. |
 | `birthdays.html` | `page_header('Upcoming Birthdays')`; already `.card` — no structural change. |
 | `error.html` | Out of scope — `.empty-state`, no title row. |
@@ -403,7 +384,7 @@ test asserts the old strings (verified), so the suite stays green.
   the full suite after each template change.
 - **Client-JS couplings to preserve (not caught by server-side tests):**
   `.detail-header h1` (`app.js`'s recently-viewed code) — keep the class (§3.1);
-  the `#custom-fields`/`#add-field` block — the tab handler must be a separate IIFE
+  the `#custom-fields`/`#add-field` block — the tab handler must be a separate block
   (§7.3).
 - **Settings tabs test:** GET `/settings` still contains every section's controls
   (theme select, timezone, `per_page`, and the restart/shutdown hidden-input
@@ -447,10 +428,7 @@ test asserts the old strings (verified), so the suite stays green.
   sub-controls, and list-chrome filter/search toolbars).
 - **INV-3** Form `<fieldset>` sections and `<div class="card">` sections render
   visually identically — same surface, border, radius, **padding (1.5rem)**,
-  **bottom margin (1rem)**, and shadow — on screen **and in print**. Header
-  treatment matches **when a header is present**: a `<legend>` and a
-  `<h2 class="card-title">` share one declaration set; a plain `.card` with no
-  title simply has no header.
+  **bottom margin (1rem)**, and shadow — on screen **and in print**.
 - **INV-4** Tabs degrade to all-panels-visible with JS disabled (panels authored
   without `hidden`); no content is reachable **only** through a tab click.
 - **INV-5** No inline JavaScript is introduced (tabs handler lives in
