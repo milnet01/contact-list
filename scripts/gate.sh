@@ -18,6 +18,9 @@ step() {  # step "<label>" <command...>
         echo "--- $label: FAIL"
         failures=$((failures + 1))
     fi
+    # Tells the machine's job queue, where there is one, that a step is done.
+    # A step added here is also added to the total in local-ci.sh.
+    command -v quiet-machine >/dev/null 2>&1 && quiet-machine tasks +1
     echo
 }
 

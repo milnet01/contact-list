@@ -77,6 +77,12 @@ resolve_python() {  # resolve_python <version> -> prints an interpreter path, or
     return 1
 }
 
+# Progress for the machine's job queue, where there is one ("5 of 12 tasks
+# completed"). Nothing happens on a machine without the tool.
+report_tasks() {  # report_tasks <total>|+1
+    if command -v quiet-machine >/dev/null 2>&1; then quiet-machine tasks "$1"; fi
+}
+
 run_step() {  # run_step "<label>" <command...>
     local label="$1"; shift
     echo "=== $label ==="
@@ -135,6 +141,7 @@ run_leg() {  # run_leg <version> <interpreter>
         return 1
     fi
     printf '%s' "$want" > "$stamp"
+    report_tasks +1
 
     run_step "[$ver] Checks (scripts/gate.sh python)" env PATH="$venv/bin:$PATH" \
         MYPY_CACHE_DIR="$cache/mypy" RUFF_CACHE_DIR="$cache/ruff" \
@@ -142,6 +149,12 @@ run_leg() {  # run_leg <version> <interpreter>
         scripts/gate.sh python
     return "$failures"
 }
+
+# Per Python: the install, then the four checks of scripts/gate.sh, which report
+# themselves. Then the JavaScript install and its one check.
+# shellcheck disable=SC2086  # one word per version
+set -- $CI_PYTHONS
+report_tasks $(($# * 5 + 2))
 
 mkdir -p "$VENV_ROOT"
 pids=""
@@ -186,6 +199,7 @@ done
 # skip, for the same reason a missing matrix Python is.
 if command -v npm >/dev/null 2>&1; then
     if npm ci --silent --no-audit --no-fund; then
+        report_tasks +1
         run_step "Checks (scripts/gate.sh js)" scripts/gate.sh js
     else
         echo "!!! ERROR: npm ci failed -- the JavaScript lint did NOT run."

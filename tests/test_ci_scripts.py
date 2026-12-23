@@ -89,6 +89,22 @@ def test_an_inherited_pytest_addopts_does_not_reach_the_tests(repo):
     assert 'Recorded a full pass' in done.stdout
 
 
+def test_the_task_count_matches_the_tasks_finished(repo):
+    """quiet-machine shows how far a run is: the total given first must equal
+    the steps that then report, so a step added to gate.sh changes both."""
+    (repo.path / 'scripts/gate.sh').write_text((ROOT / 'scripts/gate.sh').read_text())
+    tools = repo.path.parent / 'tools'
+    for name in ('ruff', 'mypy', 'djlint', 'pytest', 'npx'):
+        _script(tools / name, 'exit 0')
+    _script(tools / 'quiet-machine', 'echo "$*" >> "$HOME/tasks"')
+    repo.commit()
+    done = repo.run('./local-ci.sh')
+    assert done.returncode == 0, done.stdout + done.stderr
+    first, *rest = (repo.path.parent / 'home/tasks').read_text().splitlines()
+    assert set(rest) == {'tasks +1'}
+    assert first == f'tasks {len(rest)}'
+
+
 @pytest.mark.parametrize('new_name', ['docs/code.md', 'code.md'])
 def test_code_renamed_to_a_document_still_runs_the_checks(repo, new_name):
     """CL-0183: with rename detection git lists only the new name."""
