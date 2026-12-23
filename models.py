@@ -407,7 +407,7 @@ def export_contacts_with_fields(
         'cf.field_name, cf.field_value, ' + _TAGS_COLUMN +
         ' FROM contacts c LEFT JOIN custom_fields cf ON cf.contact_id = c.id '
         'WHERE c.id IN (SELECT id FROM (' + matching + ')) ' + only +
-        'ORDER BY c.name COLLATE NOCASE, c.id, cf.field_name COLLATE NOCASE', params,
+        'ORDER BY c.name COLLATE NOCASE, c.id, cf.id', params,
     )
     for _, group in itertools.groupby(rows, key=operator.itemgetter('id')):
         contact_rows = list(group)  # one contact's rows, not the table
@@ -568,8 +568,10 @@ def existing_contacts(db: sqlite3.Connection, contact_ids: Sequence[int]) -> lis
 
 
 def get_custom_fields(db: sqlite3.Connection, contact_id: int) -> list[sqlite3.Row]:
+    """A contact's custom fields in the order the user gave them: each save writes
+    them again in form order (CL-0334)."""
     return db.execute(
-        'SELECT * FROM custom_fields WHERE contact_id = ? ORDER BY field_name COLLATE NOCASE',
+        'SELECT * FROM custom_fields WHERE contact_id = ? ORDER BY id',
         [contact_id],
     ).fetchall()
 
@@ -1864,6 +1866,11 @@ def merge_contacts(
             fields.get('email'), fields.get('phone'), fields.get('notes'),
             custom_fields, tags, merged_ids=losers,
         )
+        # The merged contact is a favourite if any of them was (CL-0336).
+        db.execute(
+            'INSERT OR IGNORE INTO contact_favourites (contact_id) '
+            f'SELECT ? FROM contact_favourites WHERE contact_id IN ({placeholders}) LIMIT 1',
+            [survivor_id, *ids])
         # After _write_contact, which lets the survivor take a long value a loser holds.
         trash_contacts(db, losers, 'merged')
         # The survivor's tag write GC'd before the losers were moved, so a

@@ -21,8 +21,9 @@
     keep as the main one. The oldest record is kept and updated; the others go to
     the trash, where you can restore them for 30 days. Restoring one brings that
     contact back; it does not undo the merge. Any email or phone you don't pick is
-    preserved as an extra custom field (e.g. "Phone 2"). A name, notes or
-    custom-field value you don't pick is dropped from the merged contact.
+    preserved as an extra custom field (e.g. "Phone 2"). Any other value you
+    don't pick is dropped from the merged contact. The oldest record keeps its own
+    photo, and the merged contact has a star if any of them had one.
 </p>
 
 {% if google_losers %}

@@ -232,7 +232,7 @@ maintained.
   connection after the last chunk.
 - **Export must load each contact's custom fields in ONE query**, a `LEFT JOIN`
   of `custom_fields` onto `contacts` ordered by `name COLLATE NOCASE`, then
-  contact id, then `field_name COLLATE NOCASE` (the existing export order),
+  contact id, then the custom field's id (the order the user gave them, CL-0334),
   grouped per contact as it streams. A `get_custom_fields` call per contact is
   an N+1 and is not allowed. The CSV export's core-columns query
   (`export_contacts`) must **not** be reused for vCard, or the `X-CL` lines —
@@ -377,7 +377,11 @@ renders `merge.html`:
 The route checks the chosen core fields with `validate_core_fields` from
 `routes/contacts.py`, the contact form's own checks (CL-0079). A core or custom
 value over its length cap is accepted when one of the merged contacts already
-holds it, since Google sync stores values without the caps (CL-0159). A
+holds it, since Google sync stores values without the caps (CL-0159). So is an
+email or phone the form would refuse (CL-0335). An email or phone not chosen
+becomes the next free `Email <n>` / `Phone <n>` field, and so does one in such a
+field of a merged contact. The survivor is a favourite if any of them was
+(CL-0336). A
 `survivor_id` or `loser_id` that is not a possible id, or is repeated, refuses
 the whole request with "Invalid merge request." (CL-0161).
 `merge_contacts(db, survivor_id, loser_ids, fields, custom_fields)` in
@@ -534,3 +538,4 @@ questions the current gate asks.
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0302 amendment: tags in both formats (§2.2, §2.5, §3.1, §3.2, §10), and INV-2 now covers them. |
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0304 amendment to §1.1 and §3.1: exports follow the list filters, and one contact downloads alone. No invariant added or withdrawn. |
 | impl | 2026-12-24 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0330 and CL-0332 amendments to §2.5 and §3.1: rows of one file never match each other, the closest of several matches wins, and `Tags` is the last CSV column. No invariant added or withdrawn. |
+| impl | 2026-12-24 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0334, CL-0335 and CL-0336 amendments to §3.1 and §4.3: custom fields keep the user's order, and a merge keeps every numbered email and phone and the star. No invariant added or withdrawn. |

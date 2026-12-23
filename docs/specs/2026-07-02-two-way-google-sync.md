@@ -622,7 +622,10 @@ contact's other emails on Google**. To prevent that, the update path does
   the app didn't add.
 - **`names` / `biographies` / `birthdays` / `addresses` / `organizations`:**
   single-valued in this app's model and in normal use; replace index 0 in place and
-  preserve any additional entries the same way.
+  preserve any additional entries the same way. Google refuses an update with
+  more than one name, birthday or biography, so the entries that come from the
+  person's own Google profile (`metadata.source.type` other than `CONTACT`) are
+  left out of these three (CL-0333). Google ignores such entries in other fields.
 
 ### 6.1 Clearing a managed field (CL-0064)
 
@@ -1159,3 +1162,4 @@ older logs use.
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0301 amendment to §5 Step 2: connecting to Google no longer clears `creates_sent`, as that spec's §4.6 settled. No invariant added or withdrawn. |
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0300 amendment to §2, §4, §5 Step 1, §8.1 and §13: a contact deleted here or on Google goes to the trash, and one the user deleted is not added back while it is there. INV-4 and INV-9 stand. |
 | impl | 2026-12-24 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0326, CL-0327 and CL-0328 amendments to §4, §5 Step 0, §6, §6.1, §7 and INV-8: a birthday Google cannot hold stays here, edits without a baseline are kept, and only a value the user replaced here is cleared on Google. INV-8 narrowed; no invariant added or withdrawn. |
+| impl | 2026-12-24 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0333 amendment to §6: a name, birthday or biography from the person's Google profile is not sent back. No invariant added or withdrawn. |

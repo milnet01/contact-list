@@ -679,6 +679,18 @@ def _contact_update_time(person: dict) -> datetime.datetime | None:
     return None
 
 
+def _live_entries(person: dict, field_name: str) -> list[dict]:
+    """The entries of Google's live copy that an update starts from. The copy also
+    lists what the person's own Google profile says. An update may hold only one
+    name, birthday and note, and Google refuses it when the profile's come too, so
+    those are left out (CL-0333). In the other fields Google ignores them."""
+    entries = person.get(field_name) or []
+    if field_name not in ('names', 'birthdays', 'biographies'):
+        return entries
+    return [e for e in entries
+            if e.get('metadata', {}).get('source', {}).get('type', 'CONTACT') == 'CONTACT']
+
+
 def _merge_primary(existing: list | None, value: str | dict, key: str) -> list:
     """Set the value of the FIRST entry (index 0) in place, preserving its other
     keys and every later entry — the multi-value-preservation guard (INV-2). If
@@ -731,7 +743,7 @@ def _cleared_here(
 
     cleared = set()
     for column, value in models.get_replaced_values(db, contact_id):
-        entries = person.get(_CLEARABLE[column])
+        entries = _live_entries(person, _CLEARABLE[column])
         if entries and same(column, entries[0].get('value') or '', value):
             cleared.add(column)
     return cleared
@@ -770,7 +782,7 @@ def _person_body_for_push(
     # empty case cannot arise and an empty local name would mean a bug, not a
     # user clear (§6.1).
     if contact['name']:
-        body['names'] = _merge_primary(existing.get('names'), contact['name'],
+        body['names'] = _merge_primary(_live_entries(existing, 'names'), contact['name'],
                                        'unstructuredName')
         fields.append('names')
 
@@ -779,7 +791,7 @@ def _person_body_for_push(
     # is what let Google keep the old value and put it back (CL-0064).
     for column, field_name in _CLEARABLE.items():
         entries = _clearable_entries(
-            existing.get(field_name), contact[column], 'value', column in cleared)
+            _live_entries(existing, field_name), contact[column], 'value', column in cleared)
         if entries is not None:
             body[field_name] = entries
             fields.append(field_name)
@@ -790,7 +802,7 @@ def _person_body_for_push(
         # Via _merge_primary like every managed field, so a second birthday
         # entry, or a `text` field beside the date on entry 0, survives (INV-2).
         body['birthdays'] = _merge_primary(
-            existing.get('birthdays'), date, 'date')
+            _live_entries(existing, 'birthdays'), date, 'date')
         fields.append('birthdays')
     if cf.get('address'):
         body['addresses'] = _merge_primary(
@@ -1528,7 +1540,7 @@ def _upsert_person(
                WHERE id=?""",
             [contact_type, name, email, phone, notes, etag, contact_id],
         )
-        _drop_google_fields(db, contact_id, {field for field, _value in cf})
+        cf = _update_google_fields(db, contact_id, dict(cf))
         models.forget_replaced_values(db, contact_id)
     elif google_id in not_added:
         return None
@@ -1580,16 +1592,23 @@ def _google_fields(person: dict, org_name: str) -> list[tuple[str, str]]:
     return cf
 
 
-def _drop_google_fields(db: sqlite3.Connection, contact_id: int, replaced: set[str]) -> None:
-    """Remove the fields Google holds, before its values go in. A birthday that
-    could never be sent, such as "5 May 1980", stays unless Google has one: its
-    absence there says nothing about what the user did (CL-0326)."""
+def _update_google_fields(
+    db: sqlite3.Connection, contact_id: int, google: dict[str, str]
+) -> list[tuple[str, str]]:
+    """Give the contact's standard fields Google's values, each in its place, and
+    remove those Google no longer has. Returns the ones still to add. A birthday
+    that could never be sent, such as "5 May 1980", stays unless Google has one:
+    its absence there says nothing about what the user did (CL-0326)."""
     for row in db.execute(
             'SELECT id, LOWER(field_name) AS field, field_value FROM custom_fields '
             'WHERE contact_id = ?', [contact_id]).fetchall():
         if row['field'] not in models.STANDARD_CUSTOM_FIELDS:
             continue
-        if (row['field'] == 'birthday' and 'birthday' not in replaced
-                and _birthday_to_google_date(row['field_value']) is None):
-            continue
-        db.execute('DELETE FROM custom_fields WHERE id = ?', [row['id']])
+        value = google.pop(row['field'], None)
+        if value is not None:
+            db.execute('UPDATE custom_fields SET field_value = ? WHERE id = ?',
+                       [value, row['id']])
+        elif (row['field'] != 'birthday'
+                or _birthday_to_google_date(row['field_value']) is not None):
+            db.execute('DELETE FROM custom_fields WHERE id = ?', [row['id']])
+    return list(google.items())

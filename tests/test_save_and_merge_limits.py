@@ -4,6 +4,7 @@ message or works; it never gives an error page and never drops data silently."""
 from __future__ import annotations
 
 import html
+from typing import ClassVar
 
 import pytest
 
@@ -189,6 +190,86 @@ class TestMergeLongValues:
                 db.execute('UPDATE contacts SET email = ? WHERE id = ?', [email, b])
         self._merge(client, a, b, field_email='a@x.com')
         assert _values(app, a) == {'Email 2': email}
+
+
+class TestMergeKeepsEverythingItPromises:
+    """CL-0336."""
+
+    def _pair(self, app, first: str, second: str) -> tuple[int, int]:
+        with app.app_context():
+            db = get_db()
+            return tuple(models.create_contact(
+                db, 'individual', 'Ann', phone='+27 82 000 0001',
+                custom_fields=[('Phone 2', phone), ('Nick', phone)])
+                for phone in (first, second))
+
+    def _merge(self, client, a: int, b: int) -> None:
+        _post(client, '/contacts/merge/apply', survivor_id=str(a), loser_id=[str(b)],
+              field_type='individual', field_name='Ann', field_phone='+27 82 000 0001',
+              cf_count='2', cf_name_0='Phone 2', cf_value_0='+27 82 000 0002',
+              cf_name_1='Nick', cf_value_1='+27 82 000 0002')
+
+    def test_two_different_second_phones_are_both_kept(self, app, client):
+        a, b = self._pair(app, '+27 82 000 0002', '+27 82 000 0003')
+        self._merge(client, a, b)
+        assert _values(app, a) == {'Phone 2': '+27 82 000 0002', 'Nick': '+27 82 000 0002',
+                                   'Phone 3': '+27 82 000 0003'}
+
+    def test_the_same_second_phone_is_kept_once(self, app, client):
+        a, b = self._pair(app, '+27 82 000 0002', '+27 82 000 0002')
+        self._merge(client, a, b)
+        assert _values(app, a) == {'Phone 2': '+27 82 000 0002', 'Nick': '+27 82 000 0002'}
+
+    @pytest.mark.parametrize('starred', ['neither', 'kept', 'other'])
+    def test_a_star_on_either_is_kept(self, app, client, starred):
+        a, b = self._pair(app, '1', '2')
+        with app.app_context():
+            if starred != 'neither':
+                models.set_favourite(get_db(), a if starred == 'kept' else b, True)
+        self._merge(client, a, b)
+        with app.app_context():
+            assert models.is_favourite(get_db(), a) == (starred != 'neither')
+
+
+class TestValuesTheFormWouldRefuse:
+    """CL-0335: Google may hold one, and it blocked every edit of the contact."""
+
+    HELD: ClassVar = {'phone': '*111#', 'email': 'ann at home'}
+
+    def _held(self, app) -> int:
+        cid = _contact(app)
+        with app.app_context():
+            db = get_db()
+            with db:
+                db.execute('UPDATE contacts SET phone = :phone, email = :email WHERE id = :id',
+                           {**self.HELD, 'id': cid})
+        return cid
+
+    def _core(self, app, cid: int) -> dict:
+        with app.app_context():
+            row = models.get_contact(get_db(), cid)
+            return {key: row[key] for key in ('phone', 'email', 'notes')}
+
+    def test_an_unchanged_one_does_not_block_an_edit(self, app, client):
+        cid = self._held(app)
+        resp = _post(client, f'/contacts/{cid}', type='individual', name='Ann',
+                     notes='new', **self.HELD)
+        assert resp.status_code == 302
+        assert self._core(app, cid) == {**self.HELD, 'notes': 'new'}
+
+    @pytest.mark.parametrize('changed', [{'phone': '*112#'}, {'email': 'ann at work'}])
+    def test_a_new_one_is_still_refused(self, app, client, changed):
+        cid = self._held(app)
+        resp = _post(client, f'/contacts/{cid}', type='individual', name='Ann',
+                     **{**self.HELD, **changed})
+        assert resp.status_code == 400
+
+    def test_it_does_not_block_a_merge(self, app, client):
+        cid = _contact(app)
+        other = self._held(app)
+        _post(client, '/contacts/merge/apply', survivor_id=str(cid), loser_id=[str(other)],
+              field_type='individual', field_name='Ann', field_phone='*111#')
+        assert self._core(app, cid)['phone'] == '*111#'
 
 
 class TestTamperedIds:

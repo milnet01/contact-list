@@ -137,6 +137,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   If you edited the same contact here before the next sync, its new phone,
   email or note vanished from Google.
 
+- **Edits to people with a public Google profile should now reach Google.** (CL-0333)
+  Google refuses a change that repeats the profile's own name, birthday or
+  note, and the app sent those back.
+
+- **Moving custom fields up or down is saved.** (CL-0334)
+  They were always shown in alphabetical order. Exports use your order too.
+
+- **An unusual phone or email from Google no longer blocks saving.** (CL-0335)
+  A contact with a number such as *111# could not be edited or merged.
+
+- **A merge keeps every phone, every email and the star.** (CL-0336)
+  Two contacts that each had a "Phone 2" lost one of them.
+
 - **People who share an email address stay apart when imported.** (CL-0330)
   The second person in the file was added to the first, and their phone and
   notes were dropped. The same happened to two people with the same name.

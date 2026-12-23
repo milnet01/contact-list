@@ -714,6 +714,49 @@ class TestFieldClear:
         assert 'birthdays' not in body
 
 
+def test_a_google_profile_does_not_stop_an_edit(app, db, monkeypatch):
+    # CL-0333: Google refuses an update with two names, birthdays or notes. The
+    # profile's email is not the contact's, but leaving it in does no harm.
+    def entry(source: str, **value) -> dict:
+        return {**value, 'metadata': {'source': {'type': source}}}
+
+    cid = models.create_contact(db, 'individual', 'Bea', 'new@x.com', notes='new',
+                                custom_fields=[('birthday', '1990-02-03')])
+    _link(db, cid, 'people/bea')
+    _set_prev_sync(db, '2020-01-01T00:00:00Z')
+    _make_dirty_edit(db, cid)
+    person = _person('people/bea', '2019-06-01T00:00:00Z')
+    person |= {
+        'names': [entry('PROFILE', displayName='Beatrice'), entry('CONTACT', displayName='B')],
+        'birthdays': [entry('PROFILE', date={'month': 1, 'day': 1})],
+        'biographies': [entry('CONTACT', value='old'), entry('PROFILE', value='about me')],
+        'emailAddresses': [entry('PROFILE', value='p@x.com'), entry('CONTACT', value='c@x.com')],
+    }
+    service = _FakeService(get_responses={'people/bea': person})
+    _run_sync(app, db, service, monkeypatch)
+    body = service.updated[0][2]
+    assert [e['unstructuredName'] for e in body['names']] == ['Bea']
+    assert [e['date'] for e in body['birthdays']] == [{'month': 2, 'day': 3, 'year': 1990}]
+    assert [e['value'] for e in body['biographies']] == ['new']
+    assert [e['value'] for e in body['emailAddresses']] == ['new@x.com', 'c@x.com']
+
+
+def test_a_pull_leaves_custom_fields_in_their_order(app, db, monkeypatch):
+    # CL-0334: Google's value goes into the field it replaces.
+    cid = models.create_contact(db, 'individual', 'Bea', custom_fields=[
+        ('Zoo', 'z'), ('birthday', '1980-01-01'), ('Nick', 'n')])
+    _link(db, cid, 'people/bea')
+    _make_dirty_edit(db, cid, when='2019-01-01T00:00:00Z')  # before the last sync
+    _set_prev_sync(db, '2020-01-01T00:00:00Z')
+    person = _person('people/bea', '2099-01-01T00:00:00Z', 'Bea')
+    person |= {'birthdays': [{'date': {'month': 2, 'day': 3}}],
+               'addresses': [{'formattedValue': '1 Road'}]}
+    _run_sync(app, db, _FakeService(
+        pull_pages=[{'connections': [person], 'nextSyncToken': 'T'}]), monkeypatch)
+    assert [(r['field_name'], r['field_value']) for r in models.get_custom_fields(db, cid)] == [
+        ('Zoo', 'z'), ('birthday', '02-03'), ('Nick', 'n'), ('address', '1 Road')]
+
+
 class TestABirthdayGoogleCannotHold:
     """CL-0326."""
 

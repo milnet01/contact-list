@@ -168,8 +168,10 @@ def validate_core_fields(
 
     The one copy of these checks: the contact form, the merge screen and both
     imports call it, so none can write a value the form would reject (CL-0079).
-    `stored` is the rows whose own long values are not refused: the contact's
-    when editing, every contact involved when merging (models.field_over_cap).
+    `stored` is the rows whose own values are not refused for their length or
+    form: the contact's when editing, every contact involved when merging. A sync
+    stores what Google holds, such as the phone "*111#" (models.field_over_cap,
+    CL-0335).
     """
     errors: list[str] = []
     if notes:
@@ -183,9 +185,9 @@ def validate_core_fields(
     # turns a raw ValueError into a message on the form the user is looking at.
     for label, cap in fields_over_cap(name, email, phone, notes, stored):
         errors.append(f'{label} must be {cap} characters or fewer.')
-    if email and not _EMAIL_RE.match(email):
+    if email and not _EMAIL_RE.match(email) and email not in [r['email'] for r in stored]:
         errors.append('Invalid email address.')
-    if phone and not _PHONE_RE.match(phone):
+    if phone and not _PHONE_RE.match(phone) and phone not in [r['phone'] for r in stored]:
         errors.append('Invalid phone number.')
     elif phone:
         phone = phoneutil.format_phone(phone, g.settings['phone_region'])

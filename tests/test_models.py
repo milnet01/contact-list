@@ -140,6 +140,15 @@ class TestPerPageCeiling:
         assert b'max="3"' in client.get('/settings').data
 
 
+def test_custom_fields_keep_the_order_they_were_saved_in(db):
+    # CL-0334: they were sorted by name, so moving one had no effect.
+    cid = models.create_contact(db, 'individual', 'Ann', custom_fields=[('A', '1'), ('Z', '2')])
+    models.update_contact(db, cid, 'individual', 'Ann', custom_fields=[('Z', '2'), ('A', '1')])
+    assert [r['field_name'] for r in models.get_custom_fields(db, cid)] == ['Z', 'A']
+    assert [c['custom_fields'] for c in models.export_contacts_with_fields(db)] == [
+        [('Z', '2'), ('A', '1')]]
+
+
 class TestUpdateContact:
     def test_update_fields(self, db):
         cid = models.create_contact(db, 'individual', 'Alice')

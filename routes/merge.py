@@ -7,6 +7,8 @@ organisational split of routes/contacts.py, not a new blueprint (CL-0036).
 """
 from __future__ import annotations
 
+import re
+
 from flask import (
     flash,
     redirect,
@@ -34,19 +36,24 @@ from routes.contacts import _safe_ref, bp, selected_ids, validate_core_fields
 
 def _preserve_extra(
     involved: list, key: str, kind: str, chosen: str | None,
-    customs: list[tuple[str, str]], used: set[str],
+    customs: list[tuple[str, str]], used: set[str], numbered: list[tuple[str, str]],
 ) -> None:
     """Keep every distinct ``key`` value of the merged contacts that was not
     chosen, as a numbered custom field ('Email 2', ...), so a merge never drops
     a unique email or phone (the import's "extras become custom fields" rule).
+    That includes the numbered fields they already have: ``numbered`` holds every
+    custom field of the merged contacts, and two "Phone 2" share a name (CL-0336).
 
     Appends to ``customs`` and adds each new label to ``used`` (lower-case names
     already taken). Run it before merge_contacts deletes the losers, while
     ``involved`` still holds their values.
     """
+    is_numbered = re.compile(rf'{kind} \d+', re.IGNORECASE).fullmatch
     kept = {chosen.strip().lower()} if chosen else set()
-    for c in involved:
-        value = (c[key] or '').strip()
+    kept |= {value.lower() for label, value in customs if is_numbered(label)}
+    for value in [*(c[key] for c in involved),
+                  *(value for label, value in numbered if is_numbered(label))]:
+        value = unix_lines(value or '').strip()
         if not value or value.lower() in kept:
             continue
         kept.add(value.lower())
@@ -191,8 +198,10 @@ def merge_apply() -> ResponseReturnValue:
 
     # Compare against the values as submitted: the chosen phone is now in
     # international form, and the other contacts still hold the raw one.
-    _preserve_extra(involved, 'email', 'Email', raw_email, customs, used)
-    _preserve_extra(involved, 'phone', 'Phone', raw_phone, customs, used)
+    numbered = [(cf['field_name'], cf['field_value'])
+                for c in involved for cf in get_custom_fields(db, c['id'])]
+    _preserve_extra(involved, 'email', 'Email', raw_email, customs, used, numbered)
+    _preserve_extra(involved, 'phone', 'Phone', raw_phone, customs, used, numbered)
     if len(customs) > MAX_CUSTOM_FIELDS:
         flash(_too_many_fields(len(customs), extras=True), 'error')
         return redirect(back)
