@@ -1,5 +1,5 @@
 // Progressive enhancement: the pages work as plain forms and links without this
-// file, except for what needs it: bulk select and its Merge/Delete bar, the
+// file, except for what needs it: bulk select and its bar of actions, the
 // confirmation on [data-confirm] buttons (they submit without it), the
 // custom-field Add/Remove/move controls, card-view layout, Recently viewed,
 // keyboard shortcuts and the Settings tabs.
@@ -226,10 +226,13 @@ startFeature(function () {
     var bulkDeleteBtn = document.getElementById('bulk-delete-btn');
     var bulkForm = document.getElementById('bulk-form');
     // Enter in a checkbox would submit the form (merge); only the buttons do
-    // that. Enter on a link or button must still activate it.
+    // that. In the tag box it adds the tag. Enter on a link or button must
+    // still activate it.
     if (bulkForm) {
         bulkForm.addEventListener('keydown', function (e) {
-            if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault();
+            if (e.key !== 'Enter' || e.target.tagName !== 'INPUT') return;
+            e.preventDefault();
+            if (e.target.id === 'bulk-tags') document.getElementById('bulk-tag-add').click();
         });
     }
     if (bulkDeleteBtn && bulkForm) {

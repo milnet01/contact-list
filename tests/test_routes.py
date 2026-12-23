@@ -455,7 +455,7 @@ class TestBulkDeleteBounds:
     def test_over_cap_deletes_nothing(self, client, app, monkeypatch):
         import models
         ids = self._make(app, ['A', 'B', 'C'])
-        monkeypatch.setattr(models, 'MAX_BULK_DELETE', 2)
+        monkeypatch.setattr(models, 'MAX_BULK_CONTACTS', 2)
         token = _get_csrf(client)
         resp = client.post('/contacts/bulk-delete', data={
             '_csrf_token': token, 'selected': [str(i) for i in ids],

@@ -30,15 +30,18 @@ from models import (
     MAX_CF_VALUE_LEN,
     MAX_CUSTOM_FIELDS,
     MAX_DUPLICATE_GROUPS,
+    MAX_TAGS,
     MAX_UPCOMING_BIRTHDAYS,
     SORT_COLUMNS,
     _normalize_tags,
+    add_tags,
     clear_contact_photo,
     clear_photo_source,
     create_contact,
     custom_value_over_cap,
     delete_contact,
     delete_contacts,
+    existing_contacts,
     fields_over_cap,
     find_all_duplicates,
     find_duplicates,
@@ -55,8 +58,10 @@ from models import (
     held_values,
     is_favourite,
     list_contacts,
+    remove_tags,
     set_contact_photo,
     set_favourite,
+    set_favourites,
     unix_lines,
     upcoming_birthdays,
     update_contact,
@@ -528,11 +533,70 @@ def update(contact_id: int) -> ResponseReturnValue:
     return redirect(url_for('contacts.detail', contact_id=contact_id, ref=ref))
 
 
+def bulk_return() -> str:
+    """The page a bulk action's form came from, or the contact list."""
+    return _safe_ref(request.form.get('ref', '')) or url_for('contacts.contact_list')
+
+
+def bulk_selection() -> list[int]:
+    """The contacts ticked in a bulk action's form that exist. When there are
+    none, or too many, says so on the next page and returns none."""
+    try:
+        ids = existing_contacts(get_db(), selected_ids(request.form.getlist('selected')))
+    except ValueError as exc:
+        flash(f'Too many contacts selected. {exc}.', 'error')
+        return []
+    if not ids:
+        flash('No contacts selected.', 'error')
+    return ids
+
+
+def _contacts_text(count: int) -> str:
+    return f'{count} contact{"s" if count != 1 else ""}'
+
+
+@bp.route('/contacts/bulk-tag', methods=['POST'])
+def bulk_tag() -> ResponseReturnValue:
+    """Add the typed tags to the ticked contacts, or take them off when
+    `tag_action` is `remove` (CL-0303)."""
+    ids = bulk_selection()
+    if not ids:
+        return redirect(bulk_return())
+    tags = _normalize_tags(request.form.get('tag_names', ''))
+    if not tags:
+        flash('Type a tag first.', 'error')
+    elif request.form.get('tag_action') == 'remove':
+        had = remove_tags(get_db(), ids, tags)
+        if had:
+            flash(f'Untagged {_contacts_text(had)}.', 'success')
+        else:
+            flash('None of the selected contacts had that tag.', 'warning')
+    else:
+        short = add_tags(get_db(), ids, tags)
+        if short < len(ids):
+            flash(f'Tagged {_contacts_text(len(ids) - short)}.', 'success')
+        if short:
+            flash(f'{_contacts_text(short)} could not take every tag: '
+                  f'a contact can have at most {MAX_TAGS}.', 'warning')
+    return redirect(bulk_return())
+
+
+@bp.route('/contacts/bulk-favourite', methods=['POST'])
+def bulk_favourite() -> ResponseReturnValue:
+    """Star the ticked contacts, or un-star them: `favourite` as in
+    toggle_favourite (CL-0303)."""
+    ids = bulk_selection()
+    if ids:
+        favourite = request.form.get('favourite') == '1'
+        set_favourites(get_db(), ids, favourite)
+        flash(f'{"Starred" if favourite else "Unstarred"} {_contacts_text(len(ids))}.', 'success')
+    return redirect(bulk_return())
+
+
 @bp.route('/contacts/bulk-delete', methods=['POST'])
 def bulk_delete() -> ResponseReturnValue:
     ids = request.form.getlist('selected')
-    ref = _safe_ref(request.form.get('ref', ''))
-    redirect_to = ref or url_for('contacts.contact_list')
+    redirect_to = bulk_return()
     if not ids:
         flash('No contacts selected.', 'error')
         return redirect(redirect_to)
@@ -545,8 +609,7 @@ def bulk_delete() -> ResponseReturnValue:
             return redirect(redirect_to)
         for cid_int, old_ext in deleted:
             photos.discard_photo(current_app.config, cid_int, old_ext)
-    count = len(deleted)
-    flash(f'Deleted {count} contact{"s" if count != 1 else ""}.', 'success')
+    flash(f'Deleted {_contacts_text(len(deleted))}.', 'success')
     return redirect(redirect_to)
 
 

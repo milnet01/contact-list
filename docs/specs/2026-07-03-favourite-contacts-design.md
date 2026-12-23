@@ -254,5 +254,5 @@ New tests (mirroring the existing `tests/` structure — `test_models.py`,
 | INV-2 | Favourites sort strictly before non-favourites for every `sort`/`sort_dir`/filter combination; within each block the chosen sort applies. | `test_models.py` ordering across sorts + a filter that excludes a favourite |
 | INV-3 | The `is_favourite` scalar `EXISTS` column never changes the list `total` (no row fan-out). | `test_models.py` total-unchanged |
 | INV-4 | Deleting a contact removes its `contact_favourites` row (ON DELETE CASCADE). | `test_models.py` cascade |
-| INV-5 | Favourite state changes only through the CSRF-validated `POST /contacts/<id>/favourite`; no GET path mutates it. | `test_routes.py` CSRF/404/method |
+| INV-5 | Favourite state changes only through the CSRF-validated `POST /contacts/<id>/favourite` and, for the ticked contacts, `POST /contacts/bulk-favourite` (CL-0303); no GET path mutates it. | `test_routes.py` CSRF/404/method; `test_bulk_actions.py` |
 | INV-6 | The toggle redirect returns only to a local path (`_safe_ref`), never off-site. | `test_routes.py` safe/unsafe ref |

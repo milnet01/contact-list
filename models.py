@@ -59,10 +59,10 @@ MAX_CF_VALUE_LEN = 500
 MAX_DUPLICATE_GROUPS = 200
 MAX_UPCOMING_BIRTHDAYS = 200
 
-# CL-0068: the most ids one bulk delete accepts -- DESIGN 7.1's 10k-contact
+# CL-0068: the most contacts one bulk action accepts -- DESIGN 7.1's 10k-contact
 # scale target, so no real selection is refused. It also keeps the IN list well
 # under SQLite's default limit on bound parameters.
-MAX_BULK_DELETE = 10_000
+MAX_BULK_CONTACTS = 10_000
 
 
 def _escape_like(term: str) -> str:
@@ -351,18 +351,24 @@ def export_contacts(db: sqlite3.Connection) -> sqlite3.Cursor:
     )
 
 
-def export_contacts_with_fields(db: sqlite3.Connection) -> Iterator[dict]:
-    """Yield each contact with its custom fields, for the vCard export.
+def export_contacts_with_fields(
+    db: sqlite3.Connection, contact_ids: Sequence[int] | None = None,
+) -> Iterator[dict]:
+    """Yield each contact with its custom fields, for the vCard export: every
+    contact, or only `contact_ids`.
 
     One LEFT JOIN instead of a custom-field query per contact (CL-0067). The
     contact id is the second sort key so two contacts whose names tie under
     NOCASE never interleave, which is what lets groupby split them.
     """
+    only = '' if contact_ids is None else f'WHERE c.id IN ({",".join("?" * len(contact_ids))}) '
     rows = db.execute(
         'SELECT c.id, c.type, c.name, c.email, c.phone, c.notes, '
         'cf.field_name, cf.field_value '
         'FROM contacts c LEFT JOIN custom_fields cf ON cf.contact_id = c.id '
-        'ORDER BY c.name COLLATE NOCASE, c.id, cf.field_name COLLATE NOCASE'
+        f'{only}'
+        'ORDER BY c.name COLLATE NOCASE, c.id, cf.field_name COLLATE NOCASE',
+        [*(contact_ids or ())],
     )
     for _, group in itertools.groupby(rows, key=operator.itemgetter('id')):
         contact_rows = list(group)  # one contact's rows, not the table
@@ -511,6 +517,14 @@ def get_contact_names(
     marks = ','.join('?' * len(contact_ids))
     rows = db.execute(f'SELECT id, name FROM contacts WHERE id IN ({marks})', [*contact_ids])
     return {row['id']: row['name'] for row in rows}
+
+
+def existing_contacts(db: sqlite3.Connection, contact_ids: Sequence[int]) -> list[int]:
+    """Those of `contact_ids` that exist, for one bulk action (CL-0303). Raises
+    ValueError past MAX_BULK_CONTACTS."""
+    if len(contact_ids) > MAX_BULK_CONTACTS:
+        raise ValueError(f'At most {MAX_BULK_CONTACTS} contacts at once')
+    return list(get_contact_names(db, contact_ids))
 
 
 def get_custom_fields(db: sqlite3.Connection, contact_id: int) -> list[sqlite3.Row]:
@@ -884,6 +898,21 @@ def set_favourite(db: sqlite3.Connection, contact_id: int, favourite: bool) -> N
     db.commit()
 
 
+def set_favourites(
+    db: sqlite3.Connection, contact_ids: Sequence[int], favourite: bool,
+) -> None:
+    """set_favourite for several contacts, in one transaction (CL-0303)."""
+    marks = ','.join('?' * len(contact_ids))
+    with db:
+        if favourite:
+            db.execute(
+                'INSERT OR IGNORE INTO contact_favourites (contact_id) '
+                f'SELECT id FROM contacts WHERE id IN ({marks})', [*contact_ids])
+        else:
+            db.execute(
+                f'DELETE FROM contact_favourites WHERE contact_id IN ({marks})', [*contact_ids])
+
+
 def is_favourite(db: sqlite3.Connection, contact_id: int) -> bool:
     """True iff the contact is currently a favourite (for the detail page)."""
     row = db.execute(
@@ -929,33 +958,79 @@ def _gc_orphan_tags(db: sqlite3.Connection) -> None:
     db.execute('DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM contact_tags)')
 
 
+def _tag_id(db: sqlite3.Connection, name: str) -> int:
+    """The id of the tag called `name`, adding it if there is none. Matched on its
+    `tag_keys` key (CL-0293). No commit of its own."""
+    key = fold_key(name)
+    row = db.execute('SELECT tag_id FROM tag_keys WHERE key = ?', [key]).fetchone()
+    if row:
+        return row['tag_id']
+    # The row may exist without its key: an older copy of the app added it.
+    tag_id = db.execute(
+        'INSERT INTO tags (name) VALUES (?) '
+        'ON CONFLICT(name) DO UPDATE SET name = name RETURNING id', [name],
+    ).fetchone()['id']
+    db.execute('INSERT INTO tag_keys (tag_id, key) VALUES (?, ?)', [tag_id, key])
+    return tag_id
+
+
 def set_contact_tags(
     db: sqlite3.Connection, contact_id: int, tag_names: list[str]
 ) -> None:
     """Replace a contact's tag set with `tag_names` (already normalized).
 
-    Upserts each name into `tags` (matched on its `tag_keys` key, CL-0293),
+    Finds or adds each tag (_tag_id),
     replaces the contact's `contact_tags` rows, then GCs orphans. NO transaction
     of its own — composes into the caller's `with db:` block, the same way
     _write_contact handles custom fields."""
     db.execute('DELETE FROM contact_tags WHERE contact_id = ?', [contact_id])
     for name in tag_names:
-        key = fold_key(name)
-        row = db.execute('SELECT tag_id FROM tag_keys WHERE key = ?', [key]).fetchone()
-        if row:
-            tag_id = row['tag_id']
-        else:
-            # The row may exist without its key: an older copy of the app added it.
-            tag_id = db.execute(
-                'INSERT INTO tags (name) VALUES (?) '
-                'ON CONFLICT(name) DO UPDATE SET name = name RETURNING id', [name],
-            ).fetchone()['id']
-            db.execute('INSERT INTO tag_keys (tag_id, key) VALUES (?, ?)', [tag_id, key])
         db.execute(
             'INSERT INTO contact_tags (contact_id, tag_id) VALUES (?, ?)',
-            [contact_id, tag_id],
+            [contact_id, _tag_id(db, name)],
         )
     _gc_orphan_tags(db)
+
+
+def add_tags(db: sqlite3.Connection, contact_ids: Sequence[int], tag_names: list[str]) -> int:
+    """Give each contact these tags (already normalized) beside its own (CL-0303).
+    A contact with MAX_TAGS tags takes no more. Returns how many contacts could
+    not take every tag.
+
+    Tags are never sent to Google, so this does not mark the contacts edited:
+    that would push them all and win over a newer change made on Google."""
+    marks = ','.join('?' * len(contact_ids))
+    with db:
+        db.execute('BEGIN IMMEDIATE')   # _tag_id reads before it writes
+        tag_ids = [_tag_id(db, name) for name in tag_names]
+        for tag_id in tag_ids:
+            db.execute(
+                'INSERT OR IGNORE INTO contact_tags (contact_id, tag_id) '
+                f'SELECT c.id, ? FROM contacts c WHERE c.id IN ({marks}) AND '
+                '(SELECT COUNT(*) FROM contact_tags WHERE contact_id = c.id) < ?',
+                [tag_id, *contact_ids, MAX_TAGS])
+        tag_marks = ','.join('?' * len(tag_ids))
+        short = db.execute(
+            f'SELECT COUNT(*) FROM contacts c WHERE c.id IN ({marks}) AND '
+            '(SELECT COUNT(*) FROM contact_tags '
+            f'WHERE contact_id = c.id AND tag_id IN ({tag_marks})) < ?',
+            [*contact_ids, *tag_ids, len(tag_ids)]).fetchone()[0]
+        _gc_orphan_tags(db)     # a new tag that no contact could take
+    return short
+
+
+def remove_tags(db: sqlite3.Connection, contact_ids: Sequence[int], tag_names: list[str]) -> int:
+    """Take these tags (already normalized) off each contact, and return how many
+    contacts had one (CL-0303). Not an edit, as in add_tags."""
+    keys = [fold_key(name) for name in tag_names]
+    held = (f'contact_id IN ({",".join("?" * len(contact_ids))}) AND tag_id IN '
+            f'(SELECT tag_id FROM tag_keys WHERE key IN ({",".join("?" * len(keys))}))')
+    with db:
+        had = db.execute(f'SELECT COUNT(DISTINCT contact_id) FROM contact_tags WHERE {held}',
+                         [*contact_ids, *keys]).fetchone()[0]
+        db.execute(f'DELETE FROM contact_tags WHERE {held}', [*contact_ids, *keys])
+        _gc_orphan_tags(db)
+    return had
 
 
 def backfill_tag_keys(db: sqlite3.Connection) -> None:
@@ -1275,11 +1350,11 @@ def delete_contacts(
     (CL-0068), and return the (id, photo ext) of each one that existed so the
     caller can remove the photo files once the rows are gone.
 
-    Raises ValueError past MAX_BULK_DELETE ids, before touching anything.
+    Raises ValueError past MAX_BULK_CONTACTS ids, before touching anything.
     """
     ids = list(dict.fromkeys(contact_ids))
-    if len(ids) > MAX_BULK_DELETE:
-        raise ValueError(f'At most {MAX_BULK_DELETE} contacts can be deleted at once')
+    if len(ids) > MAX_BULK_CONTACTS:
+        raise ValueError(f'At most {MAX_BULK_CONTACTS} contacts can be deleted at once')
     if not ids:
         return []
     marks = ','.join('?' * len(ids))

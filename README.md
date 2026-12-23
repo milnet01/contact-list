@@ -28,6 +28,7 @@ your system tray (the small icons near the clock). Click its icon and choose
 - **Tags / labels** — group contacts with free-text labels like "family", "work", "gym",
   and filter the list to any combination of them.
 - **Favourites** — star the people you contact most to pin them to the top.
+- **Many at once** — tick several contacts to tag, star, export, merge or delete them together.
 
 **Finding and organising**
 - **Fast search** — by name, email, phone, notes, *and* custom-field values.

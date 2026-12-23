@@ -625,10 +625,13 @@ one JSON route, `/contacts/names`, is a helper for `static/app.js`.
 | POST | `/contacts/<id>` | Update contact |
 | POST | `/contacts/<id>/delete` | Delete contact |
 | POST | `/contacts/bulk-delete` | Delete the selected contacts (CL-0068) |
+| POST | `/contacts/bulk-tag` | Add tags to the selected contacts, or remove them (CL-0303) |
+| POST | `/contacts/bulk-favourite` | Star or un-star the selected contacts (CL-0303) |
 | POST | `/contacts/<id>/favourite` | Toggle favourite / pinned status (CL-0039) |
 | GET | `/contacts/<id>/photo` | Stream the contact's stored photo (CL-0026) |
 | GET | `/contacts/export` | CSV export of all contacts |
 | GET | `/contacts/export/vcard` | vCard export of all contacts (CL-0023) |
+| POST | `/contacts/export/selected` | vCard export of the selected contacts (CL-0303) |
 | GET, POST | `/contacts/import` | Import page; POST uploads a CSV (to the column-mapping step) or a vCard (imported at once) (CL-0022, CL-0023) |
 | POST | `/contacts/import/apply` | Import a CSV with the chosen column mapping |
 | GET | `/contacts/duplicates` | Scan and display duplicate contacts |
@@ -658,7 +661,7 @@ one JSON route, `/contacts/names`, is a helper for `static/app.js`.
 | `dir` | Sort direction: `asc` or `desc` (default: the Settings direction) |
 
 The contact routes that lead back to a list — new, create, detail, edit,
-update, delete, favourite and bulk delete — also take `ref`: the page to return
+update, delete, favourite and the bulk actions — also take `ref`: the page to return
 to, carried through the navigation chain. It is usually a list URL; Birthdays
 and Duplicates pass their own, and the detail page's star passes the detail
 page (CL-0120). Only a local path is

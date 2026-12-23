@@ -40,6 +40,7 @@ and vCard agree.
 | GET, POST | `/contacts/import` | `contacts.import_view` | GET: upload form. POST: CSV → render mapping screen; vCard → import immediately + summary (§3.2) |
 | POST | `/contacts/import/apply` | `contacts.import_apply` | Apply a mapped CSV import + summary |
 | GET | `/contacts/export/vcard` | `contacts.export_vcard` | Download all contacts as `.vcf` |
+| POST | `/contacts/export/selected` | `contacts.export_selected` | Download the ticked contacts as `.vcf` (CL-0303) |
 | POST | `/contacts/merge` | `contacts.merge_preview` | Render the read-only field-picker (no writes) |
 | POST | `/contacts/merge/apply` | `contacts.merge_apply` | Perform the merge |
 

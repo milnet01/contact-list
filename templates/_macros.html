@@ -75,6 +75,12 @@
 <div class="bulk-bar" id="bulk-bar" hidden>
     <span id="bulk-count">0</span> selected
     <button type="submit" class="btn btn-small" formaction="{{ merge_url }}">Merge selected</button>
+    <input type="text" id="bulk-tags" name="tag_names" placeholder="Tag" aria-label="Tag to add or remove" autocomplete="off">
+    <button type="submit" class="btn btn-small btn-secondary" formaction="{{ url_for('contacts.bulk_tag') }}" name="tag_action" value="add" id="bulk-tag-add">Add tag</button>
+    <button type="submit" class="btn btn-small btn-secondary" formaction="{{ url_for('contacts.bulk_tag') }}" name="tag_action" value="remove">Remove tag</button>
+    <button type="submit" class="btn btn-small btn-secondary" formaction="{{ url_for('contacts.bulk_favourite') }}" name="favourite" value="1">Star</button>
+    <button type="submit" class="btn btn-small btn-secondary" formaction="{{ url_for('contacts.bulk_favourite') }}" name="favourite" value="0">Unstar</button>
+    <button type="submit" class="btn btn-small btn-secondary" formaction="{{ url_for('contacts.export_selected') }}">Export vCard</button>
     <button type="button" class="btn btn-small btn-danger" id="bulk-delete-btn">Delete selected</button>
     <button type="button" class="btn btn-small btn-secondary" id="bulk-clear">Clear</button>
 </div>

@@ -960,6 +960,8 @@ input:focus, select:focus, textarea:focus {
     animation: flash-in 0.2s ease;
 }
 
+.bulk-bar input { width: 9rem; padding: 0.3rem 0.6rem; font-size: 0.8rem; }
+
 /* === Recently viewed === */
 .recently-viewed {
     margin-bottom: 1rem;

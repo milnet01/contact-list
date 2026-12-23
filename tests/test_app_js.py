@@ -234,8 +234,8 @@ class TestDuplicatesSelection:
 def _at_rest(run_js, width: int) -> dict:
     return run_js('/contacts', '''
         var style = getComputedStyle($('#bulk-form tbody tr'));
-        return {left: style.borderLeftColor, top: style.borderTopColor, topWidth: style.borderTopWidth};''',
-                  width=width)
+        return {left: style.borderLeftColor, top: style.borderTopColor,
+                topWidth: style.borderTopWidth};''', width=width)
 
 
 @pytest.mark.parametrize('layout', ['card view', 'narrow window'])
@@ -265,6 +265,22 @@ class TestListSelection:
             $('#bulk-clear').click(); out.push(state());
             return out;''')
         assert got == [[False, 0, True], [True, 2, False], [False, 1, False], [False, 0, True]]
+
+
+def test_enter_in_the_tag_box_adds_the_tag(run_js, app):
+    """CL-0303: Enter anywhere else in the form does nothing, since it would merge."""
+    _contact(app, 'Ann')
+    got = run_js('/contacts', '''
+        tick($('.row-select'), true);
+        $('#bulk-form').addEventListener('submit', function (e) {
+            e.preventDefault();
+            sent.push(e.submitter.getAttribute('formaction') + ' ' + e.submitter.value);
+        });
+        var sent = [];
+        press($('.row-select'), 'Enter');
+        press($('#bulk-tags'), 'Enter');
+        return sent;''')
+    assert got == ['/contacts/bulk-tag add']
 
 
 # Whether each control can be seen, and whether any plain heading still shows.

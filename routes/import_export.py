@@ -44,7 +44,7 @@ from models import (
     save_import_profile,
     unix_lines,
 )
-from routes.contacts import bp, validate_core_fields
+from routes.contacts import bp, bulk_return, bulk_selection, validate_core_fields
 
 
 @bp.route('/contacts/export')
@@ -367,6 +367,24 @@ def export_vcard() -> ResponseReturnValue:
     def cards() -> Iterator[str]:
         # Opened in here for the same reason as the CSV export's rows().
         yield from vcard.iter_emit(export_contacts_with_fields(get_db()))
+
+    return Response(
+        stream_with_context(cards()),
+        mimetype='text/vcard',
+        headers={'Content-Disposition': 'attachment; filename=contacts.vcf'},
+    )
+
+
+@bp.route('/contacts/export/selected', methods=['POST'])
+def export_selected() -> ResponseReturnValue:
+    """Export the ticked contacts as a vCard download (CL-0303)."""
+    ids = bulk_selection()
+    if not ids:
+        return redirect(bulk_return())
+
+    def cards() -> Iterator[str]:
+        # Opened in here for the same reason as the CSV export's rows().
+        yield from vcard.iter_emit(export_contacts_with_fields(get_db(), ids))
 
     return Response(
         stream_with_context(cards()),

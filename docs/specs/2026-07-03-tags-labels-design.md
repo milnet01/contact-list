@@ -250,6 +250,12 @@ contact's current tags — the `edit` view passes
 unchanged edit re-writes the same tags rather than wiping them. Omitting this
 seed would clear every contact's tags on the next plain save.
 
+**Tagging the ticked contacts (CL-0303).** `POST /contacts/bulk-tag` calls
+`add_tags` or `remove_tags`, which change only the named tags and leave a
+contact's others alone. A contact already at `MAX_TAGS` takes no more, and the
+page says how many could not take every tag. Neither marks the contacts edited:
+tags are not sent to Google, so a mark would only push unchanged contacts.
+
 ### 4.2 merge — tags are unioned (data-loss guard)
 
 Merging deletes the loser contacts; their `contact_tags` rows cascade away. So
@@ -560,7 +566,7 @@ New tests mirror the existing `tests/` structure (`test_models.py`,
 
 | ID | Invariant | Test surface |
 |----|-----------|--------------|
-| INV-1 | `_normalize_tags` is the single normalization choke-point for tag **writes**: create, update, and merge all pass tag text through it, so casing/whitespace/dedup/count rules are identical on every write path. (The list **filter**'s case-insensitive matching is provided separately by the `tag_keys` key in the filter subquery, not by normalization.) | `test_models.py` normalize + create/update/merge round-trips |
+| INV-1 | `_normalize_tags` is the single normalization choke-point for tag **writes**: create, update, merge and the bulk tag action (CL-0303) all pass tag text through it, so casing/whitespace/dedup/count rules are identical on every write path. (The list **filter**'s case-insensitive matching is provided separately by the `tag_keys` key in the filter subquery, not by normalization.) | `test_models.py` normalize + create/update/merge round-trips |
 | INV-2 | Tag-name uniqueness is case-insensitive: at most one `tags` row per `models.fold_key` value, for every script; re-adding a differently-cased spelling reuses the existing row. | `test_models.py` case-insensitive reuse |
 | INV-3 | No orphan tag ever **surfaces**: `get_all_tags` inner-joins, so a tag with zero `contact_tags` rows never appears. The write path and all three *user-facing* delete paths (single, bulk, **merge**) GC eagerly; because `_gc_orphan_tags` is global, any later tag write also sweeps stragglers (e.g. a tag transiently orphaned by the Google-sync tombstone delete, which does not GC inline — §4.3). | `test_models.py` GC after retag, after delete, and after a merge that prunes a loser-only tag |
 | INV-4 | Deleting a contact (single or bulk) removes its `contact_tags` rows (cascade) and GCs any tag it was the last user of. | `test_models.py`/`test_routes.py` cascade + GC |
