@@ -190,7 +190,7 @@ Contact-List.exe
 | `CONTACT_LIST_DB` | `contacts.db` next to the app (source) / under `~/.config/contact-list/` (downloaded app) | Path to the SQLite database file. Empty means the default. |
 | `PORT` | unset | For a program that starts and stops local servers for you (a *process manager*): the port the app must use. Must be an integer 1024–65535; anything else is a startup error (the app exits non-zero rather than silently using another port). Overrides `CONTACT_LIST_PORT`. Unset or empty means "not supplied" and changes nothing. |
 | `CONTACT_LIST_PORT` | `5002` | The number in the app's address, `http://localhost:5002`. Change it if another program already uses 5002. |
-| `LWSM_MANAGED` | unset | Also for a process manager. Set to `1` to run without the system-tray icon and without opening a browser at start (headless, logging to stdout). Anything else, including unset, shows the tray as normal. A presentation hint only — it grants nothing and changes nothing else. |
+| `LWSM_MANAGED` | unset | Also for a process manager. Set to `1` to run without the system-tray icon and without opening a browser at start (headless). Settings then does not offer to restart or stop the server, since the process manager does that. Anything else, including unset, shows the tray as normal. It changes only what is shown. |
 
 The database is created automatically on first run and is never committed to the
 repository.

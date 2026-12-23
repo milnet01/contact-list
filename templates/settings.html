@@ -185,6 +185,9 @@
     <section class="tab-panel" id="tab-server" role="tabpanel" aria-labelledby="tabbtn-server">
         <fieldset>
             <legend>Server</legend>
+            {% if managed %}
+            <p>Another program started this server. Restart or stop it there.</p>
+            {% else %}
             <small class="form-hint">Restart to load updated code, or shut the server
                 down. After a shutdown, relaunch from the Contact&nbsp;List icon.</small>
             <div class="form-actions">
@@ -205,6 +208,7 @@
                     </button>
                 </form>
             </div>
+            {% endif %}
         </fieldset>
     </section>
 </div>

@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import Flask, Response, abort, g, render_template, request, session
 from flask.typing import ResponseReturnValue
+from werkzeug.exceptions import SecurityError
 
 import backup
 import config as config_mod
@@ -123,6 +124,8 @@ def create_app(test_config: dict | None = None) -> Flask:
         # added later under PATCH or any other method is protected by default.
         if request.method in ('GET', 'HEAD', 'OPTIONS', 'TRACE'):
             return
+        if isinstance(request.routing_exception, SecurityError):
+            return      # an unknown Host: Flask answers it next with 400
         # Another program on 127.0.0.1 can read our cookie and its CSRF token,
         # so the browser's own word on where the request came from is checked
         # too (CL-0131). A client that sends neither header is not a browser.

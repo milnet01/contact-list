@@ -1,3 +1,5 @@
+import os
+
 import pytest
 
 import browser
@@ -55,3 +57,15 @@ def test_open_url_falls_back_to_webbrowser_without_xdg_open(monkeypatch):
     monkeypatch.setattr(browser.webbrowser, 'open', opened.append)
     browser.open_url('http://127.0.0.1:5002')
     assert opened == ['http://127.0.0.1:5002']
+
+
+def test_system_env_drops_every_path_into_the_bundle(monkeypatch):
+    """CL-0345: the AppImage's folder is gone once the app quits."""
+    monkeypatch.setattr(browser.sys, '_MEIPASS', '/mount/app', raising=False)
+    monkeypatch.setenv('GTK_PATH', '/mount/app/gtk')
+    monkeypatch.setenv('XDG_DATA_DIRS', os.pathsep.join(['/mount/app/share', '/usr/share']))
+    monkeypatch.setenv('NOT_OURS', '/mount/apple')
+    env = browser._system_env()
+    assert 'GTK_PATH' not in env
+    assert env['XDG_DATA_DIRS'] == '/usr/share'
+    assert env['NOT_OURS'] == '/mount/apple'

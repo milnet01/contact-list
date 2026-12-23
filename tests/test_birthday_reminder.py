@@ -65,6 +65,26 @@ def test_the_settings_page_offers_it(client):
     assert 'name="birthday_reminder"' in page
 
 
+def test_a_long_name_is_cut(app, db):
+    for i in range(6):
+        _born(db, f'{i}' + 'x' * 199, '05-01')
+    message = models.birthday_reminder(db, today=TODAY)
+    assert message.splitlines()[0] == '0' + 'x' * 28 + '…: today'
+    assert len(message) < 256
+
+
+@pytest.mark.parametrize(('platform', 'text', 'shown'), [
+    ('linux', 'A <b> & C', 'A &lt;b&gt; &amp; C'),
+    ('win32', 'A <b> & C', 'A <b> & C'),
+    ('win32', 'x' * 254 + '😀', 'x' * 254),      # the emoji takes two of the 255
+    ('darwin', 'A <b> & C', 'A <b> & C'),
+])
+def test_each_system_gets_text_it_can_show(monkeypatch, platform, text, shown):
+    """CL-0345."""
+    monkeypatch.setattr(tray.sys, 'platform', platform)
+    assert tray._notification_text(text) == shown
+
+
 class _Icon:
     HAS_NOTIFICATION = True
 

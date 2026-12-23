@@ -125,6 +125,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Starting, restarting and the tray icon.** (CL-0345)
+  Two quick starts on Windows no longer run two copies. The restart page waits
+  until the app answers. Dates keep AM and PM on a desktop in another language,
+  long birthday reminders are shown, and a browser opened from the AppImage no
+  longer depends on it. A server started by another program no longer offers to
+  restart or stop itself.
+
 - **Smaller faults in syncing and photos.** (CL-0344, CL-0349)
   A new photo no longer keeps its old small picture. An edit saved while a
   sync settles the same contact is kept, disconnecting says when Google did not

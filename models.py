@@ -924,10 +924,12 @@ def birthday_reminder(
     if ahead == 'off':
         return None
     near = upcoming_birthdays(db, int(ahead), today=today)
-    shown = 5   # what a desktop notification has room for
+    shown, longest = 5, 30  # what a desktop notification has room for
     when = {0: 'today', 1: 'tomorrow'}
-    lines = [f"{b['name']}: {when.get(b['days_until'], f'in {b["days_until"]} days')}"
+    names = [b['name'] if len(b['name']) <= longest else b['name'][:longest - 1] + '…'
              for b in near[:shown]]
+    lines = [f"{name}: {when.get(b['days_until'], f'in {b["days_until"]} days')}"
+             for name, b in zip(names, near, strict=False)]
     if len(near) > shown:
         lines.append(f'and {len(near) - shown} more')
     return '\n'.join(lines) or None

@@ -17,8 +17,10 @@ import webbrowser
 
 
 def _system_env() -> dict[str, str]:
-    """A copy of the environment with the PyInstaller bundle removed from the
-    dynamic-linker path, so a spawned SYSTEM program loads the host's libraries.
+    """A copy of the environment without the PyInstaller bundle, so a spawned
+    SYSTEM program loads the host's libraries. The bundle's own GTK sets more
+    variables that point into it, and an AppImage's folder is gone once the app
+    quits, while the browser it started runs on (CL-0345).
 
     Not only for xdg-open: server_control.py builds the restart child's
     environment from it too, so a change here changes restarts."""
@@ -28,6 +30,15 @@ def _system_env() -> dict[str, str]:
         env.pop('LD_LIBRARY_PATH', None)
     else:
         env['LD_LIBRARY_PATH'] = orig
+    bundle = getattr(sys, '_MEIPASS', None)
+    if bundle:
+        for name, value in list(env.items()):
+            parts = value.split(os.pathsep)
+            kept = [p for p in parts if p != bundle and not p.startswith(bundle + os.sep)]
+            if not kept:
+                del env[name]
+            elif kept != parts:
+                env[name] = os.pathsep.join(kept)
     return env
 
 

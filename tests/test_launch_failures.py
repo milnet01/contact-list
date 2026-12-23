@@ -240,3 +240,33 @@ class TestRebuildingTheVenv:
         assert done.returncode == 1
         assert 'could not set up' in done.stderr
         assert not (tmp_path / 'venv').exists()
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_two_copies_cannot_share_the_port_on_windows(monkeypatch, fake_start, platform):
+    """CL-0345: there, address reuse lets a second program take a port in use."""
+    monkeypatch.setattr(werkzeug.serving.BaseWSGIServer, 'allow_reuse_address', True)
+    monkeypatch.setattr(launcher.sys, 'platform', platform)
+    launcher.main()
+    assert werkzeug.serving.BaseWSGIServer.allow_reuse_address is (platform == 'linux')
+
+
+def test_a_closed_output_pipe_does_not_stop_the_start(monkeypatch):
+    """CL-0345."""
+    def closed(*args, **kwargs):
+        raise BrokenPipeError
+
+    monkeypatch.setattr(sys, 'stdout', SimpleNamespace(write=closed, flush=closed))
+    launcher._emit('Listening')
+
+
+def test_the_tray_does_not_change_the_language_of_dates(monkeypatch):
+    """CL-0345: starting GTK takes over the desktop's language."""
+    monkeypatch.setitem(sys.modules, 'pystray', SimpleNamespace(
+        Icon=lambda *a: SimpleNamespace(run=lambda setup: None),
+        Menu=lambda *a: None, MenuItem=lambda *a: None))
+    monkeypatch.setattr(tray, '_load_icon_image', lambda: None)
+    chosen = []
+    monkeypatch.setattr(tray.locale, 'setlocale', lambda *args: chosen.append(args))
+    tray.run_tray(SimpleNamespace(shutdown=lambda: None), 5002, tray.TrayStopper())
+    assert chosen == [(tray.locale.LC_TIME, 'C')]

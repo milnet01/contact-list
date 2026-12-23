@@ -56,6 +56,11 @@ class TestHostCheck:
         resp = client.get('/contacts', base_url='http://evil.example:5002')
         assert resp.status_code == 400
 
+    def test_a_post_with_a_foreign_host_is_refused_the_same_way(self, client):
+        """CL-0345: it gave a bare 500."""
+        resp = client.post('/contacts', base_url='http://evil.example:5002')
+        assert resp.status_code == 400
+
     @pytest.mark.parametrize('host', ['127.0.0.1:5002', 'localhost:5002'])
     def test_loopback_host_is_served(self, client, host):
         resp = client.get('/contacts', base_url=f'http://{host}')

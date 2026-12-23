@@ -8,6 +8,8 @@ Any tray-init failure raises so launcher.py can fall back to headless (INV-3).
 """
 from __future__ import annotations
 
+import html
+import locale
 import logging
 import sys
 import threading
@@ -109,13 +111,23 @@ def _check_drawn(icon: pystray.Icon, failures: list[Exception]) -> None:
     gtk_backend.GLib.idle_add(check)
 
 
+def _notification_text(message: str) -> str:
+    """`message` as this system's notifications take it (CL-0345)."""
+    if sys.platform.startswith('linux'):
+        return html.escape(message, quote=False)    # the body may be read as markup
+    if sys.platform == 'win32':
+        # The field holds 256 UTF-16 units; pystray raises on more.
+        return message.encode('utf-16-le')[:2 * 255].decode('utf-16-le', errors='ignore')
+    return message
+
+
 def _show_reminder(icon: pystray.Icon, reminder: Callable[[], str | None]) -> None:
     """Show the birthday message, if there is one (CL-0307). Never raises: a missed
     reminder must not cost the user the tray icon."""
     try:
         message = reminder()
         if message and icon.HAS_NOTIFICATION:
-            icon.notify(message, 'Upcoming birthdays')
+            icon.notify(_notification_text(message), 'Upcoming birthdays')
     except Exception:
         log.exception('The birthday reminder failed')
 
@@ -130,6 +142,9 @@ def run_tray(
     setup callback, which pystray runs on a thread of its own (CL-0177), and an
     icon the Linux backend could not draw (CL-0296)."""
     import pystray  # lazy: backend is chosen at import time, after launcher sets PYSTRAY_BACKEND
+    # Starting GTK takes over the desktop's language, for strftime too: a German
+    # desktop has no AM or PM, so 03:00 and 15:00 would read the same (CL-0345).
+    locale.setlocale(locale.LC_TIME, 'C')
 
     menu = pystray.Menu(
         pystray.MenuItem('Open Contact List', lambda icon, item: _open(port)),

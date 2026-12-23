@@ -3,9 +3,9 @@ from-source `./run.sh` (both route through here).
 
 Responsibilities, in order:
  1. If invoked with --google-auth (frozen only), run the OAuth flow and exit.
- 2. If the port is already in use, open the browser and exit. With PORT set, fail
+ 2. When frozen, create the config dir and install a file log (no console).
+ 3. If the port is already in use, open the browser and exit. With PORT set, fail
     instead; a managed start opens no browser.
- 3. When frozen, create the config dir and install a file log (no console).
  4. Build the app, start the web server on a background thread, and run the
     system-tray icon on the main thread. A normal start opens NO browser (CL-0060) —
     the tray icon's "Open Contact List" is the way in. Where the tray cannot start
@@ -16,6 +16,7 @@ app.py is unchanged; `python app.py` from source stays a headless server (no tra
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import logging.handlers
 import os
@@ -62,22 +63,34 @@ def _install_file_logging() -> None:
     """Frozen-only: ensure the 0700 config dir exists, then log to a file there.
     Runs before create_app(), so it also guarantees the dir for the frozen DB.
     Sets the root level/formatter itself (app.py's basicConfig is a no-op once a
-    handler exists)."""
-    from config import _CONFIG_DIR, ensure_private_dir
-    ensure_private_dir(_CONFIG_DIR)
+    handler exists). Never raises: the app works without its log."""
+    root = logging.getLogger()
+    # Importing config can already warn, about SECRET_KEY for one, so what it
+    # says is kept until the file is known (CL-0345).
+    early = logging.handlers.MemoryHandler(1000, flushOnClose=False)
+    root.addHandler(early)
+    try:
+        from config import _CONFIG_DIR, ensure_private_dir
+        ensure_private_dir(_CONFIG_DIR)
+    except OSError:
+        return
+    finally:
+        root.removeHandler(early)
     # Rotating so a long-lived desktop install's log can't grow without bound:
     # the live file plus 3 backups, 1 MB each. Werkzeug's request lines are not
     # in it (app.py raises that logger to WARNING).
     handler = logging.handlers.RotatingFileHandler(
         os.path.join(_CONFIG_DIR, 'contact-list.log'),
-        maxBytes=1_000_000, backupCount=3,
+        maxBytes=1_000_000, backupCount=3, encoding='utf-8',
+        delay=True,     # opened by the first line, so one that cannot be is no error here
     )
     handler.setFormatter(
         logging.Formatter('%(asctime)s %(levelname)s %(name)s: %(message)s')
     )
-    root = logging.getLogger()
     root.setLevel(logging.INFO)
     root.addHandler(handler)
+    early.setTarget(handler)
+    early.flush()
 
 
 def _emit(msg: str, *, err: bool = False) -> None:
@@ -91,7 +104,9 @@ def _emit(msg: str, *, err: bool = False) -> None:
     """
     stream = sys.stderr if err else sys.stdout
     if stream is not None:
-        print(msg, file=stream, flush=True)
+        # A process manager may have closed its end; the app runs on without it.
+        with contextlib.suppress(OSError):
+            print(msg, file=stream, flush=True)
 
 
 def _port_in_use(port: int, port_explicit: bool) -> int:
@@ -137,19 +152,20 @@ def main() -> int:
         from google_auth import main as auth_main
         return auth_main()
 
+    if getattr(sys, 'frozen', False):
+        _install_file_logging()
+
     from config import Config, PortError, resolve_port
     try:
         port, port_explicit = resolve_port(Config.PORT)
     except PortError as exc:
+        log.error('%s', exc)    # a windowed build has nowhere to print it
         _emit(f'error: {exc}', err=True)
         return 2
 
     _wait_for_restart_release(port)
     if _port_is_serving('127.0.0.1', port):
         return _port_in_use(port, port_explicit)
-
-    if getattr(sys, 'frozen', False):
-        _install_file_logging()
 
     # On Linux ONLY: use pystray's appindicator backend, set before tray.py imports
     # pystray (docs/specs/2026-07-12-system-tray-icon.md §4.2). A user's own
@@ -158,9 +174,13 @@ def main() -> int:
     if sys.platform.startswith('linux'):
         os.environ.setdefault('PYSTRAY_BACKEND', 'appindicator')
 
-    from werkzeug.serving import make_server
+    from werkzeug.serving import BaseWSGIServer, make_server
 
     from app import create_app
+    if sys.platform == 'win32':
+        # There the option lets a second copy take a port already in use, so two
+        # quick starts would both run (INV-4 of the launchers spec).
+        BaseWSGIServer.allow_reuse_address = False
     try:
         app = create_app()
         # The tray must own the main thread, so the server moves to a dedicated

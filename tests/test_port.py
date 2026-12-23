@@ -2,7 +2,7 @@
 
 Precedence is PORT → CONTACT_LIST_PORT → 5002. PORT is the machine-facing knob
 (range-checked, never silently defaulted); CONTACT_LIST_PORT is the human one
-(unchanged behaviour, no range check).
+(any real port, else a warning and 5002).
 """
 
 import pytest
@@ -71,8 +71,9 @@ def test_contact_list_port_keeps_its_range(monkeypatch):
     assert config._contact_list_port() == 80
 
 
-def test_contact_list_port_garbage_falls_back(monkeypatch):
-    monkeypatch.setenv('CONTACT_LIST_PORT', 'abc')
+@pytest.mark.parametrize('bad', ['abc', '0', '-1', '65536'])
+def test_contact_list_port_garbage_falls_back(monkeypatch, bad):
+    monkeypatch.setenv('CONTACT_LIST_PORT', bad)
     assert config._contact_list_port() == DEFAULT_PORT
 
 

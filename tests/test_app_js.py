@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from flask import render_template
 from werkzeug.serving import make_server
 
 import models
@@ -72,15 +73,32 @@ _AFTER = '''
 '''
 
 
-@pytest.fixture()
-def run_js(app, tmp_path) -> Iterator[Callable[..., Any]]:
-    """run_js(path, check): what the JavaScript `check` returns on that page.
-    `first` runs before app.js; `width` is the window's, in pixels."""
+def _need_chrome() -> None:
     if _CHROME is None:
         if os.environ.get('CONTACT_LIST_REQUIRE_CHROME'):
             pytest.fail('Chrome or Chromium is needed for these tests and was not found')
         pytest.skip('Chrome or Chromium not found')
 
+
+def _print_page(folder: Path, url: str, width: int = 1200) -> subprocess.CompletedProcess[str]:
+    """Open `url` in headless Chrome; stdout is the page once its scripts have run."""
+    return subprocess.run(
+        [_CHROME, '--headless=new', '--disable-gpu', '--no-first-run',
+         '--disable-background-networking', '--disable-component-update',
+         f'--user-data-dir={folder / "chrome"}', f'--window-size={width},900',
+         # The clock runs ahead until this much page time has passed, so a
+         # request the page makes has been answered before the page is printed.
+         '--virtual-time-budget=4000', '--dump-dom', url],
+        capture_output=True, text=True, encoding='utf-8', timeout=60, check=False,
+        env={**os.environ, 'HOME': str(folder), 'XDG_CONFIG_HOME': str(folder)},
+    )
+
+
+@pytest.fixture()
+def run_js(app, tmp_path) -> Iterator[Callable[..., Any]]:
+    """run_js(path, check): what the JavaScript `check` returns on that page.
+    `first` runs before app.js; `width` is the window's, in pixels."""
+    _need_chrome()
     script = {'before': '', 'after': ''}
     source = (Path(app.static_folder) / 'app.js').read_text(encoding='utf-8')
 
@@ -97,17 +115,7 @@ def run_js(app, tmp_path) -> Iterator[Callable[..., Any]]:
     def run(path: str, check: str, first: str = '', width: int = 1200) -> Any:
         script['before'] = _BEFORE + first
         script['after'] = _AFTER.replace('CHECK', check)
-        done = subprocess.run(
-            [_CHROME, '--headless=new', '--disable-gpu', '--no-first-run',
-             '--disable-background-networking', '--disable-component-update',
-             f'--user-data-dir={tmp_path / "chrome"}', f'--window-size={width},900',
-             # The clock runs ahead until this much page time has passed, so a
-             # request the page makes has been answered before the page is printed.
-             '--virtual-time-budget=4000', '--dump-dom',
-             f'http://127.0.0.1:{server.server_port}{path}'],
-            capture_output=True, text=True, encoding='utf-8', timeout=60, check=False,
-            env={**os.environ, 'HOME': str(tmp_path), 'XDG_CONFIG_HOME': str(tmp_path)},
-        )
+        done = _print_page(tmp_path, f'http://127.0.0.1:{server.server_port}{path}', width)
         found = re.search(r'<pre id="js-result">(.*?)</pre>', done.stdout, re.S)
         assert found, f'no result from Chrome ({done.returncode}): {done.stderr[-2000:]}'
         result = json.loads(html.unescape(found.group(1)))
@@ -663,3 +671,37 @@ class TestKeyboard:
                        [True, 'confirm-yes'], [True, 'confirm-no'],     # from the page
                        [True, 'confirm-yes'], [True, 'confirm-no'],     # round the ends
                        [False, 'confirm-yes']]    # the browser moves it to the next button
+
+
+def test_the_restart_page_waits_until_the_server_answers(app, tmp_path):
+    """CL-0345: a fixed wait of 3 seconds was too short for a packaged start."""
+    _need_chrome()
+    with app.test_request_context():
+        page = render_template('server_action.html', action='restart').encode()
+    asked = []
+
+    def server_app(environ, start_response):
+        path = environ['PATH_INFO']
+        if path.startswith('/static/'):
+            return app(environ, start_response)
+        if path == '/restarting':
+            body, status = page, '200 OK'
+        elif path == '/contacts':
+            asked.append(path)
+            body, status = b'<p>back again</p>', '200 OK' if len(asked) > 2 else '503 Not Yet'
+        else:
+            body, status = b'', '404 Not Found'     # /favicon.ico
+        start_response(status, [('Content-Type', 'text/html')])
+        return [body]
+
+    server = make_server('127.0.0.1', 0, server_app, threaded=True)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        done = _print_page(tmp_path, f'http://127.0.0.1:{server.server_port}/restarting')
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+    assert 'back again' in done.stdout, done.stderr[-2000:]
+    assert len(asked) >= 3

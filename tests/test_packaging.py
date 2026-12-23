@@ -2,7 +2,9 @@ import logging
 import os
 import re
 import stat
+import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -90,6 +92,14 @@ class TestFileLogging:
         assert 'aaa' in (log_dir / 'contact-list.log.1').read_text()
         assert 'aaa' not in (log_dir / 'contact-list.log').read_text()
 
+    @pytest.mark.skipif(sys.platform == 'win32', reason='a folder cannot be opened there')
+    def test_a_log_that_cannot_be_opened_stops_nothing(self, log_dir):
+        """CL-0345."""
+        (log_dir / 'contact-list.log').unlink(missing_ok=True)
+        (log_dir / 'contact-list.log').mkdir()
+        launcher._install_file_logging()
+        logging.getLogger('some.module').info('it happened')
+
     @pytest.mark.skipif(sys.platform == 'win32', reason='no POSIX file modes (CL-0122)')
     def test_the_folder_is_private(self, log_dir):
         assert stat.S_IMODE(log_dir.stat().st_mode) == 0o700
@@ -130,3 +140,16 @@ def test_pystray_in_requirements():
     with open(os.path.join(root, 'requirements.txt')) as f:
         packages = [re.match(r'[\w.-]*', line).group() for line in f]
     assert 'pystray' in packages
+
+
+def test_a_warning_from_importing_config_reaches_the_log(tmp_path):
+    """CL-0345: a packaged build has no console to print it on."""
+    code = ('import sys; sys.frozen = True; import launcher; '
+            'launcher._port_is_serving = lambda *a: True; '
+            'launcher.open_url = lambda url: None; launcher.main()')
+    subprocess.run(
+        [sys.executable, '-c', code], cwd=Path(launcher.__file__).parent, check=True, timeout=60,
+        env={**os.environ, 'HOME': str(tmp_path), 'USERPROFILE': str(tmp_path),
+             'SECRET_KEY': 'short', 'CONTACT_LIST_PORT': 'abc'})
+    text = next(tmp_path.rglob('contact-list.log')).read_text()
+    assert 'SECRET_KEY' in text and "CONTACT_LIST_PORT='abc'" in text

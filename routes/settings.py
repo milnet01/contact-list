@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import sqlite3
 
 import phonenumbers
@@ -45,6 +46,8 @@ def _page_data() -> dict:
         'open_tab': tab if tab in _TABS else _TABS[0],
         'backups': backup.list_backups(current_app.config['BACKUPS_DIR']),
         'backups_dir': current_app.config['BACKUPS_DIR'],
+        # Restarting would escape the process manager that started it (CL-0345).
+        'managed': os.environ.get('LWSM_MANAGED') == '1',
         'backup_kinds': _BACKUP_KINDS,
         'timezones': settings_mod.timezones(),
         'date_formats': settings_mod.DATE_FORMATS,

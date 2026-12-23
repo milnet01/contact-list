@@ -169,7 +169,7 @@ def _persist_secret_key(key_path: str, key: str) -> str:
 DEFAULT_PORT = 5002
 # PORT is how an automated process manager names a port, and a manager never has
 # a good reason to ask for a privileged one. CONTACT_LIST_PORT (a human choosing
-# a port for their own program) keeps its original range: none (CL-0056).
+# a port for their own program) may name any real port (CL-0056).
 PORT_MIN = 1024
 PORT_MAX = 65535
 
@@ -186,20 +186,22 @@ class PortError(ValueError):
 def _contact_list_port() -> int:
     """``CONTACT_LIST_PORT`` → 5002, the human-facing knob.
 
-    Any integer is accepted, with no range check. A non-integer warns and
+    Any real port is accepted, privileged ones too. Anything else warns and
     falls back instead of raising, because this runs at import of config,
-    where a traceback helps nobody.
+    where a traceback helps nobody. 0 would bind a port nobody is told.
     """
     raw = os.environ.get('CONTACT_LIST_PORT')
     if not raw:
         return DEFAULT_PORT
     try:
-        return int(raw)
+        port = int(raw)
     except ValueError:
-        _log.warning(
-            'CONTACT_LIST_PORT=%r is not a number; falling back to %d', raw, DEFAULT_PORT
-        )
-        return DEFAULT_PORT
+        port = 0
+    if 1 <= port <= PORT_MAX:
+        return port
+    _log.warning('CONTACT_LIST_PORT=%r is not a port number; falling back to %d',
+                 raw, DEFAULT_PORT)
+    return DEFAULT_PORT
 
 
 def resolve_port(default: int | None = None) -> tuple[int, bool]:

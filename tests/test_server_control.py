@@ -135,6 +135,14 @@ class TestServerControlRoute:
         assert b'Restarting' in resp.data
         assert calls == ['restart']
 
+    def test_a_managed_run_does_not_offer_them(self, client, monkeypatch):
+        """CL-0345: a restart would escape the program that started it."""
+        assert b'Restart server' in client.get('/settings').data
+        monkeypatch.setenv('LWSM_MANAGED', '1')
+        page = client.get('/settings').data
+        assert b'Restart server' not in page and b'Shut down server' not in page
+        assert b'Another program started this server' in page
+
     def test_shutdown_schedules_and_renders(self, client, monkeypatch):
         calls = []
         monkeypatch.setattr(server_control, 'schedule', calls.append)
