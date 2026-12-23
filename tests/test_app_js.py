@@ -250,6 +250,16 @@ def test_a_card_has_a_line_on_its_left_edge(run_js, app, layout):
 
 
 class TestListSelection:
+    def test_boxes_the_browser_ticks_again_show_the_bar(self, run_js, app):
+        """CL-0341: after Back, the browser restores ticks and sends no change."""
+        _contact(app, 'Ann')
+        assert run_js('/contacts', '''
+            var out = [$('#bulk-bar').hidden];
+            $('.row-select').checked = true;
+            window.dispatchEvent(new Event('pageshow'));
+            out.push($('#bulk-bar').hidden);
+            return out;''') == [True, False]
+
     def test_select_all_and_clear(self, run_js, app):
         for name in ('Ann', 'Ben'):
             _contact(app, name)
@@ -368,6 +378,28 @@ _HEADINGS = '''
         sorts: seen('th a'),
         plain: seen('th:not(.th-control)'),
     };'''
+
+
+class TestSeeingWhereYouAre:
+    """CL-0340."""
+
+    @pytest.mark.parametrize(('width', 'position'), [(1200, 'sticky'), (600, 'static')])
+    def test_the_search_area_is_not_pinned_in_a_narrow_window(
+            self, run_js, app, width, position):
+        _contact(app, 'Ann')
+        assert run_js('/contacts', '''
+            return getComputedStyle($('.list-controls')).position;
+        ''', width=width) == position
+
+    def test_a_focused_tick_box_has_an_outline(self, run_js, app):
+        _contact(app, 'Ann')
+        assert run_js('/contacts', '''
+            return ['.row-select', '#search-input'].map(function (sel) {
+                $(sel).focus({ focusVisible: true });
+                var style = getComputedStyle($(sel));
+                return style.outlineStyle + ' ' + style.outlineWidth;
+            });
+        ''') == ['solid 2px', 'solid 2px']
 
 
 class TestSelectAndSortWithoutTheTable:
@@ -495,6 +527,12 @@ class TestRecentlyViewed:
         assert got == {'shown': ['Ben', 'Ann Smith'], 'hidden': False,
                        'kept': ['Ben', 'Ann Smith']}
 
+    def test_an_emoji_stays_whole(self, run_js, app):
+        cid = _contact(app, '\U0001f600 Joy')
+        assert run_js('/contacts', '''
+            return $('#recently-viewed .avatar').textContent;
+        ''', first=self._stored((cid, '\U0001f600 Joy'))) == '\U0001f600'
+
     def test_nothing_left_shows_nothing(self, run_js):
         got = run_js('/contacts', self.CHECK, first=self._stored((999, 'Gone')))
         assert got == {'shown': [], 'hidden': True, 'kept': []}
@@ -554,6 +592,58 @@ class TestKeyboard:
             });
             return out;''')
         assert got == ['ba', True, 'ab', True]
+
+    @pytest.mark.parametrize(('path', 'goes'), [('/contacts', True), ('/contacts/new', False)])
+    def test_n_does_not_leave_a_form(self, run_js, path, goes):
+        """CL-0341. A click on the link is seen; going there would end the test."""
+        got = run_js(path, '''
+            var asked = 0, real = document.querySelector.bind(document);
+            document.querySelector = function (sel) {
+                if (sel.indexOf('/contacts/new') > 0) { asked++; return { href: '#new' }; }
+                return real(sel);
+            };
+            press(document.body, 'n');
+            return asked > 0;''')
+        assert got is goes
+
+    def test_shortcuts_work_from_a_tick_box(self, run_js, app):
+        _contact(app, 'Ann')
+        assert run_js('/contacts', '''
+            $('.row-select').focus();
+            press($('.row-select'), '/');
+            var out = [document.activeElement.id];
+            out.push(press($('#search-input'), '/'));
+            return out;''') == ['search-input', False]
+
+    def test_removing_a_field_moves_focus_to_the_next(self, run_js, app):
+        cid = _contact(app, 'Ann', custom_fields=[('a', '1'), ('b', '2')])
+        assert run_js(f'/contacts/{cid}/edit', '''
+            var second = document.querySelectorAll('.remove-field')[1];
+            $('.remove-field').click();
+            var out = [document.activeElement === second];
+            second.click();
+            out.push(document.activeElement.id);
+            return out;''') == [True, 'add-field']
+
+    def test_only_the_handle_drags_a_field(self, run_js, app):
+        cid = _contact(app, 'Ann', custom_fields=[('a', '1')])
+        assert run_js(f'/contacts/{cid}/edit', '''
+            var row = $('.custom-field-row'), out = [];
+            ['[name=cf_value]', '.drag-handle'].forEach(function (sel) {
+                row.querySelector(sel).dispatchEvent(
+                    new MouseEvent('mousedown', { bubbles: true }));
+                out.push(row.draggable);
+            });
+            document.dispatchEvent(new MouseEvent('mouseup'));
+            out.push(row.draggable);
+            return out;''') == [False, True, False]
+
+    def test_a_held_enter_does_not_confirm(self, run_js, app):
+        cid = _contact(app, 'Ann')
+        assert run_js(f'/contacts/{cid}', '''
+            $('[data-confirm]').click();
+            return [press(document.activeElement, 'Enter', { repeat: true }),
+                    press(document.activeElement, 'Enter')];''') == [True, False]
 
     def test_tab_stays_in_the_confirm_dialog(self, run_js, app):
         """CL-0195: clicking the message leaves focus on the page itself."""

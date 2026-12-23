@@ -41,7 +41,7 @@
             {{ icon('mail') }}
             Email
         </dt>
-        <dd><a href="mailto:{{ contact.email }}">{{ contact.email }}</a></dd>
+        <dd><a href="mailto:{{ contact.email|urlencode|replace('%40', '@') }}">{{ contact.email }}</a></dd>
         {% endif %}
 
         {% if contact.phone %}

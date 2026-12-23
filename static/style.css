@@ -1,22 +1,26 @@
 /* === Reset & Base === */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
+/* tests/test_contrast.py checks that text can be read in every theme, 4.5 to 1.
+   --on-accent is for text on --primary and --danger. */
+
 /* === Light Theme === */
 :root {
     --bg: #f0f2f5;
     --surface: #ffffff;
     --surface-hover: #f8f9fb;
     --text: #1a1a2e;
-    --text-muted: #6b7280;
-    --text-faint: #9ca3af;
+    --text-muted: #676d7b;
+    --text-faint: #696d75;
     --border: #d1d5db;
     --border-light: #e5e7eb;
-    --primary: #3b82f6;
-    --primary-hover: #2563eb;
+    --primary: #2563eb;
+    --primary-hover: #1d4ed8;
     --primary-soft: #dbeafe;
     --primary-text: #1e40af;
-    --danger: #ef4444;
-    --danger-hover: #dc2626;
+    --on-accent: #ffffff;
+    --danger: #dc2626;
+    --danger-hover: #b91c1c;
     --danger-soft: #fee2e2;
     --success-bg: #d1fae5;
     --success-text: #065f46;
@@ -42,13 +46,14 @@
         --surface-hover: #222632;
         --text: #e4e6eb;
         --text-muted: #9ca3af;
-        --text-faint: #6b7280;
+        --text-faint: #878d98;
         --border: #2d3140;
         --border-light: #252836;
         --primary: #60a5fa;
         --primary-hover: #93bbfd;
         --primary-soft: rgba(96,165,250,0.15);
         --primary-text: #93bbfd;
+        --on-accent: #11131a;
         --danger: #f87171;
         --danger-hover: #fca5a5;
         --danger-soft: rgba(248,113,113,0.15);
@@ -68,10 +73,11 @@
 /* Explicit dark */
 [data-theme="dark"] {
     --bg: #0f1117; --surface: #1a1d27; --surface-hover: #222632;
-    --text: #e4e6eb; --text-muted: #9ca3af; --text-faint: #6b7280;
+    --text: #e4e6eb; --text-muted: #9ca3af; --text-faint: #878d98;
     --border: #2d3140; --border-light: #252836;
     --primary: #60a5fa; --primary-hover: #93bbfd;
     --primary-soft: rgba(96,165,250,0.15); --primary-text: #93bbfd;
+    --on-accent: #11131a;
     --danger: #f87171; --danger-hover: #fca5a5; --danger-soft: rgba(248,113,113,0.15);
     --success-bg: rgba(52,211,153,0.15); --success-text: #6ee7b7;
     --error-bg: rgba(248,113,113,0.15); --error-text: #fca5a5;
@@ -83,11 +89,12 @@
 /* Explicit light */
 [data-theme="light"] {
     --bg: #f0f2f5; --surface: #ffffff; --surface-hover: #f8f9fb;
-    --text: #1a1a2e; --text-muted: #6b7280; --text-faint: #9ca3af;
+    --text: #1a1a2e; --text-muted: #676d7b; --text-faint: #696d75;
     --border: #d1d5db; --border-light: #e5e7eb;
-    --primary: #3b82f6; --primary-hover: #2563eb;
+    --primary: #2563eb; --primary-hover: #1d4ed8;
     --primary-soft: #dbeafe; --primary-text: #1e40af;
-    --danger: #ef4444; --danger-hover: #dc2626; --danger-soft: #fee2e2;
+    --on-accent: #ffffff;
+    --danger: #dc2626; --danger-hover: #b91c1c; --danger-soft: #fee2e2;
     --success-bg: #d1fae5; --success-text: #065f46;
     --error-bg: #fee2e2; --error-text: #991b1b;
     --warning-bg: #fef3c7; --warning-text: #92400e;
@@ -99,14 +106,15 @@
 
 /* === Nord === */
 [data-theme="nord"] {
-    --bg: #2e3440; --surface: #3b4252; --surface-hover: #434c5e;
-    --text: #eceff4; --text-muted: #d8dee9; --text-faint: #a0aec0;
+    --bg: #2e3440; --surface: #3b4252; --surface-hover: #414a5b;
+    --text: #eceff4; --text-muted: #d8dee9; --text-faint: #aebac9;
     --border: #4c566a; --border-light: #434c5e;
-    --primary: #88c0d0; --primary-hover: #8fbcbb;
-    --primary-soft: rgba(136,192,208,0.15); --primary-text: #88c0d0;
+    --primary: #8cc2d1; --primary-hover: #afcfcf;
+    --primary-soft: rgba(136,192,208,0.15); --primary-text: #a5cfdb;
+    --on-accent: #11131a;
     --danger: #bf616a; --danger-hover: #d08770; --danger-soft: rgba(191,97,106,0.15);
     --success-bg: rgba(163,190,140,0.15); --success-text: #a3be8c;
-    --error-bg: rgba(191,97,106,0.15); --error-text: #bf616a;
+    --error-bg: rgba(191,97,106,0.15); --error-text: #d69aa0;
     --warning-bg: rgba(235,203,139,0.15); --warning-text: #ebcb8b;
     --row-alt: rgba(255,255,255,0.03);
     --shadow: 0 1px 3px rgba(0,0,0,0.3); --shadow-md: 0 4px 6px rgba(0,0,0,0.3); --shadow-lg: 0 10px 15px rgba(0,0,0,0.4);
@@ -115,13 +123,14 @@
 /* === Solarized Light === */
 [data-theme="solarized"] {
     --bg: #fdf6e3; --surface: #eee8d5; --surface-hover: #e8e1cb;
-    --text: #657b83; --text-muted: #839496; --text-faint: #93a1a1;
+    --text: #48575d; --text-muted: #596566; --text-faint: #5d6565;
     --border: #d3cbab; --border-light: #ddd6b8;
-    --primary: #268bd2; --primary-hover: #2176b8;
-    --primary-soft: rgba(38,139,210,0.12); --primary-text: #268bd2;
-    --danger: #dc322f; --danger-hover: #cb4b16; --danger-soft: rgba(220,50,47,0.12);
-    --success-bg: rgba(133,153,0,0.12); --success-text: #859900;
-    --error-bg: rgba(220,50,47,0.12); --error-text: #dc322f;
+    --primary: #1d689e; --primary-hover: #1a5d91;
+    --primary-soft: rgba(38,139,210,0.12); --primary-text: #1b6497;
+    --on-accent: #ffffff;
+    --danger: #dc322f; --danger-hover: #b74414; --danger-soft: rgba(220,50,47,0.12);
+    --success-bg: rgba(133,153,0,0.12); --success-text: #617000;
+    --error-bg: rgba(220,50,47,0.12); --error-text: #bf2c29;
     --warning-bg: rgba(181,137,0,0.15); --warning-text: #7a5c00;
     --row-alt: rgba(0,0,0,0.03);
     --shadow: 0 1px 3px rgba(0,0,0,0.08); --shadow-md: 0 4px 6px rgba(0,0,0,0.08); --shadow-lg: 0 10px 15px rgba(0,0,0,0.1);
@@ -129,14 +138,15 @@
 
 /* === Dracula === */
 [data-theme="dracula"] {
-    --bg: #282a36; --surface: #44475a; --surface-hover: #4e5270;
-    --text: #f8f8f2; --text-muted: #bfc0cb; --text-faint: #6272a4;
+    --bg: #282a36; --surface: #343746; --surface-hover: #3c3f52;
+    --text: #f8f8f2; --text-muted: #bfc0cb; --text-faint: #a2acc9;
     --border: #555872; --border-light: #44475a;
-    --primary: #bd93f9; --primary-hover: #caa8fc;
-    --primary-soft: rgba(189,147,249,0.15); --primary-text: #bd93f9;
+    --primary: #c199f9; --primary-hover: #cba9fc;
+    --primary-soft: rgba(189,147,249,0.15); --primary-text: #caa8fa;
+    --on-accent: #11131a;
     --danger: #ff5555; --danger-hover: #ff7777; --danger-soft: rgba(255,85,85,0.15);
     --success-bg: rgba(80,250,123,0.12); --success-text: #50fa7b;
-    --error-bg: rgba(255,85,85,0.15); --error-text: #ff5555;
+    --error-bg: rgba(255,85,85,0.15); --error-text: #ff7474;
     --warning-bg: rgba(241,250,140,0.12); --warning-text: #f1fa8c;
     --row-alt: rgba(255,255,255,0.03);
     --shadow: 0 1px 3px rgba(0,0,0,0.3); --shadow-md: 0 4px 6px rgba(0,0,0,0.3); --shadow-lg: 0 10px 15px rgba(0,0,0,0.4);
@@ -145,10 +155,11 @@
 /* === Rose === */
 [data-theme="rose"] {
     --bg: #fff1f2; --surface: #ffffff; --surface-hover: #fff5f6;
-    --text: #3f1520; --text-muted: #9f6275; --text-faint: #c4899a;
+    --text: #3f1520; --text-muted: #995e70; --text-faint: #8f6470;
     --border: #f0c4cd; --border-light: #f5dae0;
-    --primary: #e11d48; --primary-hover: #be123c;
+    --primary: #d81c45; --primary-hover: #be123c;
     --primary-soft: rgba(225,29,72,0.1); --primary-text: #be123c;
+    --on-accent: #ffffff;
     --danger: #dc2626; --danger-hover: #b91c1c; --danger-soft: #fee2e2;
     --success-bg: #d1fae5; --success-text: #065f46;
     --error-bg: #fee2e2; --error-text: #991b1b;
@@ -164,6 +175,7 @@
     --border: #555555; --border-light: #333333;
     --primary: #5cb8ff; --primary-hover: #8ad0ff;
     --primary-soft: rgba(92,184,255,0.2); --primary-text: #8ad0ff;
+    --on-accent: #11131a;
     --danger: #ff4d4d; --danger-hover: #ff8080; --danger-soft: rgba(255,77,77,0.2);
     --success-bg: rgba(0,255,0,0.15); --success-text: #4dff4d;
     --error-bg: rgba(255,77,77,0.2); --error-text: #ff8080;
@@ -242,7 +254,7 @@ header > nav {
 .nav-links a:hover,
 .nav-links a.active {
     background: var(--primary-soft);
-    color: var(--primary);
+    color: var(--primary-text);
     text-decoration: none;
 }
 .nav-links a.active { font-weight: 600; }
@@ -251,7 +263,7 @@ header > nav {
     display: inline-block;
     font-size: 0.65rem;
     background: var(--primary);
-    color: #fff;
+    color: var(--on-accent);
     padding: 0.05rem 0.4rem;
     border-radius: 999px;
     line-height: 1.4;
@@ -344,7 +356,7 @@ h2 { font-size: 1.2rem; font-weight: 600; margin-bottom: 0.75rem; }
     font-size: 1.2rem;
     cursor: pointer;
     color: inherit;
-    opacity: 0.6;
+    opacity: 0.8;
     padding: 0.25rem 0.5rem;
     line-height: 1;
 }
@@ -381,7 +393,7 @@ h2 { font-size: 1.2rem; font-weight: 600; margin-bottom: 0.75rem; }
     border: none;
     border-radius: 50%;
     background: var(--primary);
-    color: #fff;
+    color: var(--on-accent);
     box-shadow: var(--shadow);
     cursor: pointer;
 }
@@ -454,19 +466,19 @@ img.avatar {
 }
 
 /* Deterministic avatar colors based on first letter */
-.avatar-A,.avatar-N { background: #6366f1; }
-.avatar-B,.avatar-O { background: #8b5cf6; }
-.avatar-C,.avatar-P { background: #a855f7; }
-.avatar-D,.avatar-Q { background: #d946ef; }
-.avatar-E,.avatar-R { background: #ec4899; }
-.avatar-F,.avatar-S { background: #f43f5e; }
-.avatar-G,.avatar-T { background: #ef4444; }
-.avatar-H,.avatar-U { background: #f97316; }
-.avatar-I,.avatar-V { background: #eab308; }
-.avatar-J,.avatar-W { background: #84cc16; }
-.avatar-K,.avatar-X { background: #22c55e; }
-.avatar-L,.avatar-Y { background: #14b8a6; }
-.avatar-M,.avatar-Z { background: #06b6d4; }
+.avatar-A,.avatar-N { background: #4f46e5; }
+.avatar-B,.avatar-O { background: #7c3aed; }
+.avatar-C,.avatar-P { background: #9333ea; }
+.avatar-D,.avatar-Q { background: #b01bc4; }
+.avatar-E,.avatar-R { background: #cf2170; }
+.avatar-F,.avatar-S { background: #e11d48; }
+.avatar-G,.avatar-T { background: #dc2626; }
+.avatar-H,.avatar-U { background: #c2410c; }
+.avatar-I,.avatar-V { background: #a16207; }
+.avatar-J,.avatar-W { background: #4d7c0f; }
+.avatar-K,.avatar-X { background: #15803d; }
+.avatar-L,.avatar-Y { background: #0f766e; }
+.avatar-M,.avatar-Z { background: #0e7490; }
 .avatar-other { background: #64748b; }
 
 /* === Table === */
@@ -550,9 +562,9 @@ td::before {
     text-transform: uppercase;
     letter-spacing: 0.03em;
 }
-.badge-individual { background: var(--primary-soft); color: var(--primary-text); }
-.badge-company    { background: rgba(234,179,8,0.15); color: #a16207; }
-.badge-google     { background: rgba(99,102,241,0.15); color: #818cf8; }
+.badge-individual { background: var(--primary-soft); }
+.badge-company    { background: rgba(234,179,8,0.15); }
+.badge-google     { background: rgba(99,102,241,0.15); }
 
 /* === Card === */
 .card {
@@ -655,13 +667,14 @@ dd.multiline { white-space: pre-line; }
     font-weight: 500;
     cursor: pointer;
     background: var(--primary);
-    color: #fff;
+    color: var(--on-accent);
     line-height: 1.5;
     text-align: center;
     transition: background var(--transition), transform 0.1s ease, box-shadow var(--transition);
 }
 .btn:hover {
     background: var(--primary-hover);
+    color: var(--on-accent);    /* or a link's a:hover colour hides its words */
     text-decoration: none;
     box-shadow: var(--shadow-md);
 }
@@ -674,7 +687,7 @@ dd.multiline { white-space: pre-line; }
     color: var(--text);
     border: 1px solid var(--border);
 }
-.btn-secondary:hover { background: var(--surface-hover); box-shadow: var(--shadow); }
+.btn-secondary:hover { background: var(--surface-hover); color: var(--text); box-shadow: var(--shadow); }
 
 .btn-danger { background: var(--danger); }
 .btn-danger:hover { background: var(--danger-hover); }
@@ -754,11 +767,13 @@ select {
     background-position: right 0.6rem center;
     padding-right: 2rem;
 }
-input:focus, select:focus, textarea:focus {
-    outline: none;
+input:focus-visible, select:focus-visible, textarea:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
     border-color: var(--primary);
-    box-shadow: 0 0 0 3px var(--primary-soft);
 }
+
+::placeholder { color: var(--text-faint); opacity: 1; }
 
 .search-form input[type="search"] { width: auto; min-width: 220px; }
 .search-form select { width: auto; }
@@ -857,14 +872,14 @@ input:focus, select:focus, textarea:focus {
     color: var(--primary);
     transition: all 0.15s ease;
 }
-.alpha-link:hover:not(.disabled) {
+.alpha-link:hover:not(.disabled, .active) {
     background: var(--primary-soft);
     text-decoration: none;
     transform: scale(1.05);
 }
 .alpha-link.active {
     background: var(--primary);
-    color: #fff;
+    color: var(--on-accent);
     box-shadow: 0 1px 3px rgba(59,130,246,0.4);
 }
 .alpha-link.disabled { color: var(--text-faint); cursor: default; opacity: 0.4; }
@@ -1052,11 +1067,20 @@ input:focus, select:focus, textarea:focus {
 }
 
 /* === Responsive === */
+/* Zoomed in, a window counts as narrow or low: the pinned search area would
+   cover the list (CL-0340). */
+@media (max-width: 640px), (max-height: 600px) {
+    .list-controls { position: static; }
+}
 @media (max-width: 640px) {
     header > nav { flex-wrap: wrap; }
     .nav-toggle { display: block; }
     .nav-links { display: none; width: 100%; flex-direction: column; gap: 0.15rem; }
     .nav-links.open { display: flex; }
+    @media (scripting: none) {      /* the button that opens it needs app.js */
+        .nav-toggle { display: none; }
+        .nav-links { display: flex; }
+    }
     .nav-links a { width: 100%; }
     dl { grid-template-columns: 1fr; }
     dt { margin-top: 0.5rem; }
@@ -1103,12 +1127,11 @@ input:focus, select:focus, textarea:focus {
     border: 1px solid var(--border-light);
 }
 
-/* === Dark themes: badge and scrollbar ===
+/* === Dark themes: scrollbar ===
    The dark look applies in two cases, so each rule is in both blocks. A new dark
    theme joins the list in the second. */
 @media (prefers-color-scheme: dark) {
     :root:not([data-theme]) {
-        & .badge-company { color: #fbbf24; }
         & ::-webkit-scrollbar { width: 8px; }
         & ::-webkit-scrollbar-track { background: var(--bg); }
         & ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
@@ -1116,7 +1139,6 @@ input:focus, select:focus, textarea:focus {
     }
 }
 :is([data-theme="dark"], [data-theme="nord"], [data-theme="dracula"], [data-theme="contrast"]) {
-    & .badge-company { color: #fbbf24; }
     & ::-webkit-scrollbar { width: 8px; }
     & ::-webkit-scrollbar-track { background: var(--bg); }
     & ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
@@ -1125,6 +1147,7 @@ input:focus, select:focus, textarea:focus {
 
 /* === Reduced Motion === */
 @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
     *, *::before, *::after {
         animation-duration: 0.01ms !important;
         animation-iteration-count: 1 !important;
@@ -1143,8 +1166,15 @@ input:focus, select:focus, textarea:focus {
     /* Print every settings tab, not just the active one; drop the tab bar. */
     .tab-panel[hidden] { display: block !important; }
     .tabs.js-tabs .tab-bar { display: none !important; }
-    /* Card view's bar of controls is no use on paper. */
+    /* Card view's bar of controls is no use on paper. Its cards go back to the
+       plain grid: app.js placed them for the width of the window. */
     body.view-card thead.has-controls { display: none; }
+    body.view-card tbody.masonry { display: grid !important; height: auto !important; }
+    body.view-card tbody.masonry tr {
+        position: static !important;
+        width: auto !important;
+        break-inside: avoid;
+    }
 }
 
 /* ---- Layout density (Settings) ---- */
@@ -1268,13 +1298,13 @@ body.view-card .td-check, body.view-card .td-icon { display: inline-block; }
     transition: color var(--transition), transform var(--transition);
 }
 .fav-toggle:hover {
-    color: #f5b301;
+    color: var(--warning-text);
     transform: scale(1.15);
 }
 /* A starred contact renders the ★ glyph and the "Remove from favourites" label;
-   colour it gold so state reads from colour as well as glyph. */
+   colour it amber so state reads from colour as well as glyph. */
 .fav-toggle[aria-label^="Remove"] {
-    color: #f5b301;
+    color: var(--warning-text);
 }
 
 /* CL-0037: contact tags — neutral chips on the list filter bar and detail page */
@@ -1319,5 +1349,4 @@ body.view-card .td-check, body.view-card .td-icon { display: inline-block; }
 }
 .tag-count {
     font-size: 0.72rem;
-    opacity: 0.7;
 }

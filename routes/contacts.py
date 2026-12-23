@@ -365,6 +365,12 @@ def new_contact() -> ResponseReturnValue:
     )
 
 
+def _photo_again() -> list[str]:
+    """For a refused form: a browser never sends back the file that was chosen."""
+    photo = request.files.get('photo')
+    return ['Please choose the photo again.'] if photo and photo.filename else []
+
+
 def _apply_photo(db: sqlite3.Connection, contact_id: int) -> None:
     """Apply a photo upload or removal from the current request to a contact.
 
@@ -446,7 +452,7 @@ def create() -> ResponseReturnValue:
             contact=fields,
             custom_fields=_submitted_custom_fields(request.form),
             editing=False,
-            errors=errors,
+            errors=[*errors, *_photo_again()],
             ref=ref,
             tags_str=request.form.get('tags', ''),
         ), 400
@@ -560,7 +566,7 @@ def update(contact_id: int) -> ResponseReturnValue:
             contact={**fields, 'id': contact_id},
             custom_fields=_submitted_custom_fields(request.form),
             editing=True,
-            errors=errors,
+            errors=[*errors, *_photo_again()],
             ref=ref,
             tags_str=request.form.get('tags', ''),
             # Without these the photo preview and the Remove checkbox vanish,

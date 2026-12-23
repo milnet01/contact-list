@@ -55,7 +55,8 @@
             <label for="email">Email</label>
             <div class="input-icon">
                 {{ icon('mail') }}
-                <input id="email" name="email" type="email" maxlength="254"
+                {# Not type="email": it refuses addresses the app stores, one from Google say. #}
+                <input id="email" name="email" type="text" inputmode="email" maxlength="254"
                        value="{{ contact.email if contact and contact.email else '' }}">
             </div>
         </div>

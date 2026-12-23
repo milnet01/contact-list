@@ -706,7 +706,7 @@ accepted (`_safe_ref` in `routes/contacts.py`); anything else is dropped.
 
 - **Mobile-first responsive layout.** Works on phone and desktop.
 - **No JavaScript required for core functionality.** JS enhances (live search, dynamic custom field rows, drag-and-drop reorder) but forms work without it.
-- **Accessible.** Semantic HTML, ARIA labels, `focus-visible` outlines, `prefers-reduced-motion` support, sufficient contrast, keyboard navigable.
+- **Accessible.** Semantic HTML, ARIA labels, `focus-visible` outlines, `prefers-reduced-motion` support, text contrast of 4.5 to 1 in every theme (`tests/test_contrast.py`), keyboard navigable.
 - **Print-friendly.** `@media print` rules hide navigation and action buttons.
 - **Minimal color palette.** Neutral base, single accent color for actions.
 - **Fast perceived performance.** Full page loads, no SPA loading spinners.

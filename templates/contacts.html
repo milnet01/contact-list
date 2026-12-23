@@ -59,12 +59,12 @@
 
 <nav class="alpha-nav" aria-label="Alphabetical navigation">
     <a href="{{ list_link({'letter': none}) }}"
-       class="alpha-link {{ 'active' if not letter }}">All</a>
+       class="alpha-link {{ 'active' if not letter }}"{% if not letter %} aria-current="true"{% endif %}>All</a>
     {% for l in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' %}
         {% set count = letter_counts.get(l, 0) %}
         {% if count %}
             <a href="{{ list_link({'letter': l}) }}"
-               class="alpha-link {{ 'active' if letter == l }}"
+               class="alpha-link {{ 'active' if letter == l }}"{% if letter == l %} aria-current="true"{% endif %}
                title="{{ count }} contact{{ 's' if count != 1 }}">{{ l }}</a>
         {% else %}
             <span class="alpha-link disabled">{{ l }}</span>
@@ -73,7 +73,7 @@
     {% set other_count = letter_counts.get('#', 0) %}
     {% if other_count %}
         <a href="{{ list_link({'letter': '#'}) }}"
-           class="alpha-link {{ 'active' if letter == '#' }}"
+           class="alpha-link {{ 'active' if letter == '#' }}"{% if letter == '#' %} aria-current="true"{% endif %}
            title="{{ other_count }} contact{{ 's' if other_count != 1 }}">#</a>
     {% else %}
         <span class="alpha-link disabled">#</span>
@@ -90,7 +90,7 @@
         {% for key, a in active_by_key.items() %}{% if key != t.key %}{% set ns.target = ns.target + [a] %}{% endif %}{% endfor %}
         {% if not is_active %}{% set ns.target = ns.target + [t.name] %}{% endif %}
         <a href="{{ list_link({'tag': ns.target}) }}"
-           class="tag-chip {{ 'active' if is_active }}">{{ t.name }} <span class="tag-count">{{ t.cnt }}</span></a>
+           class="tag-chip {{ 'active' if is_active }}"{% if is_active %} aria-current="true"{% endif %}>{{ t.name }} <span class="tag-count">{{ t.cnt }}</span></a>
     {% endfor %}
 </nav>
 {% endif %}

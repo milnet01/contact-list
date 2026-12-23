@@ -4,6 +4,7 @@ message or works; it never gives an error page and never drops data silently."""
 from __future__ import annotations
 
 import html
+import io
 import re
 from typing import ClassVar
 
@@ -296,6 +297,21 @@ class TestAContactThatChangedMeanwhile:
         assert ('Nothing was merged' in page) == changed
         with app.app_context():
             assert (models.get_contact(get_db(), b) is None) != changed
+
+
+def test_a_refused_form_asks_for_the_photo_again(app, client):
+    """CL-0341: a browser never sends back the file that was chosen."""
+    for photo, asked in (((io.BytesIO(b'x'), 'me.png'), True), ((io.BytesIO(b''), ''), False)):
+        page = _post(client, '/contacts', type='individual', name='', photo=photo)
+        assert page.status_code == 400
+        assert ('choose the photo again' in page.get_data(as_text=True)) == asked
+
+
+def test_an_email_link_is_encoded(app, client):
+    """CL-0341: "?" in an address used to start the message's own settings."""
+    cid = _contact(app, email='a?b&c@example.com')
+    assert 'href="mailto:a%3Fb%26c@example.com"' in client.get(
+        f'/contacts/{cid}').get_data(as_text=True)
 
 
 class TestValuesTheFormWouldRefuse:

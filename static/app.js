@@ -112,7 +112,9 @@ startFeature(function () {
     document.addEventListener('keydown', function (e) {
         if (!modal || modal.hidden) return;
         e.stopImmediatePropagation();
-        if (e.key === 'Escape') { closeModal(false); }
+        // The Enter still held down from the button that opened the dialog.
+        if (e.repeat && e.key === 'Enter') { e.preventDefault(); }
+        else if (e.key === 'Escape') { closeModal(false); }
         else if (e.key === 'Tab') { keepTabInModal(e); }
     });
 
@@ -207,6 +209,11 @@ startFeature(function () {
         lastCount = count;
     }
 
+    // Going back to the page, the browser ticks the boxes again without a word.
+    window.addEventListener('pageshow', function () {
+        if (selectedCount() !== lastCount) updateBulkBar();
+    });
+
     if (selectAll) {
         selectAll.addEventListener('change', function () {
             setSelected(rowSelects, selectAll.checked);
@@ -294,9 +301,10 @@ startFeature(function () {
         // the single-character shortcuts below (CL-0084).
         if (e.ctrlKey || e.metaKey || e.altKey) return;
 
-        // Don't capture when typing in inputs
+        // Don't capture when typing in inputs. A tick box takes no typing.
         var tag = (e.target.tagName || '').toLowerCase();
-        if (tag === 'input' || tag === 'textarea' || tag === 'select') {
+        var tickBox = tag === 'input' && /^(checkbox|radio)$/.test(e.target.type);
+        if ((tag === 'input' && !tickBox) || tag === 'textarea' || tag === 'select') {
             if (e.key === 'Escape') { e.target.blur(); }
             return;
         }
@@ -307,8 +315,8 @@ startFeature(function () {
                 e.preventDefault();
                 searchInput.focus();
             }
-        } else if (e.key === 'n') {
-            // Navigate to new contact
+        } else if (e.key === 'n' && !document.querySelector('.form-actions')) {
+            // Navigate to new contact, but not away from a form being filled in
             window.location.href = document.querySelector('a[href*="/contacts/new"]')?.href || '/contacts/new';
         } else if (e.key === 'Escape') {
             // Dismiss the messages that can be dismissed, not a form's error list.
@@ -396,7 +404,8 @@ startFeature(function () {
 
             shown.forEach(function (r) {
                 // Same rule as the avatar macro in templates/_macros.html.
-                var initial = r.name.charAt(0).toUpperCase() || '?';
+                // Array.from keeps an emoji whole; charAt would halve it.
+                var initial = (Array.from(r.name)[0] || '?').toUpperCase();
                 var cls = /^[A-Z]$/.test(initial) ? 'avatar-' + initial : 'avatar-other';
                 var link = document.createElement('a');
                 link.setAttribute('href', r.href);
@@ -550,8 +559,18 @@ startFeature(function () {
         addBtn.title = full ? 'Maximum ' + MAX_CUSTOM_FIELDS + ' custom fields allowed.' : '';
     }
 
+    // Only the handle drags. A row that always could was dragged by an attempt
+    // to select text in its boxes.
+    document.addEventListener('mouseup', function () {
+        container.querySelectorAll('[draggable]').forEach(function (row) {
+            row.removeAttribute('draggable');
+        });
+    });
+
     function makeDraggable(row) {
-        row.setAttribute('draggable', 'true');
+        row.querySelector('.drag-handle').addEventListener('mousedown', function () {
+            row.setAttribute('draggable', 'true');
+        });
         row.addEventListener('dragstart', function (e) {
             dragSrcRow = this;
             this.classList.add('dragging');
@@ -560,6 +579,7 @@ startFeature(function () {
         });
         row.addEventListener('dragend', function () {
             this.classList.remove('dragging');
+            this.removeAttribute('draggable');
             container.querySelectorAll('.custom-field-row').forEach(function (r) {
                 r.classList.remove('drag-over');
             });
@@ -640,8 +660,10 @@ startFeature(function () {
         if (!row) return;
 
         if (target.classList.contains('remove-field')) {
+            var near = row.nextElementSibling || row.previousElementSibling;
             row.remove();
             syncAddButton();
+            (near ? near.querySelector('.remove-field') : addBtn).focus();
         } else if (target.classList.contains('move-up')) {
             var prev = row.previousElementSibling;
             if (prev && prev.classList.contains('custom-field-row')) {

@@ -125,6 +125,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Small faults in the pages are gone.** (CL-0341)
+  Pressing `n` no longer leaves a half-filled form, holding Enter no longer
+  confirms a deletion, shortcuts work after ticking a box, selecting text in a
+  custom field no longer drags it, and cards print in order. A refused form says
+  that the photo must be chosen again.
+
+- **Text is easier to read in every theme.** (CL-0340)
+  Buttons, links, faint text and the coloured initials now have the contrast
+  that is usually recommended. Tick boxes show clearly when the keyboard is on
+  them, the pinned search area no longer covers the list when you zoom in, and
+  a screen reader says which filters are on.
+
 - **A birthday typed in words is no longer deleted by a sync.** (CL-0326)
   Google cannot hold a birthday such as "5 May 1980", and the second sync
   removed it here too.
