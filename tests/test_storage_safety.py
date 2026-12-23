@@ -63,25 +63,12 @@ class TestLockedPhotoFile:
             raise PermissionError('locked')
         monkeypatch.setattr(photos, 'delete_photo', locked)
 
-    def test_merge(self, app, client):
-        keep, lose = _contact_with_png(app), _contact_with_png(app, 'Ada L')
-        resp = client.post('/contacts/merge/apply', data={
-            '_csrf_token': _csrf(client), 'survivor_id': str(keep), 'loser_id': [str(lose)],
-            'field_type': 'individual', 'field_name': 'Ada', 'cf_count': '0',
-        }, follow_redirects=True)
-        assert resp.status_code == 200
-        assert b'Merged 2 contacts into one.' in resp.data
-
-    def test_delete(self, app, client):
-        cid = _contact_with_png(app)
-        resp = client.post(f'/contacts/{cid}/delete', data={'_csrf_token': _csrf(client)})
-        assert resp.status_code == 302
-
-    def test_bulk_delete(self, app, client):
-        cid = _contact_with_png(app)
-        resp = client.post('/contacts/bulk-delete', data={
-            '_csrf_token': _csrf(client), 'selected': [str(cid)]}, follow_redirects=True)
-        assert b'Deleted 1 contact.' in resp.data
+    def test_empty_trash(self, app, client):
+        client.post(f'/contacts/{_contact_with_png(app)}/delete',
+                    data={'_csrf_token': _csrf(client)})
+        resp = client.post('/contacts/trash/empty', data={'_csrf_token': _csrf(client)},
+                           follow_redirects=True)
+        assert b'Deleted 1 contact for good.' in resp.data
 
     def test_remove_photo(self, app, client):
         cid = _contact_with_png(app)

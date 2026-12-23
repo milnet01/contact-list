@@ -134,7 +134,8 @@ user-triggered, no background threads (DESIGN.md §7.2 — sync adds no threads)
   Because sync is delta (`syncToken`), a deleted-locally contact does
   **not** silently reappear on the next normal sync (Google only returns *changed*
   contacts). A contact this app has just written to Google is a changed one, so it
-  is remembered and not added again (§5 Step 1, CL-0295). A deleted contact can
+  is remembered and not added again (§5 Step 1, CL-0295). Nor is one the user deleted or merged away while it is in
+  the trash (CL-0300 spec §4.4). After that it can
   reappear on a **full re-sync** (expired token), or when it is later changed on
   Google. This
   trade-off was the maintainer's choice ("edits + new contacts", not "everything
@@ -281,7 +282,7 @@ own `_mark_edited` call — putting it only in `_write_contact` would miss creat
 - `create_contact` — always (a new user-entered contact).
 - `_write_contact` — always; this covers `update_contact` **and** `merge_contacts`
   (both compose it). `merge_contacts` marks **only the survivor** (its single
-  `_write_contact(survivor_id, …)` call); the losers are deleted and their
+  `_write_contact(survivor_id, …)` call); the losers go to the trash and their
   `contact_edits` rows vanish by `ON DELETE CASCADE` — correct, the survivor is the
   edited row.
 - `import_contact` — it has **two** branches (verified against `models.py`); mark
@@ -390,7 +391,7 @@ resolves it: a Google change made after `started` still counts.
 with `metadata.deleted` set is handled first:
 
 - **Not edited here** (`resourceName` not in `skip_google_ids`): the local contact
-  is deleted, as before.
+  goes to the trash (CL-0300).
 - **Edited here since the last sync, or during this one** (`resourceName` in `skip_google_ids`): the
   local contact is **kept and unlinked** — `google_id` and `etag` set to NULL —
   and nothing else about it changes. The local edit is the newer deliberate act,
@@ -430,6 +431,7 @@ deletion:
 - A contact in `push_echoes` waits until the last sync is `_GOOGLE_LAG` old.
   Google says a write can take minutes to reach its lists.
 - A contact edited here since Step 0 counts as edited: it is unlinked, not deleted.
+  So does one restored from the trash since, which is left pending.
 - A name in a listed contact's `previousResourceNames` counts as listed.
 
 **A contact Google renamed keeps its row (CL-0323).** Google can change a contact's
@@ -443,12 +445,14 @@ the new name, so its tags and favourite mark stay. How the app learns of it:
   answers with the new name. The row is relinked, the added copy is dropped, and
   Google's answer is imported unless the contact was edited here.
 
-Nothing moves if the row under the new name was here at Step 0, or was edited since.
+Nothing moves if the row under the new name was here at Step 0, or was edited or
+restored from the trash since.
 So two contacts merged at Google both stay here. If Google cannot be asked about the
 old name in the same sync, or it is not asked (the limits above), both copies stay,
 and the user can merge them. A renamed contact edited here is
 marked pending with its own baseline, and the next sync pushes it under the new name.
-After a list of changes, one deleted here is not added again under its new name. The API description is the
+After a list of changes, one deleted here is not added again under its new name, and
+one in the trash is relinked to it. The API description is the
 source for all of this; no rename has been seen on a real account.
 
 The pull lists `metadata` in `personFields`, as Google's own sync sample does.
@@ -456,7 +460,8 @@ Google wants a token used with the fields it was issued for. So migration 016
 clears the token once. The next sync then reads the full list, which also fills
 `google_seen`.
 
-A deleted contact's photo file goes with it (photos spec INV-7).
+A deleted contact's photo file stays while the contact is in the trash (photos spec
+INV-7).
 
 **Step 2 — Push.** Runs **after** Step 1's final `db.commit()` (the pull commits
 each page and the sync-token/`last_synced_at` write is deferred to Step 3), so the
@@ -811,7 +816,7 @@ None)`:
 @dataclass
 class SyncResult:
     pulled: int          # contacts imported/updated from Google (as today's count)
-    deleted: int         # contacts deleted here because Google no longer has them (§5 Step 1)
+    deleted: int         # contacts moved to the trash because Google no longer has them (§5 Step 1)
     created: int         # local-only contacts created on Google
     updated: int         # linked contacts updated on Google
     conflicts_google: int  # conflicts resolved Google-wins
@@ -1047,10 +1052,10 @@ Test-first (TDD), mocking the Google API client at the external boundary (DESIGN
   whose pulled person carries `metadata.deleted` survives the sync with its
   local edit intact, is created on Google in the same run (one `createContact`,
   no `get` or `updateContact` for its old `resourceName`), and ends linked to
-  the new `resourceName`. A tombstone for a contact not edited here still
-  deletes it.
+  the new `resourceName`. A tombstone for a contact not edited here moves
+  it to the trash.
 - **A deletion Google did not list (§5 Step 1)** — `tests/test_deleted_on_google.py`:
-  a 404 deletes the contact and its photo file, and is counted. Another error, a
+  a 404 moves the contact to the trash, and is counted. Another error, a
   list with none of our contacts, a contact from another account, one just sent and
   one edited during the sync each delete nothing.
 - **An edit saved during the sync (§5 Step 1, CL-0322)** —
@@ -1161,3 +1166,4 @@ older logs use.
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0323 amendment to §5 Step 1 and §13: a contact Google renamed is relinked, not added again. No invariant added or withdrawn. |
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0314 amendment to §5 Step 2 and §13: contacts sent without an answer are linked by the next pull, not created again. No invariant added or withdrawn. |
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0301 amendment to §5 Step 2: connecting to Google no longer clears `creates_sent`, as that spec's §4.6 settled. No invariant added or withdrawn. |
+| impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0300 amendment to §2, §4, §5 Step 1, §8.1 and §13: a contact deleted here or on Google goes to the trash, and one the user deleted is not added back while it is there. INV-4 and INV-9 stand. |

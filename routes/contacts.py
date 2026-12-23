@@ -371,6 +371,12 @@ def _apply_photo(db: sqlite3.Connection, contact_id: int) -> None:
     """
     stale_ext: str | None = None    # a photo this change replaces or removes
     with photos.change_lock:    # a sync may be storing this contact's photo (CL-0294)
+        # The write lock keeps the contact from going to the trash meanwhile. Its
+        # photo there must not be replaced, nor one be stored that nothing names.
+        db.execute('BEGIN IMMEDIATE')
+        if get_contact(db, contact_id) is None:
+            db.rollback()
+            return
         file = request.files.get('photo')
         if file and file.filename:
             old_ext = get_contact_photo_ext(db, contact_id)
@@ -559,7 +565,7 @@ def bulk_selection() -> list[int]:
     return ids
 
 
-def _contacts_text(count: int) -> str:
+def contacts_text(count: int) -> str:
     return f'{count} contact{"s" if count != 1 else ""}'
 
 
@@ -576,15 +582,15 @@ def bulk_tag() -> ResponseReturnValue:
     elif request.form.get('tag_action') == 'remove':
         had = remove_tags(get_db(), ids, tags)
         if had:
-            flash(f'Untagged {_contacts_text(had)}.', 'success')
+            flash(f'Untagged {contacts_text(had)}.', 'success')
         else:
             flash('None of the selected contacts had that tag.', 'warning')
     else:
         short = add_tags(get_db(), ids, tags)
         if short < len(ids):
-            flash(f'Tagged {_contacts_text(len(ids) - short)}.', 'success')
+            flash(f'Tagged {contacts_text(len(ids) - short)}.', 'success')
         if short:
-            flash(f'{_contacts_text(short)} could not take every tag: '
+            flash(f'{contacts_text(short)} could not take every tag: '
                   f'a contact can have at most {MAX_TAGS}.', 'warning')
     return redirect(bulk_return())
 
@@ -597,7 +603,7 @@ def bulk_favourite() -> ResponseReturnValue:
     if ids:
         favourite = request.form.get('favourite') == '1'
         set_favourites(get_db(), ids, favourite)
-        flash(f'{"Starred" if favourite else "Unstarred"} {_contacts_text(len(ids))}.', 'success')
+        flash(f'{"Starred" if favourite else "Unstarred"} {contacts_text(len(ids))}.', 'success')
     return redirect(bulk_return())
 
 
@@ -615,9 +621,7 @@ def bulk_delete() -> ResponseReturnValue:
         except ValueError as exc:
             flash(f'Too many contacts selected. {exc}.', 'error')
             return redirect(redirect_to)
-        for cid_int, old_ext in deleted:
-            photos.discard_photo(current_app.config, cid_int, old_ext)
-    flash(f'Deleted {_contacts_text(len(deleted))}.', 'success')
+    flash(f'Moved {contacts_text(deleted)} to the trash.', 'success')
     return redirect(redirect_to)
 
 
@@ -628,9 +632,8 @@ def delete(contact_id: int) -> ResponseReturnValue:
     if not contact:
         abort(404)
     with photos.change_lock:
-        old_ext = get_contact_photo_ext(db, contact_id)
         delete_contact(db, contact_id)
-        photos.discard_photo(current_app.config, contact_id, old_ext)
+    flash(f'Moved {contacts_text(1)} to the trash.', 'success')
     ref = _safe_ref(_get_ref())
     if ref:
         return redirect(ref)

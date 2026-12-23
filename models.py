@@ -7,7 +7,7 @@ import operator
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Iterable, Iterator, Sequence, Set
+from collections.abc import Callable, Iterable, Iterator, Sequence, Set
 from contextlib import contextmanager
 from typing import TypedDict
 
@@ -693,11 +693,13 @@ def link_google_contact(
     db: sqlite3.Connection, contact_id: int, google_id: str, etag: str | None
 ) -> None:
     """Record the Google resourceName + etag after push-creating a contact, so a
-    re-run updates rather than re-creates it (two-way sync spec INV-6). Caller commits."""
+    re-run updates rather than re-creates it (two-way sync spec INV-6). One deleted
+    since it was sent is linked in the trash. Caller commits."""
     db.execute(
         'UPDATE contacts SET google_id = ?, etag = ? WHERE id = ?',
         [google_id, etag, contact_id],
     )
+    db.execute('UPDATE trash SET google_id = ? WHERE contact_id = ?', [google_id, contact_id])
 
 
 def set_contact_etag(db: sqlite3.Connection, contact_id: int, etag: str | None) -> None:
@@ -740,15 +742,21 @@ def record_creates_sent(db: sqlite3.Connection, identities: dict[int, str]) -> N
 
 
 def get_creates_sent(db: sqlite3.Connection) -> dict[int, sqlite3.Row]:
-    """The contacts sent to Google and still unlinked, by id (CL-0314)."""
+    """The contacts sent to Google and still unlinked, by id, those in the trash
+    included (CL-0314)."""
     return {r['contact_id']: r for r in db.execute(
         'SELECT s.contact_id, s.identity, s.sent_at FROM creates_sent s '
-        'JOIN contacts c ON c.id = s.contact_id WHERE c.google_id IS NULL')}
+        'JOIN contacts c ON c.id = s.contact_id WHERE c.google_id IS NULL '
+        'UNION ALL SELECT contact_id, sent_identity, sent_at FROM trash '
+        'WHERE google_id IS NULL AND sent_identity IS NOT NULL')}
 
 
 def forget_creates_sent(db: sqlite3.Connection, contact_ids: Iterable[int]) -> None:
     """Google has answered for these contacts. Caller commits."""
-    db.executemany('DELETE FROM creates_sent WHERE contact_id = ?', [(i,) for i in contact_ids])
+    ids = [(i,) for i in contact_ids]
+    db.executemany('DELETE FROM creates_sent WHERE contact_id = ?', ids)
+    db.executemany(
+        'UPDATE trash SET sent_identity = NULL, sent_at = NULL WHERE contact_id = ?', ids)
 
 
 def forget_google_account(db: sqlite3.Connection) -> None:
@@ -760,10 +768,14 @@ def forget_google_account(db: sqlite3.Connection) -> None:
 
 
 def get_edited_google_ids(db: sqlite3.Connection, since: str) -> set[str]:
-    """The linked contacts edited here at or after `since`."""
+    """The linked contacts edited here at or after `since`, and those marked pending:
+    a contact restored from the trash during a sync is one (CL-0300)."""
     return {r['google_id'] for r in db.execute(
-        'SELECT c.google_id FROM contacts c JOIN contact_edits e ON e.contact_id = c.id '
-        'WHERE c.google_id IS NOT NULL AND e.edited_at >= ?', [since])}
+        'SELECT c.google_id FROM contacts c '
+        'LEFT JOIN contact_edits e ON e.contact_id = c.id '
+        'LEFT JOIN sync_pending p ON p.contact_id = c.id '
+        'WHERE c.google_id IS NOT NULL AND (e.edited_at >= ? OR p.contact_id IS NOT NULL)',
+        [since])}
 
 
 # Birthdays are stored as a 'birthday' custom field, either 'YYYY-MM-DD' or the
@@ -1417,17 +1429,13 @@ def update_contact(
 
 
 def delete_contact(db: sqlite3.Connection, contact_id: int) -> None:
-    with db:
-        db.execute('DELETE FROM contacts WHERE id = ?', [contact_id])
-        _gc_orphan_tags(db)  # CL-0037: reap a tag this contact was the last user of
+    """Move a contact to the trash."""
+    delete_contacts(db, [contact_id])
 
 
-def delete_contacts(
-    db: sqlite3.Connection, contact_ids: list[int]
-) -> list[tuple[int, str | None]]:
-    """Delete several contacts in one transaction with one orphan-tag sweep
-    (CL-0068), and return the (id, photo ext) of each one that existed so the
-    caller can remove the photo files once the rows are gone.
+def delete_contacts(db: sqlite3.Connection, contact_ids: list[int]) -> int:
+    """Move several contacts to the trash in one transaction (CL-0068, CL-0300),
+    and return how many existed.
 
     Raises ValueError past MAX_BULK_CONTACTS ids, before touching anything.
     """
@@ -1435,19 +1443,176 @@ def delete_contacts(
     if len(ids) > MAX_BULK_CONTACTS:
         raise ValueError(f'At most {MAX_BULK_CONTACTS} contacts can be deleted at once')
     if not ids:
-        return []
-    marks = ','.join('?' * len(ids))
+        return 0
     with db:
-        found = [
-            (row['id'], row['ext']) for row in db.execute(
-                'SELECT c.id, p.ext FROM contacts c '
-                'LEFT JOIN contact_photos p ON p.contact_id = c.id '
-                f'WHERE c.id IN ({marks})', ids,
-            )
-        ]
-        db.execute(f'DELETE FROM contacts WHERE id IN ({marks})', ids)
-        _gc_orphan_tags(db)
-    return found
+        db.execute('BEGIN IMMEDIATE')   # trash_contacts reads before it writes
+        moved = trash_contacts(db, ids, 'deleted')
+        _gc_orphan_tags(db)  # CL-0037: reap a tag these contacts were the last users of
+    return moved
+
+
+# ---------------------------------------------------------------------------
+# The trash (docs/specs/CL-0300-trash.md)
+# ---------------------------------------------------------------------------
+
+TRASH_DAYS = 30
+
+# The contacts columns kept under their own names in a trash row's `data`. A new
+# column, or a new table with a row per contact, must be kept here too:
+# tests/test_trash.py fails until it is.
+_TRASHED_COLUMNS = ('type', 'name', 'email', 'phone', 'notes', 'etag', 'created_at', 'updated_at')
+
+
+def trash_contacts(db: sqlite3.Connection, contact_ids: Iterable[int], reason: str) -> int:
+    """Move contacts out of `contacts` into the trash, and return how many were
+    there to move. `reason` is 'deleted', 'merged' or 'google'. Their photo files
+    stay where they are. Runs inside the caller's transaction, which must already
+    hold the write lock, or an edit saved in between is lost."""
+    moved = 0
+    for contact_id in contact_ids:
+        contact = db.execute(
+            'SELECT c.*, e.edited_at, p.ext, u.url, s.identity, s.sent_at FROM contacts c '
+            'LEFT JOIN contact_edits e ON e.contact_id = c.id '
+            'LEFT JOIN contact_photos p ON p.contact_id = c.id '
+            'LEFT JOIN contact_photo_sources u ON u.contact_id = c.id '
+            'LEFT JOIN creates_sent s ON s.contact_id = c.id '
+            'WHERE c.id = ?', [contact_id]).fetchone()
+        if contact is None:
+            continue
+        data = {column: contact[column] for column in _TRASHED_COLUMNS}
+        data |= {
+            'edited_at': contact['edited_at'],
+            'photo_source': contact['url'],
+            'favourite': is_favourite(db, contact_id),
+            'custom_fields': [(f['field_name'], f['field_value'])
+                              for f in get_custom_fields(db, contact_id)],
+            'tags': get_contact_tags(db, contact_id),
+        }
+        db.execute(
+            'INSERT INTO trash (contact_id, google_id, reason, sent_identity, sent_at, '
+            'photo_ext, data) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            [contact_id, contact['google_id'], reason, contact['identity'],
+             contact['sent_at'], contact['ext'], json.dumps(data)])
+        db.execute('DELETE FROM contacts WHERE id = ?', [contact_id])
+        moved += 1
+    return moved
+
+
+def count_trash(db: sqlite3.Connection) -> int:
+    return db.execute('SELECT COUNT(*) FROM trash').fetchone()[0]
+
+
+def list_trash(db: sqlite3.Connection, page: int, per_page: int) -> list[sqlite3.Row]:
+    """One page of the trash, newest deletion first, each with its days left."""
+    return db.execute(
+        "SELECT contact_id, reason, deleted_at, data ->> '$.name' AS name, "
+        "data ->> '$.email' AS email, data ->> '$.phone' AS phone, "
+        "MAX(0, ? - CAST(julianday('now') - julianday(deleted_at) AS INTEGER)) AS days_left "
+        'FROM trash ORDER BY deleted_at DESC, contact_id DESC LIMIT ? OFFSET ?',
+        [TRASH_DAYS, per_page, (page - 1) * per_page]).fetchall()
+
+
+def restore_contacts(
+    db: sqlite3.Connection, contact_ids: Iterable[int], has_photo: Callable[[int, str], bool],
+) -> tuple[list[int], list[str]]:
+    """Put contacts back from the trash as they were (trash spec §4.5). Returns the
+    ids restored, and the names of those left in the trash because Google brought
+    them back already. `has_photo` says whether a contact's photo file still exists."""
+    restored: list[int] = []
+    already_here: list[str] = []
+    with db:
+        db.execute('BEGIN IMMEDIATE')
+        for contact_id in contact_ids:
+            row = db.execute('SELECT * FROM trash WHERE contact_id = ?', [contact_id]).fetchone()
+            if row is None:
+                continue
+            data = json.loads(row['data'])
+            if row['google_id'] and db.execute(
+                    'SELECT 1 FROM contacts WHERE google_id = ?', [row['google_id']]).fetchone():
+                already_here.append(data['name'])
+                continue
+            _insert_trashed(db, row, data, has_photo)
+            db.execute('DELETE FROM trash WHERE contact_id = ?', [contact_id])
+            restored.append(contact_id)
+    return restored, already_here
+
+
+def _insert_trashed(
+    db: sqlite3.Connection, row: sqlite3.Row, data: dict, has_photo: Callable[[int, str], bool],
+) -> None:
+    """Write one trashed contact back under its old id. Not through create_contact:
+    that gives a new id, marks the contact edited now, and refuses a long value
+    that came from Google."""
+    contact_id = row['contact_id']
+    # A column a later version added is missing from an older row, and takes its default.
+    columns = [column for column in _TRASHED_COLUMNS if column in data]
+    db.execute(
+        f'INSERT INTO contacts (id, google_id, {", ".join(columns)}) '
+        f'VALUES (?, ?{", ?" * len(columns)})',
+        [contact_id, row['google_id'], *(data[column] for column in columns)])
+    insert_custom_fields(db, contact_id, [(n, v) for n, v in data.get('custom_fields', [])])
+    _link_tags(db, contact_id, data.get('tags', []))
+    sync_lookup(db, contact_id, data['name'], data.get('phone'))
+    if data.get('favourite'):
+        db.execute('INSERT INTO contact_favourites (contact_id) VALUES (?)', [contact_id])
+    if data.get('edited_at'):
+        db.execute('INSERT INTO contact_edits (contact_id, edited_at) VALUES (?, ?)',
+                   [contact_id, data['edited_at']])
+    if row['photo_ext'] and has_photo(contact_id, row['photo_ext']):
+        set_contact_photo(db, contact_id, row['photo_ext'])
+        if data.get('photo_source'):
+            set_photo_source(db, contact_id, data['photo_source'])
+    if row['google_id']:
+        # Google may have changed or deleted it since: the next sync asks.
+        mark_sync_pending(db, contact_id, None)
+    elif row['sent_identity']:
+        db.execute('INSERT INTO creates_sent (contact_id, identity, sent_at) VALUES (?, ?, ?)',
+                   [contact_id, row['sent_identity'], row['sent_at']])
+
+
+def delete_trashed(
+    db: sqlite3.Connection, contact_ids: Iterable[int],
+) -> list[tuple[int, str | None]]:
+    """Delete these contacts from the trash for good. Returns each one's id and photo
+    type, so the caller can remove the files, holding photos.change_lock throughout."""
+    with db:
+        rows = [db.execute('DELETE FROM trash WHERE contact_id = ? '
+                           'RETURNING contact_id, photo_ext', [i]).fetchone()
+                for i in contact_ids]
+    return [(row['contact_id'], row['photo_ext']) for row in rows if row]
+
+
+def empty_trash(
+    db: sqlite3.Connection, older_than_days: int = 0,
+) -> list[tuple[int, str | None]]:
+    """As delete_trashed, for everything that has been in the trash that long."""
+    with db:
+        rows = db.execute(
+            "DELETE FROM trash WHERE deleted_at <= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?) "
+            'RETURNING contact_id, photo_ext', [f'-{older_than_days} days']).fetchall()
+    return [(row['contact_id'], row['photo_ext']) for row in rows]
+
+
+def get_trashed_google_ids(db: sqlite3.Connection) -> set[str]:
+    """The Google names of the contacts the user deleted or merged away, which a
+    sync does not add back while they are in the trash."""
+    return {row['google_id'] for row in db.execute(
+        "SELECT google_id FROM trash WHERE google_id IS NOT NULL AND reason != 'google'")}
+
+
+def rename_trashed(db: sqlite3.Connection, old: str, new: str) -> None:
+    """Google renamed a contact that may be in the trash. Caller commits."""
+    db.execute('UPDATE trash SET google_id = ? WHERE google_id = ?', [new, old])
+
+
+def stored_photos(db: sqlite3.Connection) -> list[sqlite3.Row]:
+    """The id, photo type and name of every contact with a photo file, those in the
+    trash included."""
+    return db.execute(
+        'SELECT p.contact_id, p.ext, c.name FROM contact_photos p '
+        'JOIN contacts c ON c.id = p.contact_id '
+        "UNION ALL SELECT contact_id, photo_ext, data ->> '$.name' FROM trash "
+        'WHERE photo_ext IS NOT NULL').fetchall()
 
 
 _FIELD_NAME_RE = re.compile(rf'[a-zA-Z0-9_ ]{{1,{MAX_CF_NAME_LEN}}}')
@@ -1638,8 +1803,8 @@ def merge_contacts(
     tags: list[str] | None = None,
 ) -> None:
     """Merge `loser_ids` into `survivor_id`: overwrite the survivor with the
-    chosen `fields` + `custom_fields` + `tags`, then delete the losers (their
-    custom fields / tag links cascade via the FK). One `with db:` block makes it
+    chosen `fields` + `custom_fields` + `tags`, then move the losers to the trash.
+    One `with db:` block makes it
     atomic (import-merge spec INV-3); `_write_contact` carries the validation (its INV-4)."""
     losers = list(dict.fromkeys(loser_ids))  # de-dupe, preserve order
     if not losers:
@@ -1648,25 +1813,26 @@ def merge_contacts(
         raise ValueError('survivor cannot also be a loser')
     ids = [survivor_id, *losers]
     placeholders = ','.join('?' * len(ids))
-    found = {
-        r['id']
-        for r in db.execute(
-            f'SELECT id FROM contacts WHERE id IN ({placeholders})', ids
-        )
-    }
-    missing = [i for i in ids if i not in found]
-    if missing:
-        raise ValueError(f'contact id(s) not found: {missing}')
-
     with db:
+        db.execute('BEGIN IMMEDIATE')   # trash_contacts reads before it writes
+        found = {
+            r['id']
+            for r in db.execute(
+                f'SELECT id FROM contacts WHERE id IN ({placeholders})', ids
+            )
+        }
+        missing = [i for i in ids if i not in found]
+        if missing:
+            raise ValueError(f'contact id(s) not found: {missing}')
+
         _write_contact(
             db, survivor_id, fields['type'], fields['name'],
             fields.get('email'), fields.get('phone'), fields.get('notes'),
             custom_fields, tags, merged_ids=losers,
         )
-        for lid in losers:
-            db.execute('DELETE FROM contacts WHERE id = ?', [lid])
-        # The survivor's tag write GC'd before the losers were deleted, so a
+        # After _write_contact, which lets the survivor take a long value a loser holds.
+        trash_contacts(db, losers, 'merged')
+        # The survivor's tag write GC'd before the losers were moved, so a
         # loser-only tag the user pruned still had the loser's link then. Sweep
         # again now that the loser links have cascaded away (CL-0037, tags spec INV-3).
         _gc_orphan_tags(db)

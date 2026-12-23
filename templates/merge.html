@@ -18,17 +18,18 @@
 {{ page_header('Merge Contacts') }}
 <p class="toolbar-meta mb-md">
     Merging {{ contacts|length }} contacts. For each field, choose the value to
-    keep as the main one. The oldest record is kept and updated; the others are
-    deleted. Any email or phone you don't pick is preserved as an extra custom
-    field (e.g. "Phone 2"), so no email or phone is lost. A name, notes or
-    custom-field value you don't pick is dropped.
+    keep as the main one. The oldest record is kept and updated; the others go to
+    the trash, where you can restore them for 30 days. Restoring one brings that
+    contact back; it does not undo the merge. Any email or phone you don't pick is
+    preserved as an extra custom field (e.g. "Phone 2"). A name, notes or
+    custom-field value you don't pick is dropped from the merged contact.
 </p>
 
 {% if google_losers %}
 <div class="card merge-google-note" role="note">
     <p><strong>These copies stay on Google:</strong>
     {{ google_losers|join(', ') }}.
-    Merging deletes them here only. Delete them in Google Contacts if you
+    Merging removes them here only. Delete them in Google Contacts if you
     don't want them there.</p>
 </div>
 {% endif %}

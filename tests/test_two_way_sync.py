@@ -192,6 +192,13 @@ def _link(db, cid, google_id, etag='old-etag'):
     db.commit()
 
 
+def delete_for_good(db, cid):
+    """Delete a contact and empty the trash, which would also keep a sync from
+    adding it back (CL-0300)."""
+    models.delete_contact(db, cid)
+    models.empty_trash(db)
+
+
 def _make_dirty_edit(db, cid, when='2099-01-01T00:00:00Z'):
     """Force edited_at to a value after prev_sync so the contact is dirty."""
     db.execute("UPDATE contact_edits SET edited_at=? WHERE contact_id=?", [when, cid])
@@ -431,7 +438,8 @@ class TestNoDeletions:
         gil = models.create_contact(db, 'individual', 'Gone Gil')
         _link(db, gil, 'people/gil')
         models.record_push_echo(db, 'people/gil')
-        models.delete_contact(db, gil)
+        db.commit()
+        delete_for_good(db, gil)
         # Deleted on Google, kept here because its edit is still pending.
         ken = models.create_contact(db, 'individual', 'Keep Ken')
         _link(db, ken, 'people/ken')

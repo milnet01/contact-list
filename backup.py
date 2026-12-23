@@ -245,9 +245,7 @@ def _add_photos(config: Mapping[str, Any], archive: zipfile.ZipFile,
     """Add the photos the copied database names. Returns how many. One that cannot
     be read is left out, unless `strict`: a restore would delete the only copy."""
     added = 0
-    for row in copy.execute(
-            'SELECT p.contact_id, p.ext, c.name FROM contact_photos p '
-            'JOIN contacts c ON c.id = p.contact_id'):
+    for row in models.stored_photos(copy):
         try:
             with open(photos._photo_path(config, row['contact_id'], row['ext']), 'rb') as f:
                 data = f.read()
@@ -397,7 +395,12 @@ def _settle_links(backup: sqlite3.Connection, live: sqlite3.Connection) -> None:
     """Set the restored contacts' Google state, so the next sync neither deletes nor
     doubles them. §4.6 has a row, with its reason, for each step."""
     columns = 'SELECT id, created_at, google_id, etag FROM contacts'
+    trash_columns = ("SELECT contact_id AS id, data ->> '$.created_at' AS created_at, "
+                     "google_id, data ->> '$.etag' AS etag FROM trash")
     present = {row['id']: row for row in live.execute(columns)}
+    # By id and creation time: a contact's link now, in the trash or not.
+    links = {(row['id'], row['created_at']): (row['google_id'], row['etag'])
+             for row in [*present.values(), *live.execute(trash_columns)] if row['google_id']}
     sent = live.execute('SELECT contact_id, identity, sent_at FROM creates_sent').fetchall()
     last_id = live.execute("SELECT seq FROM sqlite_sequence WHERE name = 'contacts'").fetchone()
     with backup:
@@ -413,15 +416,27 @@ def _settle_links(backup: sqlite3.Connection, live: sqlite3.Connection) -> None:
                    and present[row['id']]['created_at'] == row['created_at']]
         both_ids = {row['id'] for row in in_both}
         taken = {row['google_id'] for row in in_both if row['google_id']}
-        only_here = [row for row in restored if row['id'] not in both_ids]
-        unlinked = [row['id'] for row in only_here
-                    if not row['google_id'] or row['google_id'] in taken]
-        # Every link that changes goes first: google_id is unique.
-        backup.executemany('UPDATE contacts SET google_id = NULL, etag = NULL WHERE id = ?',
-                           [(i,) for i in [*both_ids, *unlinked]])
-        backup.executemany('UPDATE contacts SET google_id = ?, etag = ? WHERE id = ?',
-                           [(row['google_id'], row['etag'], row['id']) for row in in_both])
-        for contact_id in {row['id'] for row in only_here}.difference(unlinked):
+        # A contact only in the backup may be in the trash now, linked since.
+        only_here = {row['id']: links.get((row['id'], row['created_at']),
+                                          (row['google_id'], row['etag']))
+                     for row in restored if row['id'] not in both_ids}
+        kept: dict[int, tuple[str, str | None]] = {}
+        for contact_id, (google_id, etag) in only_here.items():
+            if google_id and google_id not in taken:
+                taken.add(google_id)
+                kept[contact_id] = (google_id, etag)
+        unlinked = [contact_id for contact_id in only_here if contact_id not in kept]
+        # Every link goes first: google_id is unique.
+        backup.execute('UPDATE contacts SET google_id = NULL, etag = NULL')
+        backup.executemany(
+            'UPDATE contacts SET google_id = ?, etag = ? WHERE id = ?',
+            [(row['google_id'], row['etag'], row['id']) for row in in_both]
+            + [(*link, contact_id) for contact_id, link in kept.items()])
+        for row in backup.execute(trash_columns).fetchall():
+            if link := links.get((row['id'], row['created_at'])):
+                backup.execute('UPDATE trash SET google_id = ? WHERE contact_id = ?',
+                               [link[0], row['id']])
+        for contact_id in kept:
             models.mark_sync_pending(
                 backup, contact_id, synced['last_synced_at'] if synced else None)
         models.record_creates_sent(

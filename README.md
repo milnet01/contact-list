@@ -31,6 +31,8 @@ your system tray (the small icons near the clock). Click its icon and choose
 - **Favourites** — star the people you contact most to pin them to the top.
 - **Many at once** — tick several contacts to tag, star, export, merge or delete them together, or
   to copy their email addresses.
+- **Trash** — a deleted contact waits 30 days on the Trash page, where you can put it back with
+  its photo and tags. So does a contact you merged into another one.
 
 **Finding and organising**
 - **Fast search** — by name, email, phone, notes, *and* custom-field values.
@@ -220,8 +222,10 @@ database. On Linux and macOS only your user account can read it.
 - **Contacts you add or edit here** are sent to Google.
 - **Contacts added or edited on Google** are brought in here.
 - **Edited in both places since the last sync:** the newest edit wins.
-- **Deleted here:** the contact stays on Google. Deletions are never sent.
-- **Deleted on Google:** the next sync **deletes it here too**. The exception is a contact you
+- **Deleted here:** the contact stays on Google. Deletions are never sent. While it is in the
+  trash, a sync does not bring it back.
+- **Deleted on Google:** the next sync **moves it to the trash here too**. If you restore it, the
+  next syncs put it back on Google. The exception is a contact you
   edited here since the last sync: it is kept, and the sync puts it back on Google. Delete it
   again if you meant to.
 
@@ -272,7 +276,7 @@ tray.py           System-tray icon
 browser.py        Opens the web browser, also from a packaged app
 server_control.py Restart and shutdown from inside the app
 settings.py       Per-user preferences
-routes/           Contact, merge, sync, import/export and settings pages
+routes/           Contact, merge, trash, sync, import/export and settings pages
 templates/        Jinja2 server-rendered views
 static/           CSS and minimal JavaScript
 migrations/       Sequential SQL schema migrations

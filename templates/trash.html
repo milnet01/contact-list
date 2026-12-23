@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, page_header %}
+{% block title %}Trash — Contacts{% endblock %}
+
+{% block breadcrumb %}
+<nav class="breadcrumb" aria-label="Breadcrumb">
+    <a href="{{ url_for('contacts.contact_list') }}">Contacts</a>
+    <span aria-hidden="true">/</span>
+    <span>Trash</span>
+</nav>
+{% endblock %}
+
+{% block content %}
+{{ page_header('Trash') }}
+
+{% if not contacts %}
+<div class="empty-state">
+    <p>The trash is empty.</p>
+    <a href="{{ url_for('contacts.contact_list') }}" class="btn btn-secondary mt-md">Back to contacts</a>
+</div>
+{% else %}
+<p class="toolbar-meta mb-md">Contacts here are deleted for good after {{ days }} days. If Google no
+longer has a contact you restore, the next syncs put it back there.</p>
+{# static/app.js finds the form, the "select all" box and the rows by these names. #}
+<form method="post" action="{{ url_for('contacts.trash_restore') }}" id="bulk-form">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <div class="actions">
+        <button type="submit" class="btn">Restore selected</button>
+        <button type="submit" class="btn btn-danger" formaction="{{ url_for('contacts.trash_delete') }}"
+                data-confirm="Delete the selected contacts for good? This cannot be undone.">Delete selected for good</button>
+        <button type="submit" class="btn btn-danger" formaction="{{ url_for('contacts.trash_empty') }}"
+                data-confirm="Delete {{ 'the 1 contact' if total == 1 else 'all %d contacts'|format(total) }} in the trash for good? This cannot be undone.">Empty trash</button>
+    </div>
+<table>
+    <thead class="has-controls">
+        <tr>
+            <th class="th-check th-control"><label><input type="checkbox" id="select-all" aria-label="Select all"> <span>Select all</span></label></th>
+            <th>Name</th>
+            <th>Email</th>
+            <th>Phone</th>
+            <th>Deleted</th>
+            <th>Why</th>
+            <th>Days left</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for c in contacts %}
+        <tr>
+            <td data-label="" class="td-check"><input type="checkbox" name="selected" value="{{ c.contact_id }}" class="row-select" aria-label="Select {{ c.name }}"></td>
+            <td data-label="Name">{{ c.name }}</td>
+            <td data-label="Email">{{ c.email or '' }}</td>
+            <td data-label="Phone">{{ c.phone or '' }}</td>
+            <td data-label="Deleted">{{ c.deleted_at|friendly_date }}</td>
+            <td data-label="Why">{{ {'deleted': 'You deleted it', 'merged': 'Merged into another contact', 'google': 'Deleted on Google'}[c.reason] }}</td>
+            <td data-label="Days left">{{ c.days_left }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+</form>
+
+{% if total_pages > 1 %}
+<nav class="pagination" aria-label="Pages">
+    {% if page > 1 %}<a href="{{ url_for('contacts.trash', page=page - 1) }}">&laquo; Prev</a>{% endif %}
+    <span>Page {{ page }} of {{ total_pages }}</span>
+    {% if page < total_pages %}<a href="{{ url_for('contacts.trash', page=page + 1) }}">Next &raquo;</a>{% endif %}
+</nav>
+{% endif %}
+
+<div class="actions">
+    <a href="{{ url_for('contacts.contact_list') }}" class="btn btn-secondary">
+        {{ icon('back') }}
+        Back to contacts
+    </a>
+</div>
+{% endif %}
+{% endblock %}

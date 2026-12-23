@@ -292,9 +292,9 @@ def create_app(test_config: dict | None = None) -> Flask:
     # Blueprints
     # ------------------------------------------------------------------
 
-    # import_export and merge attach their routes to contacts_bp; importing them
+    # import_export, merge and trash attach their routes to contacts_bp; importing them
     # runs the @bp.route decorators so the routes exist before registration.
-    from routes import import_export, merge  # noqa: F401
+    from routes import import_export, merge, trash  # noqa: F401
     from routes.contacts import RowIdConverter
     from routes.contacts import bp as contacts_bp
     from routes.settings import bp as settings_bp
@@ -304,6 +304,12 @@ def create_app(test_config: dict | None = None) -> Flask:
     app.register_blueprint(contacts_bp)
     app.register_blueprint(settings_bp)
     app.register_blueprint(sync_bp)
+
+    with app.app_context():
+        try:
+            trash.purge_trash(app.config, get_db())
+        except sqlite3.Error:
+            log.warning('Could not remove old contacts from the trash', exc_info=True)
 
     return app
 

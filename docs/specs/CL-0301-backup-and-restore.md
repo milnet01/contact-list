@@ -99,7 +99,7 @@ neither can be taken twice, and a gap would let a photo change before the swap.
    free space than twice the database and photos together, plus 50 MB.
 2. Hold `photos.change_lock`. Copy the live database to a temporary file with
    `sqlite3.Connection.backup`, on a connection of its own. Copy each photo the
-   *copied* `contact_photos` table names into a temporary zip in `BACKUPS_DIR`.
+   *copied* `contact_photos` and `trash` tables name into a temporary zip in `BACKUPS_DIR`.
    Release the lock. So the photos match the database. A contact save in that moment
    waits for the photos to be read, no longer.
 3. Set the copy to `journal_mode=DELETE`, so it is one file. It must pass
@@ -213,11 +213,12 @@ All of it is done in the unpacked database, in step 4. "Present" is the live dat
 | `sync_state.last_synced_at`, `contact_edits`, `sync_pending`, `sync_no_time` | kept as backed up | They say which edits were not yet sent. The usual rule, newest edit wins, still settles each. |
 | `contact_photo_sources` | kept as backed up | It matches the restored photos, so a sync does not fetch again a Google photo that has not changed. |
 | `google_id` and `etag` of a contact in both databases | the present values, empty included | The present link is newer: the contact may have been sent to Google, or renamed by it, since the backup. |
-| `google_id` of a contact only in the backup | kept, and the contact marked in `sync_pending` with `since` = the backup's `last_synced_at` | The next sync asks Google for it by name. If Google has it, newest wins. If not, the sync unlinks it and the one after creates it on Google again. |
+| `google_id` of a contact only in the backup | the link it has now if it is in the present trash, else the backup's; the contact marked in `sync_pending` with `since` = the backup's `last_synced_at` | The next sync asks Google for it by name. If Google has it, newest wins. If not, the sync unlinks it and the one after creates it on Google again. |
 | `creates_sent` | contact in both: the present row if there is one, and no other. Contact only in the backup, with no link: a new row with `sent_at` = now | A contact deleted here since may have been sent to Google first; for one in both, the present database knows. `google_sync._link_lost_creates` then links Google's copy with the same name, email and phone instead of adding a second one. |
 | `sqlite_sequence` for `contacts` | the larger of the two | An id is never used twice, so an old open tab or cached photo cannot show another person. |
 
 - A contact is **in both** when its `id` and `created_at` are the same.
+- A contact in the backup's trash also takes the link it has now (CL-0300).
 - `google_id` is unique. When a present link is already held by another restored
   contact, the contact in both keeps it and the other becomes unlinked.
 - The identity in `creates_sent` comes from `google_sync._person_body_for_push` and

@@ -409,10 +409,11 @@ no timestamps (see §4.6). CSV and vCard files carry tags (CL-0302).
 
 - All timestamps are ISO 8601 UTC strings.
 - All text columns use UTF-8.
-- Foreign keys always use `ON DELETE CASCADE`.
+- Foreign keys always use `ON DELETE CASCADE`. `trash` (§4.8) has none: its contact
+  is gone.
 - New tables should include `created_at` and `updated_at` — **except** a table
   whose sole purpose is a single domain timestamp, which may name that column
-  instead (e.g. `contact_edits.edited_at`, `contact_photos.updated_at`), or a pure
+  instead (e.g. `contact_edits.edited_at`, `contact_photos.updated_at`, `trash.deleted_at`), or a pure
   join table (`contact_tags`), which needs none. (This convention is aspirational:
   only `contacts` currently carries both; the companion tables deliberately do not.)
 - Migrations are sequential numbered SQL files in `migrations/`.
@@ -452,6 +453,14 @@ filter, search, import's name match and both duplicate finders read this table.
   contact that lacks one, so a restored dump or a hand-written `INSERT`
   self-heals rather than going missing from the nav and from duplicate
   detection.
+
+### 4.8 `trash` Table (CL-0300)
+
+A deleted contact leaves `contacts` and waits here for 30 days (`models.TRASH_DAYS`),
+so no other query can show it by mistake. `data` is JSON and holds every value no query
+needs. A new column of `contacts`, or a new table with a row per contact, must be kept
+there too. The table is in `migrations/018_trash.sql` and the rules are in
+`docs/specs/CL-0300-trash.md`.
 
 ---
 
@@ -626,8 +635,12 @@ one JSON route, `/contacts/names`, is a helper for `static/app.js`.
 | GET | `/contacts/<id>` | Contact detail view |
 | GET | `/contacts/<id>/edit` | Edit contact form |
 | POST | `/contacts/<id>` | Update contact |
-| POST | `/contacts/<id>/delete` | Delete contact |
-| POST | `/contacts/bulk-delete` | Delete the selected contacts (CL-0068) |
+| POST | `/contacts/<id>/delete` | Move the contact to the trash |
+| POST | `/contacts/bulk-delete` | Move the selected contacts to the trash (CL-0068) |
+| GET | `/contacts/trash` | The trash, newest deletion first (CL-0300) |
+| POST | `/contacts/trash/restore` | Restore the selected contacts |
+| POST | `/contacts/trash/delete` | Delete the selected contacts for good |
+| POST | `/contacts/trash/empty` | Delete everything in the trash for good |
 | POST | `/contacts/bulk-tag` | Add tags to the selected contacts, or remove them (CL-0303) |
 | POST | `/contacts/bulk-favourite` | Star or un-star the selected contacts (CL-0303) |
 | POST | `/contacts/<id>/favourite` | Toggle favourite / pinned status (CL-0039) |

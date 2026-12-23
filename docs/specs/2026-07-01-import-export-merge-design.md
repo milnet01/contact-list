@@ -368,7 +368,7 @@ renders `merge.html`:
   unique to one contact carries as-is; a contact with zero custom fields
   contributes none.
 - The **survivor** is the lowest-`id` (oldest) contact, stated on-screen; the
-  rest are deleted on apply. `merge.html`'s own `<form method="post"
+  rest go to the trash on apply (CL-0300). `merge.html`'s own `<form method="post"
   action="{{ url_for('contacts.merge_apply') }}">` carries a fresh CSRF token,
   the chosen values, `survivor_id`, and the `loser_ids`.
 
@@ -390,7 +390,7 @@ transaction wrapper). Then:
 - `update_contact` becomes `with db: _write_contact(...)` (behaviour unchanged).
 - `merge_contacts` runs one `with db:` block: guard that ids exist, are
   distinct, and `survivor_id ∉ loser_ids`; call
-  `_write_contact(db, survivor_id, …chosen…)`; then `DELETE` each loser (custom
+  `_write_contact(db, survivor_id, …chosen…)`; then move each loser to the trash (its custom
   fields cascade via the `ON DELETE CASCADE` in `migrations/001_initial.sql`,
   with the `PRAGMA foreign_keys=ON` that `db.py::get_db` sets). One `with db:` → atomic (no nested transaction; `_write_contact`
   has no wrapper of its own).
@@ -469,8 +469,8 @@ up in order and must be idempotent (`CREATE TABLE IF NOT EXISTS`) — it is.
   case-insensitive custom-field name is not re-added; ragged rows padded;
   `utf-8-sig` BOM stripped; blank rows skipped; profile saved then pre-fills on
   the same header signature.
-- **Merge units:** `merge_contacts` updates survivor, deletes losers **and their
-  custom fields (cascade)**, unions custom fields (case-insensitive, no
+- **Merge units:** `merge_contacts` updates survivor, moves losers **and their
+  custom fields** to the trash, unions custom fields (case-insensitive, no
   `idx_cf_unique` violation), rejects `survivor ∈ losers` and <2 ids; a forced
   mid-merge failure leaves survivor + all losers unchanged (INV-3 rollback);
   `_write_contact` reuse keeps `update_contact` behaviour unchanged.

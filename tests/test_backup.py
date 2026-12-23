@@ -226,6 +226,7 @@ def _change_everything(app, db, keep: int, gone: int) -> None:
     models.update_contact(db, keep, 'individual', 'Changed')
     models.set_contact_photo(db, keep, photos.save_photo(app.config, keep, BLUE))
     photos.delete_photo(app.config, keep, 'png')
+    db.commit()
     models.delete_contact(db, gone)
     db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('theme', 'nord')")
     db.commit()

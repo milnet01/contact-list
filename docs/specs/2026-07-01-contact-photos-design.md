@@ -357,20 +357,14 @@ exists:
 
 ## 8. Deletion & merge cleanup
 
-The DB row is handled by `ON DELETE CASCADE`; the **file** is not, so callers
-unlink it explicitly:
+A deleted contact, or one merged away, goes to the trash (CL-0300). Its photo file
+stays where it is, since a restore needs it, and goes when the contact leaves the trash
+for good: after 30 days, or by hand. `contact_photos` has no row for it meanwhile, so
+the photo route answers 404.
 
-- `delete` — unlink `photos/<id>.*` via the stored ext from
-  `get_contact_photo_ext`, read before the DB delete. `bulk_delete` — the
-  stored exts come back from `delete_contacts`, read in the same transaction as
-  the delete, and the files are unlinked after it commits (CL-0068). A missing
-  file is ignored.
-- `merge_apply` — `merge_contacts(db, survivor_id, loser_ids, fields,
-  custom_fields=None)` deletes the losers. For each `loser_id`, unlink its photo
-  file (read its ext before the delete). The **survivor (`survivor_id`) keeps its own** photo; if the survivor
-  has none but a loser did, v1.2 does **not** adopt it (noted §13). This mirrors
-  merge's existing "survivor's chosen fields win" model; adopting a photo would
-  need a picker the merge screen doesn't have yet.
+The **survivor of a merge keeps its own** photo; if it has none but another contact did,
+v1.2 does **not** adopt it (noted §13). This mirrors merge's "survivor's chosen fields
+win" model; adopting a photo would need a picker the merge screen doesn't have yet.
 
 A tiny helper `photos.delete_photo(config, contact_id, ext)` centralises the
 unlink (guards `ext is None`, ignores `FileNotFoundError`). Every caller
@@ -401,7 +395,7 @@ photo the row still names (CL-0166).
 | `config.py` | add `PHOTOS_DIR`; ensure it `0700` at startup | ~5 |
 | `models.py` | `set_contact_photo`, `get_contact_photo_ext`, `clear_contact_photo`; `has_photo` in list query | ~30 |
 | `google_sync.py` | `photos` personField; download+store in `_upsert_person` (+`config` param) | ~35 |
-| `routes/contacts.py` | `photo` serve route; upload/remove in create/update; unlink on delete/bulk_delete/merge | ~55 |
+| `routes/contacts.py` | `photo` serve route; upload/remove in create/update | ~55 |
 | `templates/contact_form.html` | multipart enctype, file input, remove checkbox + preview | ~15 |
 | `templates/contacts.html` | img-or-initials in the avatar cell | ~5 |
 | `templates/contact_detail.html` | larger photo when present | ~8 |
@@ -448,8 +442,8 @@ Test-first (TDD), following the existing `tests/` fixtures (`app`, `db`,
 - **upload** — POST create/update with a small valid PNG stores it and the detail
   page renders an `<img>`; a `.txt` masquerading as `.png` (wrong magic bytes) is
   rejected with the flash and the contact still saves; `remove_photo` clears it.
-- **delete/merge** — deleting a contact unlinks its file; merge unlinks the
-  non-survivor's file and leaves the survivor's intact.
+- **delete/merge** — the photo file of a deleted or merged contact stays until the
+  contact leaves the trash (`tests/test_trash.py`); a merge leaves the survivor's intact.
 - **sync** — a People payload with a real photo stores it; one with
   `"default": true` stores nothing; a non-googleusercontent URL is skipped; a
   download error leaves the contact imported and photo-less (monkeypatch the
@@ -478,8 +472,8 @@ Test-first (TDD), following the existing `tests/` fixtures (`app`, `db`,
 - **INV-6** — Sync stores a Google photo only when it is non-`default` and comes
   from an `https` `*.googleusercontent.com` URL, with every redirect hop meeting
   the same test.
-- **INV-7** — Deleting or merging a contact leaves no orphaned photo file for the
-  removed contact id.
+- **INV-7** — A photo file lasts as long as its contact, the time in the trash included
+  (CL-0300 spec INV-8).
 
 ## 13. Out of scope (v1.2)
 
@@ -505,3 +499,4 @@ back-filled here. Columns are the four questions the current gate asks.
 |------|------|-------|----|----|----|----|----------|-------|---------|
 | 1 | 2026-09-28 | 2 | 0 | 0 | 1 | 0 | 1 | 1 | Gate armed by the CL-0088 amendment (§2.2 `contact_photo_sources`, §2.3 helpers, §4 skip-unchanged, §5 clear on manual change, §11 tests, §13). **One loop only, at the user's standing instruction.** Both lanes held all four questions and filed no findings. A lane's open question became the one fix: the skip checked the DB row only, so a photo whose file went missing would never be fetched again while its URL held — §4 now also requires the file on disk. **Unverified, declared:** that Google keeps an unchanged photo's URL stable between syncs (both lanes asked); no Google credentials here. If it does not, the skip never fires and sync behaves as before. Open questions resolved clean, not tallied: a manual upload being replaced by Google's photo on the next sync is today's behaviour, unchanged; §10's file table is not read by a builder of this change. Neither lane arrived with a git snapshot. |
 | impl | 2026-12-22 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0164 and CL-0166 amendment to §2.1, §3, §5 and §8: the old file is unlinked after the commit, and a locked one is logged. §2.2: why migrations are idempotent. No invariant added or withdrawn. |
+| impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0300 amendment to §8 and INV-7: a deleted contact's photo file stays while the contact is in the trash. |

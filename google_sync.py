@@ -305,14 +305,12 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
     dirty_google_ids = frozenset(
         r['google_id'] for r in dirty_linked if r['google_id']
     )
-    # resourceName -> (contact id, its photo's file extension)
-    held: dict[str, tuple[int, str | None]] = {
-        r['google_id']: (r['id'], r['ext']) for r in db.execute(
-            'SELECT c.google_id, c.id, p.ext FROM contacts c '
-            'LEFT JOIN contact_photos p ON p.contact_id = c.id '
-            'WHERE c.google_id IS NOT NULL')}
+    # resourceName -> contact id
+    held: dict[str, int] = {
+        r['google_id']: r['id'] for r in db.execute(
+            'SELECT google_id, id FROM contacts WHERE google_id IS NOT NULL')}
     linked_before = frozenset(held)
-    here_before = frozenset(contact_id for contact_id, _ext in held.values())
+    here_before = frozenset(held.values())
     local_only = models.get_local_only_ids(db)
     echoes = models.get_push_echoes(db)
     db.commit()
@@ -383,6 +381,7 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
         dirty_google_ids |= _link_lost_creates(
             db, results.get('connections', []), started)
         for old, new in _listed_renames(results.get('connections', [])):
+            models.rename_trashed(db, old, new)
             if _relink_renamed(db, old, new, here_before):
                 if old in held:
                     held[new] = held[old]
@@ -390,6 +389,7 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
                     dirty_google_ids |= {new}
             elif old in not_added and old not in gone:
                 not_added |= {new}      # deleted here by the user, not by this pull
+        not_added |= models.get_trashed_google_ids(db)
         edited = dirty_google_ids | models.get_edited_google_ids(db, started)
         for person in results.get('connections', []):
             if google_id := person.get('resourceName'):
@@ -429,7 +429,7 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
         db.commit()
 
         gone |= page_gone
-        result.deleted += _settle_deleted(config, db, held, page_gone)
+        result.deleted += _settle_deleted(db, held, page_gone)
         for contact_id, person in photo_jobs:
             try:
                 _store_person_photo(config, db, contact_id, person)
@@ -454,7 +454,7 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
         echoes_settled=_is_before(prev_sync, started, _GOOGLE_LAG))
     missing, unanswered = _settle_unlisted(
         service, config, db, region, unlisted, here_before, dirty_google_ids, started)
-    result.deleted += _settle_deleted(config, db, held, missing)
+    result.deleted += _settle_deleted(db, held, missing)
     gone |= missing
 
     # --- Step 2: push local changes back to Google (per-contact commits inside).
@@ -533,12 +533,15 @@ def _relink_renamed(
     """Google renamed a contact: link the one here to its new name, so its tags
     and favourite mark stay (CL-0323). Drops a second copy this sync added under
     that name. Nothing moves when the contact there was here before the sync
-    (`here_before`, contact ids) or was edited since. Caller commits."""
+    (`here_before`, contact ids), was edited since, or came back from the trash
+    since, which leaves it pending. Caller commits."""
     if not db.execute('SELECT 1 FROM contacts WHERE google_id = ?', [old]).fetchone():
         return False
     there = db.execute('SELECT id FROM contacts WHERE google_id = ?', [new]).fetchone()
     if there:
-        if there['id'] in here_before or models.get_edited_at(db, there['id']):
+        if (there['id'] in here_before or models.get_edited_at(db, there['id'])
+                or db.execute('SELECT 1 FROM sync_pending WHERE contact_id = ?',
+                              [there['id']]).fetchone()):
             return False
         db.execute('DELETE FROM contacts WHERE id = ?', [there['id']])
     db.execute('UPDATE contacts SET google_id = ? WHERE google_id = ?', [new, old])
@@ -620,18 +623,12 @@ def _settle_unlisted(
 
 
 def _settle_deleted(
-    config: dict, db: sqlite3.Connection, held: dict[str, tuple[int, str | None]],
-    google_ids: set[str],
+    db: sqlite3.Connection, held: dict[str, int], google_ids: set[str],
 ) -> int:
-    """Remove the photo files of the contacts really deleted here (photos spec
-    INV-7), and return how many there are. An edited one was only unlinked."""
-    deleted = 0
-    for google_id in google_ids & held.keys():
-        contact_id, ext = held[google_id]
-        if models.get_contact(db, contact_id) is None:
-            photos.discard_photo(config, contact_id, ext)
-            deleted += 1
-    return deleted
+    """How many of these contacts really went to the trash here. An edited one was
+    only unlinked."""
+    return sum(models.get_contact(db, held[google_id]) is None
+               for google_id in google_ids & held.keys())
 
 
 # ---------------------------------------------------------------------------
@@ -980,7 +977,9 @@ def _link_lost_creates(
         google_id = person.get('resourceName')
         rows = waiting.get(_sent_identity(person))
         if not google_id or not rows or db.execute(
-                'SELECT 1 FROM contacts WHERE google_id = ?', [google_id]).fetchone():
+                'SELECT 1 FROM contacts WHERE google_id = :id '
+                'UNION ALL SELECT 1 FROM trash WHERE google_id = :id',
+                {'id': google_id}).fetchone():
             continue
         contact_id, sent_at = rows[0]['contact_id'], rows[0]['sent_at']
         del rows[0]
@@ -1441,7 +1440,7 @@ def _upsert_person(
     A resourceName in skip_google_ids is a locally-edited contact whose pull we
     DEFER so the local edit survives for the push phase to resolve (CL-0033).
     One in not_added had a local contact: if that is gone now, the user deleted
-    it, and it is not added again (CL-0173, CL-0295)."""
+    it, and it is not added again (CL-0173, CL-0295, CL-0300)."""
     metadata = person.get('metadata', {})
     google_id = person.get('resourceName')
 
@@ -1456,7 +1455,8 @@ def _upsert_person(
                 'UPDATE contacts SET google_id = NULL, etag = NULL WHERE google_id = ?',
                 [google_id])
         elif google_id:
-            db.execute('DELETE FROM contacts WHERE google_id = ?', [google_id])
+            models.trash_contacts(db, [row['id'] for row in db.execute(
+                'SELECT id FROM contacts WHERE google_id = ?', [google_id])], 'google')
         return None
 
     if google_id in skip_google_ids:

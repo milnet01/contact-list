@@ -56,6 +56,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A trash for deleted contacts.** (CL-0300)
+  A contact you delete, lose in a merge, or delete in Google now waits 30
+  days on a new **Trash** page. Restoring it brings back its photo, tags and
+  star. A Google sync does not bring back a contact you put in the trash.
+
 - **Automatic backups, and a button to restore them.** (CL-0301)
   Once a day, when you use the app, it saves a copy of your contacts and
   photos on this computer. A new **Backup** tab under Settings lists the
@@ -142,10 +147,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Google can give a contact a new internal ID. The app then added it a second
   time, without its tags and star, and could delete the first one.
 
-- **Contacts you delete in Google are deleted here too.** (CL-0320)
+- **Contacts you delete in Google go to the trash here too.** (CL-0320)
   Google's list of changes can leave a deletion out. The app now asks Google
-  about a contact that should have been listed, and deletes it here only if
-  Google says it does not exist. The report says how many were deleted. The
+  about a contact that should have been listed, and moves it to the trash only if
+  Google says it does not exist. The report says how many were moved. The
   first sync after updating reads your whole Google list once. A contact you
   deleted only here, and still have in Google, comes back.
 

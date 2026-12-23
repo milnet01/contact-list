@@ -383,7 +383,7 @@ class TestBulkDelete:
             'selected': ['1', '2'],
         }, follow_redirects=True)
         assert resp.status_code == 200
-        assert b'Deleted 2 contact' in resp.data
+        assert b'Moved 2 contacts to the trash.' in resp.data
         assert b'Alice' not in resp.data
         assert b'Charlie' in resp.data
 
@@ -399,7 +399,7 @@ class TestBulkDelete:
         resp = client.post('/contacts/bulk-delete', data={
             '_csrf_token': token, 'selected': ['1', '9' * 5000]}, follow_redirects=True)
         assert resp.status_code == 200
-        assert b'Deleted 1 contact' in resp.data
+        assert b'Moved 1 contact to the trash.' in resp.data
 
     def test_merge_ignores_a_huge_selected_value(self, client):
         token = _get_csrf(client)
@@ -449,7 +449,7 @@ class TestBulkDeleteBounds:
         resp = client.post('/contacts/bulk-delete', data={
             '_csrf_token': token, 'selected': [str(i) for i in ids],
         }, follow_redirects=True)
-        assert b'Deleted 3 contacts' in resp.data
+        assert b'Moved 3 contacts to the trash.' in resp.data
         assert len(sweeps) == 1
 
     def test_over_cap_deletes_nothing(self, client, app, monkeypatch):
@@ -461,28 +461,10 @@ class TestBulkDeleteBounds:
             '_csrf_token': token, 'selected': [str(i) for i in ids],
         }, follow_redirects=True)
         assert b'Too many contacts selected' in resp.data
-        assert b'Deleted' not in resp.data
+        assert b'to the trash.' not in resp.data
         from db import get_db
         with app.app_context():
             assert get_db().execute('SELECT COUNT(*) FROM contacts').fetchone()[0] == 3
-
-    def test_photo_files_removed_for_deleted_contacts_only(self, client, app, monkeypatch):
-        import models
-        import photos
-        from db import get_db
-        ids = self._make(app, ['A', 'B'])
-        with app.app_context():
-            db = get_db()
-            with db:
-                models.set_contact_photo(db, ids[0], 'jpg')
-        removed: list[tuple[int, object]] = []
-        monkeypatch.setattr(photos, 'delete_photo',
-                            lambda cfg, cid, ext: removed.append((cid, ext)))
-        token = _get_csrf(client)
-        client.post('/contacts/bulk-delete', data={
-            '_csrf_token': token, 'selected': [str(ids[0]), '999999', 'x'],
-        })
-        assert removed == [(ids[0], 'jpg')]
 
 
 class TestCustomFieldLimits:
@@ -696,31 +678,6 @@ class TestContactPhotos:
             'remove_photo': '1',
         }, content_type='multipart/form-data')
         assert client.get(f'/contacts/{cid}/photo').status_code == 404
-
-    def test_delete_unlinks_file(self, client):
-        import os
-        token = _get_csrf(client)
-        cid = _create_contact(client, token, photo=_PNG)
-        photos_dir = client.application.config['PHOTOS_DIR']
-        assert os.path.exists(os.path.join(photos_dir, f'{cid}.png'))
-        client.post(f'/contacts/{cid}/delete', data={'_csrf_token': token})
-        assert not os.path.exists(os.path.join(photos_dir, f'{cid}.png'))
-
-    def test_merge_unlinks_loser_file(self, client):
-        import os
-        token = _get_csrf(client)
-        survivor = _create_contact(client, token, name='Survivor')
-        loser = _create_contact(client, token, name='Loser', photo=_PNG)
-        photos_dir = client.application.config['PHOTOS_DIR']
-        assert os.path.exists(os.path.join(photos_dir, f'{loser}.png'))
-        client.post('/contacts/merge/apply', data={
-            '_csrf_token': token,
-            'survivor_id': str(survivor),
-            'loser_id': str(loser),
-            'field_type': 'individual',
-            'field_name': 'Survivor',
-        })
-        assert not os.path.exists(os.path.join(photos_dir, f'{loser}.png'))
 
 
 # --- Upcoming birthdays (CL-0038) ------------------------------------------

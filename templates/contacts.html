@@ -18,6 +18,7 @@
 <th class="th-control"{% if sorted %} aria-sort="{{ 'ascending' if ascending else 'descending' }}"{% endif %}><a href="{{ list_link({'sort': key, 'dir': 'desc' if sorted and ascending else 'asc'}) }}">{{ label }} {{ ('▲' if ascending else '▼') if sorted }}</a></th>
 {%- endmacro %}
 {% call page_header('Contacts') %}
+    <a class="btn btn-secondary" href="{{ url_for('contacts.trash') }}">Trash</a>
     <a class="btn" href="{{ url_for('contacts.new_contact') }}">+ New</a>
 {% endcall %}
 <div class="list-controls">

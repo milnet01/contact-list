@@ -21,6 +21,7 @@ from tests.test_two_way_sync import (
     _person,
     _run_sync,
     _set_prev_sync,
+    delete_for_good,
 )
 
 _GOOGLE_PHOTO = {'photos': [{'url': 'https://lh3.googleusercontent.com/a'}]}
@@ -149,8 +150,9 @@ class TestPhotoChangedDuringASync:
             assert _stored(app, cid) == mine
             assert _photo_files(app) == [f'{cid}.jpg', f'{cid}_thumb.jpg']
         else:
-            assert db.execute('SELECT 1 FROM contacts WHERE id = ?', [cid]).fetchone() is None
-            assert _photo_files(app) == []
+            row = db.execute('SELECT photo_ext FROM trash WHERE contact_id = ?', [cid]).fetchone()
+            assert row['photo_ext'] == 'jpg'
+            assert _photo_files(app) == [f'{cid}.jpg', f'{cid}_thumb.jpg']
 
 
 class TestDeletedContactStaysDeleted:
@@ -176,12 +178,12 @@ class TestDeletedContactStaysDeleted:
         class _Service(_FakeService):
             def createContact(self, **kwargs):
                 if moment == 'during':
-                    models.delete_contact(db, cid)
+                    delete_for_good(db, cid)
                 return super().createContact(**kwargs)
 
             def updateContact(self, **kwargs):
                 if moment == 'during':
-                    models.delete_contact(db, cid)
+                    delete_for_good(db, cid)
                 return super().updateContact(**kwargs)
 
         service = _Service(get_responses={
@@ -189,7 +191,7 @@ class TestDeletedContactStaysDeleted:
         assert _run_sync(app, db, service, monkeypatch).error is None
         assert len(service.created) + len(service.updated) == 1
         if moment == 'after':
-            models.delete_contact(db, cid)
+            delete_for_good(db, cid)
         return 'people/lee' if kind == 'update' else 'people/new1'
 
     @pytest.mark.parametrize('kind', ['create', 'update'])
@@ -229,7 +231,7 @@ class TestDeletedContactStaysDeleted:
             get_responses={google_id: _person(google_id, '2019-06-01T00:00:00Z', 'Lee')})
         _run_sync(app, db, service, monkeypatch)
         assert len(service.updated) == 1
-        models.delete_contact(db, cid)
+        delete_for_good(db, cid)
         _run_sync(app, db, _FakeService(pull_pages=[self._echo(google_id)]), monkeypatch)
         assert self._names(db) == []
 

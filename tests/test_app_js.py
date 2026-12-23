@@ -267,6 +267,21 @@ class TestListSelection:
         assert got == [[False, 0, True], [True, 2, False], [False, 1, False], [False, 0, True]]
 
 
+@pytest.mark.parametrize(('ticked', 'words'), [
+    (1, 'Move 1 selected contact to the trash? You can restore it for 30 days.'),
+    (2, 'Move 2 selected contacts to the trash? You can restore them for 30 days.'),
+])
+def test_a_bulk_delete_says_it_moves_to_the_trash(run_js, app, ticked, words):
+    # CL-0300
+    for name in ('Ann', 'Ben'):
+        _contact(app, name)
+    assert run_js('/contacts', f'''
+        [...document.querySelectorAll('.row-select')].slice(0, {ticked})
+            .forEach(function (box) {{ tick(box, true); }});
+        $('#bulk-delete-btn').click();
+        return $('#confirm-message').textContent;''') == words
+
+
 def test_enter_in_the_tag_box_adds_the_tag(run_js, app):
     """CL-0303: Enter anywhere else in the form does nothing, since it would merge."""
     _contact(app, 'Ann')

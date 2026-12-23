@@ -8,7 +8,6 @@ organisational split of routes/contacts.py, not a new blueprint (CL-0036).
 from __future__ import annotations
 
 from flask import (
-    current_app,
     flash,
     redirect,
     render_template,
@@ -25,7 +24,6 @@ from models import (
     MAX_TAGS,
     _normalize_tags,
     get_contact,
-    get_contact_photo_ext,
     get_contact_tags,
     get_custom_fields,
     merge_contacts,
@@ -201,17 +199,11 @@ def merge_apply() -> ResponseReturnValue:
 
     tags = _normalize_tags(request.form.get('tags', ''))
     with photos.change_lock:
-        # Read loser photo exts before the merge deletes their rows, so we can
-        # unlink the orphaned files afterwards (the survivor keeps its own photo).
-        loser_photo_exts = {lid: get_contact_photo_ext(db, lid) for lid in loser_ids}
         try:
             merge_contacts(db, survivor_id, loser_ids, fields, customs, tags)
         except ValueError as exc:
             flash(f'Could not merge: {exc}', 'error')
             return redirect(back)
-
-        for lid, lext in loser_photo_exts.items():
-            photos.discard_photo(current_app.config, lid, lext)
 
     flash(f'Merged {len(loser_ids) + 1} contacts into one.', 'success')
     return redirect(url_for('contacts.detail', contact_id=survivor_id))

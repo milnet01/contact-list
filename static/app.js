@@ -273,7 +273,8 @@ startFeature(function () {
         bulkDeleteBtn.addEventListener('click', function () {
             var count = selectedCount();
             if (count === 0) return;
-            askConfirm('Delete ' + count + ' selected contact' + (count !== 1 ? 's' : '') + '?').then(function (confirmed) {
+            askConfirm('Move ' + count + ' selected contact' + (count !== 1 ? 's' : '') +
+                ' to the trash? You can restore ' + (count !== 1 ? 'them' : 'it') + ' for 30 days.').then(function (confirmed) {
                 if (confirmed) {
                     bulkForm.submit();
                 }

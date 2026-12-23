@@ -11,7 +11,6 @@ import pytest
 import google_sync
 import models
 from db import get_db
-from routes.sync import _summary_parts
 from tests.test_two_way_sync import (
     _FakeService,
     _link,
@@ -388,8 +387,8 @@ class TestAContactGoogleRenamed:
 
 
 @pytest.mark.parametrize('how', ['listed as deleted', 'missing'])
-def test_the_photo_file_goes_too(app, db, monkeypatch, how):
-    """Photos spec INV-7."""
+def test_the_photo_goes_to_the_trash_too(app, db, monkeypatch, how):
+    """Photos spec INV-7: the file stays, since a restore needs it."""
     _linked(db, 'ann', 'lee')
     _state(db, None)
     kept, lost = (r['id'] for r in db.execute('SELECT id FROM contacts ORDER BY name'))
@@ -403,18 +402,15 @@ def test_the_photo_file_goes_too(app, db, monkeypatch, how):
         service.pull_pages[0]['connections'].append(
             {'resourceName': 'people/lee', 'metadata': {'deleted': True}})
     _run_sync(app, db, service, monkeypatch)
-    assert [p.name for p in folder.glob('*.png')] == [f'{kept}.png']
+    assert sorted(p.name for p in folder.glob('*.png')) == [f'{kept}.png', f'{lost}.png']
+    assert [tuple(r) for r in db.execute('SELECT contact_id, photo_ext FROM trash')] == [
+        (lost, 'png')]
 
 
 def test_the_pull_asks_for_the_field_that_marks_a_deletion(app, db, monkeypatch):
     service = _Service()
     _run_sync(app, db, service, monkeypatch)
     assert 'metadata' in service.asked[0]['personFields'].split(',')
-
-
-def test_the_report_names_deletions():
-    parts = _summary_parts(google_sync.SyncResult(deleted=2))
-    assert '2 deleted here (no longer on Google)' in parts
 
 
 def test_connecting_forgets_what_the_last_account_listed(client, app, monkeypatch):

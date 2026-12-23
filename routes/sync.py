@@ -133,7 +133,7 @@ def _summary_parts(r: google_sync.SyncResult) -> list[str]:
     """The counts of one sync run, as phrases for the flash message."""
     parts = [f'{r.pulled} imported from Google']
     if r.deleted:
-        parts.append(f'{r.deleted} deleted here (no longer on Google)')
+        parts.append(f'{r.deleted} moved to the trash (no longer on Google)')
     if r.created:
         parts.append(f'{r.created} created on Google')
     if r.updated:

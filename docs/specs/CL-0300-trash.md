@@ -153,9 +153,11 @@ delete, or never:
 - `get_creates_sent` also returns the trash rows that have a `sent_identity` and
   no `google_id`. So `_link_lost_creates` finds Google's copy and links the trash
   row, unchanged.
-- `forget_creates_sent` (Google refused it) and `forget_google_account` also clear
-  `sent_identity` and `sent_at` in the trash. Otherwise the row could later be linked to
-  someone else's entry with the same name, email and phone.
+- `forget_creates_sent` (Google refused it) also clears `sent_identity` and `sent_at`
+  in the trash. Otherwise the row could later be linked to someone else's entry with the
+  same name, email and phone. `forget_google_account` keeps them, as it keeps
+  `creates_sent` (CL-0301 spec §4.6).
+- `_link_lost_creates` does not link a live contact to an entry that a trash row holds.
 
 Emptying the trash sends nothing to Google.
 
@@ -357,8 +359,9 @@ file gone after a delete, a merge or a deletion at Google (`test_delete_unlinks_
 - Sending deletions to Google — settled against on 2026-07-02.
 - Undoing a merge as a whole — deferred; not yet queued.
 - Searching the trash, or opening a trashed contact's full page — deferred; not yet queued.
-- Backups — CL-0301. A copy of the database and the photo folder holds the trash too, so
-  an older backup can still contain a contact deleted for good here.
+- What a backup keeps is CL-0301's. It holds the trash and its photos too, so
+  an older backup can still contain a contact deleted for good here. Restoring one gives
+  a contact the Google link it has now, in the trash or not.
 
 ## 10. What checks this
 

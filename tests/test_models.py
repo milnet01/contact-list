@@ -518,6 +518,7 @@ class TestContactPhotos:
     def test_cascade_on_contact_delete(self, db):
         cid = models.create_contact(db, 'individual', 'Alice')
         models.set_contact_photo(db, cid, 'png')
+        db.commit()
         models.delete_contact(db, cid)
         assert models.get_contact_photo_ext(db, cid) is None
 
