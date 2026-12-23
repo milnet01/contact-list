@@ -3433,7 +3433,7 @@ item sits here because placing it would be a guess, never because nobody looked.
   Kind: enhancement.
   Source: user-request-2026-12-22 (own suggestion).
 
-- 📋 [CL-0303] **Act on many ticked contacts at once: tag, untag, star, export.**
+- ✅ [CL-0303] **Act on many ticked contacts at once: tag, untag, star, export.**
   The bulk bar only offers Delete. Reuse its selection and server-side cap for
   add tag, remove tag, favourite and export selected.
   Seen in: Nextcloud Contacts and Google Contacts (labels).
@@ -3487,7 +3487,7 @@ item sits here because placing it would be a guess, never because nobody looked.
   Kind: feature.
   Source: user-request-2026-12-22 (similar-product survey).
 
-- 📋 [CL-0308] **Open an address on a map.**
+- ✅ [CL-0308] **Open an address on a map.**
   Link the address field to a map search. Load nothing until it is clicked:
   the click sends that address to the map site, so say so beside the link.
   Seen in: Apple Contacts.
@@ -3495,7 +3495,7 @@ item sits here because placing it would be a guess, never because nobody looked.
   Kind: enhancement.
   Source: user-request-2026-12-22 (similar-product survey).
 
-- 📋 [CL-0309] **Copy the email addresses of the ticked contacts.**
+- ✅ [CL-0309] **Copy the email addresses of the ticked contacts.**
   Put the ticked contacts' addresses on the clipboard as one list, and say how
   many had none. A mailto link would break on a long list.
   Seen in: Apple Contacts (email a list), Fossify Contacts (groups).
@@ -4353,7 +4353,7 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Kind: fix.
   Source: in-session-2026-10-31 CL-0101 pre-check.
 
-- 📋 [CL-0106] **In card view, a card's left edge has no visible border line.**
+- ✅ [CL-0106] **In card view, a card's left edge has no visible border line.**
   body.view-card tbody tr sets border-left: 3px solid transparent, which
   keeps room for the hover accent, so the other three sides have a line
   and the left has none. Seen on /contacts/duplicates in Firefox. Purely
