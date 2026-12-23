@@ -8,6 +8,6 @@ import sys
 
 
 def resource_path(*parts: str) -> str:
-    """Absolute path to a bundled resource (templates/static/migrations)."""
+    """Absolute path to a bundled resource; packaging/contact-list.spec bundles them."""
     base = getattr(sys, '_MEIPASS', None) or os.path.dirname(os.path.abspath(__file__))
     return os.path.join(base, *parts)

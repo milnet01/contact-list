@@ -39,7 +39,8 @@ def _open(port: int) -> None:
 
 
 def _restart() -> None:
-    # Reuse the CL-0046 respawn; on the tray path the 0.4s flush delay is a no-op.
+    # The web page's restart (CL-0046), with its short delay: harmless here, where
+    # no response needs to be sent first.
     server_control.schedule('restart')
 
 
@@ -70,7 +71,7 @@ class TrayStopper:
         if icon is not None:
             icon.stop()
 
-    def _attach(self, icon: pystray.Icon) -> None:
+    def attach(self, icon: pystray.Icon) -> None:
         with self._lock:
             self._icon = icon
             stopped = self._stopped
@@ -81,7 +82,7 @@ class TrayStopper:
 def _on_ready(icon: pystray.Icon, stopper: TrayStopper) -> None:
     """pystray's setup callback: runs once the loop is up, when stop() works."""
     icon.visible = True  # a custom setup must show the icon itself
-    stopper._attach(icon)
+    stopper.attach(icon)
 
 
 def _check_drawn(icon: pystray.Icon, failures: list[Exception]) -> None:

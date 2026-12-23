@@ -4,7 +4,7 @@
 -- layout pre-fills the mapping instead of re-guessing.
 CREATE TABLE IF NOT EXISTS import_profiles (
     header_signature TEXT PRIMARY KEY,
-    mapping          TEXT NOT NULL,   -- JSON: {source_header: target}
+    mapping          TEXT NOT NULL,   -- JSON list of targets in header order (older rows: {source_header: target})
     default_type     TEXT NOT NULL,
     updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );

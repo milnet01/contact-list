@@ -3,7 +3,8 @@ from-source `./run.sh` (both route through here).
 
 Responsibilities, in order:
  1. If invoked with --google-auth (frozen only), run the OAuth flow and exit.
- 2. If the app is already serving on the port, just open the browser and exit.
+ 2. If the port is already in use, open the browser and exit. With PORT set, fail
+    instead; a managed start opens no browser.
  3. When frozen, create the config dir and install a file log (no console).
  4. Build the app, start the web server on a background thread, and run the
     system-tray icon on the main thread. A normal start opens NO browser (CL-0060) —
@@ -23,9 +24,13 @@ import socket
 import sys
 import threading
 import time
+from typing import TYPE_CHECKING
 
 from browser import open_url
 from server_control import RESTART_MARKER
+
+if TYPE_CHECKING:
+    from werkzeug.serving import BaseWSGIServer
 
 log = logging.getLogger(__name__)
 
@@ -89,6 +94,44 @@ def _emit(msg: str, *, err: bool = False) -> None:
         print(msg, file=stream, flush=True)
 
 
+def _port_in_use(port: int, port_explicit: bool) -> int:
+    """Something already answers on the port. Returns this start's exit code."""
+    if port_explicit:
+        # PORT named this port, and the caller did not get it. That is a failure,
+        # not a hand-off, so no browser and a non-zero exit
+        # (INV-4 of docs/specs/2026-07-10-standalone-launchers-design.md).
+        _emit(f'error: PORT={port} is already in use by another process', err=True)
+        return 1
+    if os.environ.get('LWSM_MANAGED') == '1':
+        # A managed start opens no browser, here either (CL-0179; INV-9 of
+        # docs/specs/2026-08-06-tray-delivery-and-page-opening.md).
+        _emit(f'Contact List is already running on http://127.0.0.1:{port}')
+        return 0
+    open_url(f'http://127.0.0.1:{port}')
+    return 0
+
+
+def _stop_on_signals(server: BaseWSGIServer) -> None:
+    """Make SIGINT and SIGTERM stop the server, so the process can end: the server
+    thread is not a daemon, and exit would wait for it. With the Linux tray up,
+    this covers SIGTERM only: pystray gives Ctrl-C back its default, which ends
+    the process at once."""
+    def _stop(_signum: int, _frame: object) -> None:
+        server.shutdown()
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            signal.signal(sig, _stop)
+        except ValueError:
+            pass    # not on the main thread, or no such signal on this platform
+
+
+def _exit_code(server_thread: threading.Thread, crashed: threading.Event) -> int:
+    """Wait for the server to stop. 1 when it crashed, else 0."""
+    server_thread.join()
+    return 1 if crashed.is_set() else 0
+
+
 def main() -> int:
     if getattr(sys, 'frozen', False) and '--google-auth' in sys.argv:
         from google_auth import main as auth_main
@@ -103,40 +146,15 @@ def main() -> int:
 
     _wait_for_restart_release(port)
     if _port_is_serving('127.0.0.1', port):
-        if port_explicit:
-            # PORT named this port and something else already holds it. The
-            # caller asked for a specific port and did not get it — that is a
-            # failure, not a hand-off, so no browser and a non-zero exit
-            # (INV-4 of docs/specs/2026-07-10-standalone-launchers-design.md).
-            # The hand-off below is for a hand launch only.
-            _emit(
-                f'error: PORT={port} is already in use by another process',
-                err=True,
-            )
-            return 1
-        if os.environ.get('LWSM_MANAGED') == '1':
-            # A managed start opens no browser, here either (CL-0179; INV-9 of
-            # docs/specs/2026-08-06-tray-delivery-and-page-opening.md).
-            _emit(f'Contact List is already running on http://127.0.0.1:{port}')
-            return 0
-        open_url(f'http://127.0.0.1:{port}')
-        return 0
+        return _port_in_use(port, port_explicit)
 
     if getattr(sys, 'frozen', False):
         _install_file_logging()
 
-    # On Linux ONLY, pin pystray to the appindicator backend (SNI over DBus)
-    # BEFORE tray.py imports pystray (docs/specs/2026-07-12-system-tray-icon.md
-    # §4.2). setdefault honours an explicit user PYSTRAY_BACKEND override.
-    #
-    # The platform guard is load-bearing, not tidiness. pystray honours this
-    # variable by importing pystray._<name> unconditionally and does NOT fall
-    # back when a named backend fails to import; _appindicator opens with
-    # `import gi`, which does not exist on Windows or macOS. Unguarded, this
-    # line made run_tray raise ImportError on both, the tray never appeared
-    # (against DESIGN.md §3, which names their native backends) and the
-    # except-branch below then opened a browser tab on every launch — the very
-    # thing CL-0060 removed.
+    # On Linux ONLY: use pystray's appindicator backend, set before tray.py imports
+    # pystray (docs/specs/2026-07-12-system-tray-icon.md §4.2). A user's own
+    # PYSTRAY_BACKEND wins. Windows and macOS must not get it: that backend needs
+    # `gi`, which they lack, and pystray does not fall back from a named backend.
     if sys.platform.startswith('linux'):
         os.environ.setdefault('PYSTRAY_BACKEND', 'appindicator')
 
@@ -181,19 +199,7 @@ def main() -> int:
     server_thread = threading.Thread(target=_serve)
     server_thread.start()
 
-    # SIGINT and SIGTERM call server.shutdown(), as the tray's Quit does. The
-    # thread is non-daemon, so without this a Ctrl-C leaves serve_forever running
-    # and the interpreter hangs joining the thread, still serving.
-    def _stop(_signum: int, _frame: object) -> None:
-        server.shutdown()
-
-    for _sig in (signal.SIGINT, signal.SIGTERM):
-        try:
-            signal.signal(_sig, _stop)
-        except ValueError:
-            # Not on the main thread (or the signal is unavailable on this
-            # platform) -- nothing to install, and no worse than before.
-            pass
+    _stop_on_signals(server)
 
     if os.environ.get('LWSM_MANAGED') == '1':
         # A process manager that launches this app sets LWSM_MANAGED=1 (README,
@@ -205,8 +211,7 @@ def main() -> int:
         # forged, so it may change only whether an icon or a page appears.
         # No quit path without a tray is correct — a managed server must be
         # stoppable only by its manager.
-        server_thread.join()
-        return 1 if crashed.is_set() else 0
+        return _exit_code(server_thread, crashed)
 
     try:
         # Blocks on the main thread until Quit, or until the server stops.
@@ -225,15 +230,12 @@ def main() -> int:
         # so no readiness poll is needed. A managed run returned above and never
         # reaches here.
         open_url(f'http://127.0.0.1:{port}')
-        # Join the server thread so we live as long as the server does.
-        server_thread.join()
-        return 1 if crashed.is_set() else 0
+        return _exit_code(server_thread, crashed)
 
     # run_tray returned: Quit called server.shutdown(), or the server stopped; reap
     # the now-finished server thread so the port is released (INV-1). A crash
     # also lands here, since it stops the tray too, and exits non-zero.
-    server_thread.join()
-    return 1 if crashed.is_set() else 0
+    return _exit_code(server_thread, crashed)
 
 
 if __name__ == '__main__':

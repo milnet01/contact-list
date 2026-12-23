@@ -31,8 +31,7 @@ log = logging.getLogger(__name__)
 
 @dataclass
 class SyncResult:
-    """Outcome of one bidirectional sync (CL-0033). Replaces the old
-    (count, error) tuple; the /sync route reads it by attribute."""
+    """Outcome of one bidirectional sync (CL-0033)."""
     pulled: int = 0            # contacts imported/updated from Google
     deleted: int = 0           # contacts deleted here because Google no longer has them
     created: int = 0           # local-only contacts created on Google
@@ -106,11 +105,13 @@ def needs_reconsent(config: dict) -> bool:
 
 
 def is_authenticated(config: dict) -> bool:
+    """True when Google can be synced with. Despite its name this is not a plain
+    check: an expired token is refreshed over the network and token.json is
+    rewritten. An outage counts as True."""
     try:
         creds = _load_credentials(config)
     except GoogleUnreachable:
-        # The grant is presumably fine; offer Sync, which reports the outage.
-        return True
+        return True     # the grant is presumably fine, and a sync reports the outage
     return creds is not None and creds.valid
 
 
@@ -270,7 +271,6 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
         return SyncResult(error='Not authenticated with Google.')
 
     from googleapiclient.discovery import build
-    from googleapiclient.errors import HttpError
 
     service = build('people', 'v1', credentials=creds, cache_discovery=False)
 
@@ -335,7 +335,7 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
         try:
             results = service.people().connections().list(**kwargs).execute(
                 num_retries=_API_RETRIES)
-        except HttpError as exc:
+        except Exception as exc:
             if sync_token and synced == 0 and _is_expired_sync_token(exc):
                 # Expired sync token: restart a clean full resync from page 1.
                 # Drop the page cursor too, or the retry would reuse a stale
@@ -356,11 +356,6 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
             # Log the detail server-side; don't surface raw API error text
             # (which can include request URLs / error JSON) to the user. Return
             # what was already committed rather than 0 (CL-0020).
-            log.exception('Google Contacts sync failed')
-            result.pulled = synced
-            result.error = 'A Google API error occurred. Check the logs for details.'
-            return result
-        except Exception:
             log.exception('Google Contacts sync failed')
             result.pulled = synced
             result.error = 'A Google API error occurred. Check the logs for details.'
@@ -1375,8 +1370,8 @@ def _upsert_person(
     emails = person.get('emailAddresses', [])
     email = emails[0].get('value') if emails else None
     phones = person.get('phoneNumbers', [])
-    value = phones[0].get('value') if phones else None
-    phone = phoneutil.format_phone(value, region) if value else value
+    raw_phone = phones[0].get('value') if phones else None
+    phone = phoneutil.format_phone(raw_phone, region) if raw_phone else raw_phone
     orgs = person.get('organizations', [])
     org_name = orgs[0].get('name', '') if orgs else ''
     name_fields = names[0] if names else {}
@@ -1408,10 +1403,10 @@ def _upsert_person(
                WHERE id=?""",
             [contact_type, name, email, phone, notes, etag, contact_id],
         )
+        marks = ','.join('?' * len(models.STANDARD_CUSTOM_FIELDS))
         db.execute(
-            "DELETE FROM custom_fields WHERE contact_id = ? "
-            "AND LOWER(field_name) IN ('birthday', 'address', 'organization')",
-            [contact_id],
+            f'DELETE FROM custom_fields WHERE contact_id = ? AND LOWER(field_name) IN ({marks})',
+            [contact_id, *models.STANDARD_CUSTOM_FIELDS],
         )
     elif google_id in not_added:
         return None
@@ -1451,10 +1446,8 @@ def _upsert_person(
         if addr:
             cf.append(('address', addr))
 
-    if orgs:
-        org_name = orgs[0].get('name', '')
-        if org_name:
-            cf.append(('organization', org_name))
+    if org_name:
+        cf.append(('organization', org_name))
 
     if cf:
         models.insert_custom_fields(db, contact_id, cf)

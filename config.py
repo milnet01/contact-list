@@ -73,10 +73,9 @@ def _load_or_create_secret_key() -> str:
 
     An explicit ``SECRET_KEY`` env var always wins. Otherwise the key is
     persisted under the config dir so signed sessions and CSRF tokens survive
-    app restarts and stay valid across multiple worker processes. A fresh
-    ``os.urandom()`` per process (the previous behaviour) invalidated every
-    open session on restart and would 403 every POST when run under more than
-    one worker.
+    app restarts and stay valid across multiple worker processes. A key made
+    fresh in each process would end every open session on restart, and 403
+    every POST when run under more than one worker.
     """
     env_key = os.environ.get('SECRET_KEY')
     if env_key and len(env_key) >= MIN_SECRET_KEY_LEN:
@@ -187,10 +186,9 @@ class PortError(ValueError):
 def _contact_list_port() -> int:
     """``CONTACT_LIST_PORT`` → 5002, the human-facing knob.
 
-    Any integer is accepted (no range check — unchanged behaviour). A
-    non-integer warns and falls back instead of raising, because this runs at
-    import of config where a traceback helps nobody; previously it was an
-    unhandled ValueError.
+    Any integer is accepted, with no range check. A non-integer warns and
+    falls back instead of raising, because this runs at import of config,
+    where a traceback helps nobody.
     """
     raw = os.environ.get('CONTACT_LIST_PORT')
     if not raw:

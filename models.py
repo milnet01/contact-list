@@ -14,6 +14,16 @@ import phoneutil
 from config import VALID_CONTACT_TYPES, Config
 from settings import stored_region
 
+# The specs cited here by short name, all in docs/specs/:
+#   two-way sync   2026-07-02-two-way-google-sync.md
+#   import-merge   2026-07-01-import-export-merge-design.md
+#   tags           2026-07-03-tags-labels-design.md
+#   favourites     2026-07-03-favourite-contacts-design.md
+
+# The custom fields that vCard and Google also have. Both write them there, and a
+# pull from Google replaces them.
+STANDARD_CUSTOM_FIELDS = ('birthday', 'address', 'organization')
+
 # CL-0037: tag caps. MAX_TAG_LEN bounds a single tag's length; MAX_TAGS bounds
 # how many tags one contact may carry. Both are enforced in _normalize_tags,
 # which every caller must run BEFORE passing tags in: create_contact,
@@ -298,6 +308,7 @@ def list_contacts(
 
     order_col = SORT_COLUMNS.get(sort, SORT_COLUMNS['name'])
     direction = 'DESC' if sort_dir == 'desc' else 'ASC'
+    # Favourites stay on top in both directions (favourites spec INV-2).
     query += f' ORDER BY is_favourite DESC, {order_col} {direction}'
     query += ' LIMIT ? OFFSET ?'
     params.extend([per_page, (page - 1) * per_page])
@@ -628,7 +639,7 @@ def link_google_contact(
     db: sqlite3.Connection, contact_id: int, google_id: str, etag: str | None
 ) -> None:
     """Record the Google resourceName + etag after push-creating a contact, so a
-    re-run updates rather than re-creates it (INV-6). Caller commits."""
+    re-run updates rather than re-creates it (two-way sync spec INV-6). Caller commits."""
     db.execute(
         'UPDATE contacts SET google_id = ?, etag = ? WHERE id = ?',
         [google_id, etag, contact_id],
@@ -685,9 +696,8 @@ def get_edited_google_ids(db: sqlite3.Connection, since: str) -> set[str]:
 # Birthdays are stored as a 'birthday' custom field, either 'YYYY-MM-DD' or the
 # year-less 'MM-DD' (see google_sync._upsert_person and DESIGN.md § data model).
 # Despite the underscore, vcard.py and google_sync.py import this: changing it
-# changes what vCard exports as BDAY (otherwise X-CL) and what Google pushes.
-# Shared with google_sync and vcard despite the underscore; the import-export
-# spec cites this name, so it is not renamed.
+# changes what vCard exports as BDAY (otherwise X-CL) and what Google pushes. The
+# import-export spec cites this name, so it is not renamed.
 _BIRTHDAY_RE = re.compile(r'^(?:(\d{4})-)?(\d{2})-(\d{2})$')
 
 
@@ -877,7 +887,7 @@ def _normalize_tags(raw: str, limit: int | None = MAX_TAGS) -> list[str]:
 def _gc_orphan_tags(db: sqlite3.Connection) -> None:
     """Delete tag rows no contact references any more. No commit of its own — runs
     inside the caller's transaction. Global sweep, so any tag write also clears
-    stragglers left by paths that don't GC inline (INV-3)."""
+    stragglers left by paths that don't GC inline (tags spec INV-3)."""
     db.execute('DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM contact_tags)')
 
 
@@ -1112,7 +1122,7 @@ def insert_custom_fields(
 # and additive UPDATE), and google_sync._upsert_person (its own UPDATE and
 # INSERT). Each also owns its sync_lookup call, and its _mark_edited call
 # except google_sync._upsert_person, which must not call it: a pull is not a
-# user edit and never sets edited_at (INV-1).
+# user edit and never sets edited_at (two-way sync spec INV-1).
 def create_contact(
     db: sqlite3.Connection,
     contact_type: str,
@@ -1164,7 +1174,7 @@ def _write_contact(
     transaction of its own, so a caller can compose it into a larger atomic
     block. `update_contact` wraps this in `with db:`; `merge_contacts` runs it
     alongside the loser deletes in one transaction. Validating here means every
-    caller enforces the same contract (INV-4). A value already held by this
+    caller enforces the same contract (import-merge spec INV-4). A value already held by this
     contact, or by one of `merged_ids` when merging, may be over its cap."""
     _validate_contact_type(contact_type)
     ids = [contact_id, *merged_ids]
@@ -1284,7 +1294,7 @@ def import_contact(
     import row. Matches an existing contact by email (case-insensitive), or by
     name when the row has no email; on a match, fills only a blank phone or
     notes and adds only not-yet-present custom-field names — never overwrites
-    (INV-1). Returns (contact_id, 'created' | 'updated', dropped), where dropped
+    (import-merge spec INV-1). Returns (contact_id, 'created' | 'updated', dropped), where dropped
     counts the new custom fields past MAX_CUSTOM_FIELDS. Takes a parsed dict
     because the importer builds fields dynamically from the column mapping.
 
@@ -1438,7 +1448,7 @@ def merge_contacts(
     """Merge `loser_ids` into `survivor_id`: overwrite the survivor with the
     chosen `fields` + `custom_fields` + `tags`, then delete the losers (their
     custom fields / tag links cascade via the FK). One `with db:` block makes it
-    atomic (INV-3); `_write_contact` carries the validation (INV-4)."""
+    atomic (import-merge spec INV-3); `_write_contact` carries the validation (its INV-4)."""
     losers = list(dict.fromkeys(loser_ids))  # de-dupe, preserve order
     if not losers:
         raise ValueError('merge needs at least one other contact')
@@ -1466,7 +1476,7 @@ def merge_contacts(
             db.execute('DELETE FROM contacts WHERE id = ?', [lid])
         # The survivor's tag write GC'd before the losers were deleted, so a
         # loser-only tag the user pruned still had the loser's link then. Sweep
-        # again now that the loser links have cascaded away (CL-0037, INV-3).
+        # again now that the loser links have cascaded away (CL-0037, tags spec INV-3).
         _gc_orphan_tags(db)
 
 

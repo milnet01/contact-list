@@ -17,11 +17,15 @@ import re
 from collections.abc import Iterable, Iterator
 
 from importer import split_multivalue
-from models import _BIRTHDAY_RE, classify_contact_type, valid_field_name
+from models import (
+    _BIRTHDAY_RE,
+    STANDARD_CUSTOM_FIELDS,
+    classify_contact_type,
+    valid_field_name,
+)
 
-# The custom fields that travel as standard properties (CL-0075): the same three
-# Google sync maps (DESIGN §8.2), matched by name case-insensitively.
-_STANDARD_FIELDS = {'birthday': 'BDAY', 'address': 'ADR', 'organization': 'ORG'}
+# The property each of STANDARD_CUSTOM_FIELDS travels as (CL-0075).
+_STANDARD_FIELDS = dict(zip(STANDARD_CUSTOM_FIELDS, ('BDAY', 'ADR', 'ORG'), strict=True))
 _FOLD_OCTETS = 75  # RFC 6350 §3.2
 # BDAY forms read on import: YYYY-MM-DD, YYYYMMDD, --MM-DD, --MMDD.
 _BDAY_IN_RE = re.compile(r'(\d{4})-?(\d{2})-?(\d{2})|--(\d{2})-?(\d{2})')
@@ -30,13 +34,9 @@ _BDAY_IN_RE = re.compile(r'(\d{4})-?(\d{2})-?(\d{2})|--(\d{2})-?(\d{2})')
 def _escape(value: str) -> str:
     """Escape a property value per RFC 6350/2426 (backslash first).
 
-    Carriage returns are folded into newlines BEFORE the newline escape, so
-    every line break leaves as a literal ``\\n``. A bare CR would otherwise be
-    emitted raw and act as a line terminator in the serialised card, which cost
-    two things: a browser normalises a <textarea> to CRLF, so every multi-line
-    note lost everything after its first line on a round-trip (INV-2 of
-    2026-07-01-import-export-merge-design); and a CR inside imported data could
-    inject whole fabricated cards into an exported file.
+    Every CR is folded to LF before LF is escaped: a CR written as it stands ends
+    the line, which cuts a note short and lets imported text add whole cards
+    (import-merge spec INV-2).
     """
     return (
         value.replace('\\', '\\\\')
@@ -246,7 +246,8 @@ def _decode_quoted_printable(value: str, params: list[str]) -> str:
 
 def _label(params: list[str], default: str) -> str:
     """The X-LABEL param's name when it is a valid field name, else ``default``
-    -- a label from another app is not trusted to pass validation (INV-4)."""
+    -- a label from another app is not trusted to pass validation
+    (import-merge spec INV-4)."""
     label = _param_value(params, 'X-LABEL')
     return label if label and valid_field_name(label) else default
 
