@@ -159,7 +159,8 @@ reaches a path. Steps 1 to 4 change nothing the user has.
    refused by the same lock. It covers this process only (§6).
 2. **Check and unpack** into a fresh `restoring/`. Refuse, saying why, unless all hold:
    - every entry is one of §4.1's, no photo is larger than `photos.MAX_PHOTO_BYTES`,
-     and the manifest's `format` is 1;
+     and the manifest's `format` is 1. A higher one gets the "newer version"
+     message below;
    - every entry's checksum is right, and each photo's first bytes match its type;
    - the database passes step 3 of §4.2;
    - its `schema_version` lists no migration this app lacks. If it does: "This backup

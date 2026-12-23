@@ -144,6 +144,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no longer shows a negative age, and an edit made after the computer's clock
   went back is still sent to Google.
 
+- **Backups cope with rare failures.** (CL-0342)
+  A locked file no longer makes a finished restore look failed, a backup from a
+  newer version says so instead of "damaged", and a failure notice goes once
+  there is a copy. The `backups` folder is there from the first start.
+
 - **Small faults in the pages are gone.** (CL-0341)
   Pressing `n` no longer leaves a half-filled form, holding Enter no longer
   confirms a deletion, shortcuts work after ticking a box, selecting text in a

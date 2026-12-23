@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import hmac
 import logging
 import os
@@ -63,10 +64,13 @@ def create_app(test_config: dict | None = None) -> Flask:
     # Contact photos dir (CL-0026). Default it from the credentials dir when a
     # test_config didn't set it explicitly (test_config uses update(), not
     # from_object, so Config.PHOTOS_DIR isn't present), then create it 0700.
-    # The backups dir likewise, but it is created by the first backup.
+    # The backups dir likewise. The README says to put a backup in it on a new
+    # computer, so it is there from the start; making a backup says what is wrong.
     app.config.setdefault('PHOTOS_DIR', os.path.join(creds_dir, 'photos'))
     app.config.setdefault('BACKUPS_DIR', os.path.join(creds_dir, 'backups'))
     ensure_private_dir(app.config['PHOTOS_DIR'])
+    with contextlib.suppress(OSError):
+        ensure_private_dir(app.config['BACKUPS_DIR'])
 
     # Before the database is opened: a restore may have been killed part-way.
     backups = backup.DailyState(restore_failed=not backup.finish_restore(app.config))

@@ -138,7 +138,7 @@
     <section class="tab-panel" id="tab-backup" role="tabpanel" aria-labelledby="tabbtn-backup">
         <h2>Backup</h2>
         <p>
-            {% if backups %}Last backup: {{ backups[0].made_at|friendly_date }}.{% else %}No backup has been made yet.{% endif %}
+            {% set good = backups|rejectattr('damaged')|list %}{% if good %}Last backup: {{ good[0].made_at|friendly_date }}.{% else %}No backup has been made yet.{% endif %}
             The app makes one each day you use it.
         </p>
         <form method="post" action="{{ url_for('settings.back_up_now') }}">

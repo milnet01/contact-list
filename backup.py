@@ -47,6 +47,8 @@ _RESTORING = 'restoring'
 
 BUSY = 'A backup or restore is already running.'
 DAMAGED = 'This backup is damaged and cannot be restored.'
+NEWER = ('This backup was made by a newer version of Contact List. '
+         'Update the app, then restore it.')
 UNFINISHED = 'The restore did not finish. Restore again from Settings, Backup.'
 
 
@@ -98,7 +100,7 @@ def reason(exc: Exception) -> str:
     """Why a backup or restore failed, in the user's words."""
     if isinstance(exc, BackupError):
         return str(exc).rstrip('.')
-    code = getattr(exc, 'sqlite_errorcode', None)
+    code = (getattr(exc, 'sqlite_errorcode', None) or 0) & 0xFF     # without its details
     if getattr(exc, 'errno', None) == errno.ENOSPC or code == sqlite3.SQLITE_FULL:
         return 'the disk is full'
     if code in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
@@ -153,7 +155,7 @@ def _backup_lock(folder: str) -> Iterator[None]:
         try:
             db.execute('BEGIN EXCLUSIVE')
         except sqlite3.OperationalError as exc:
-            if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY:
+            if exc.sqlite_errorcode & 0xFF != sqlite3.SQLITE_BUSY:
                 raise
             raise BackupBusy(BUSY) from exc
         yield
@@ -191,7 +193,10 @@ def list_backups(folder: str) -> list[Backup]:
             made_at = datetime.strptime(match[1], _TIME).strftime('%Y-%m-%dT%H:%M:%SZ')
         except ValueError:
             continue    # an impossible date is not a name this app gives
-        size = os.path.getsize(path)
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            continue    # removed a moment ago
         try:
             with zipfile.ZipFile(path) as archive:
                 manifest = _read_manifest(archive)
@@ -283,6 +288,8 @@ def _free_name(folder: str, kind: str) -> tuple[str, datetime]:
 def _make(config: Mapping[str, Any], kind: str) -> str:
     """Make one backup and return its name (§4.2, steps 1 to 4). The caller holds
     the backup lock, and for a before-restore copy the photo lock too."""
+    if _now().year < 1980:      # a zip file cannot hold an earlier date
+        raise BackupError("this computer's clock is wrong")
     folder = config['BACKUPS_DIR']
     before_restore = kind == 'before-restore'
     for left in os.listdir(folder):
@@ -347,7 +354,7 @@ def make_daily(config: Mapping[str, Any], state: DailyState) -> None:
             if not any(b.kind == 'daily' and not b.damaged and b.made_at.startswith(today)
                        for b in list_backups(folder)):
                 _prune(folder, [_make(config, 'daily')])
-                state.failure = ''
+        state.failure = ''      # also when another run made the copy
         state.day = today
     except BackupBusy:
         pass
@@ -363,6 +370,9 @@ def make_daily(config: Mapping[str, Any], state: DailyState) -> None:
 def _unpack(config: Mapping[str, Any], source: str, work: str) -> None:
     """Check a backup and unpack it into `work` (§4.5 step 2)."""
     with zipfile.ZipFile(source) as archive:
+        made_as = _read_manifest(archive).get('format')
+        if isinstance(made_as, int) and made_as > _FORMAT:
+            raise BackupError(NEWER)
         entries = archive.infolist()
         names = [entry.filename for entry in entries]
         pictures = [entry for entry in entries if _PHOTO_ENTRY.fullmatch(entry.filename)]
@@ -370,7 +380,7 @@ def _unpack(config: Mapping[str, Any], source: str, work: str) -> None:
                 or set(names) != {'manifest.json', 'contacts.db',
                                   *(entry.filename for entry in pictures)}
                 or any(entry.file_size > photos.MAX_PHOTO_BYTES for entry in pictures)
-                or _read_manifest(archive).get('format') != _FORMAT):
+                or made_as != _FORMAT):
             raise BackupError(DAMAGED)
         size = max(sum(entry.file_size for entry in entries), _present_size(config))
         _need_space(work, 4 * size)
@@ -393,8 +403,7 @@ def _bring_up_to_date(db: sqlite3.Connection) -> None:
     if not _is_sound(db):
         raise BackupError(DAMAGED)
     if unknown_migrations(db):
-        raise BackupError('This backup was made by a newer version of Contact List. '
-                          'Update the app, then restore it.')
+        raise BackupError(NEWER)
     migrate(db)
     models.backfill_lookup(db)
     models.backfill_tag_keys(db)
@@ -453,8 +462,11 @@ def _settle_links(backup: sqlite3.Connection, live: sqlite3.Connection) -> None:
         backup.executemany(
             'INSERT INTO creates_sent (contact_id, identity, sent_at) VALUES (?, ?, ?)',
             [tuple(row) for row in sent if row['contact_id'] in both_ids])
-        if last_id:
-            backup.execute("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'contacts'",
+        if last_id and not backup.execute(
+                "UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'contacts'",
+                [last_id['seq']]).rowcount:
+            # The backup never held a contact, so it has no such row.
+            backup.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('contacts', ?)",
                            [last_id['seq']])
 
 
@@ -479,20 +491,37 @@ def _swap_photos(config: Mapping[str, Any], work: str) -> None:
         _flush(final)
     for name in set(os.listdir(folder)).difference(wanted):
         if _STORED_PHOTO.fullmatch(name):
-            os.remove(os.path.join(folder, name))
+            try:
+                os.remove(os.path.join(folder, name))
+            except OSError:     # open in another tab, on Windows; nothing shows it now
+                log.warning('Could not remove the old photo %s', name, exc_info=True)
     _flush(folder)
 
 
 def _finish(config: Mapping[str, Any], live: sqlite3.Connection, work: str) -> None:
-    """Steps 5 and 6, with `ready` there. It goes whatever happens: a later start
-    must not repeat a restore over newer edits. The caller holds the photo lock."""
+    """Steps 5 and 6, with `ready` there. It goes when they succeed or fail: a later
+    start must not repeat a restore over newer edits. It stays when the app is
+    stopped half-way, for the next start to finish. The caller holds the photo lock."""
     try:
         _swap_database(live, work)
         _swap_photos(config, work)
     except Exception as exc:
+        _remove_ready(work)
         raise RestoreUnfinished(UNFINISHED) from exc
-    finally:
-        os.remove(os.path.join(work, 'ready'))
+    _remove_ready(work)
+
+
+def _remove_ready(work: str) -> None:
+    """Never raises: the restore's own outcome is what counts."""
+    for wait in (0.1, 0.3, 1, 0):       # a virus scanner can hold a new file for a moment
+        try:
+            os.remove(os.path.join(work, 'ready'))
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            time.sleep(wait)
+    log.error('Could not remove the mark of a finished restore in %s', work)
 
 
 def restore(config: Mapping[str, Any], live: sqlite3.Connection, name: str) -> int:
@@ -554,9 +583,9 @@ def finish_restore(config: Mapping[str, Any]) -> bool:
                     with photos.change_lock, \
                             contextlib.closing(sqlite3.connect(config['DATABASE'])) as live:
                         _finish(config, live, work)
-                finally:
-                    with contextlib.suppress(FileNotFoundError):
-                        os.remove(ready)
+                except Exception:
+                    _remove_ready(work)     # an unreadable one, say
+                    raise
                 _prune(config['BACKUPS_DIR'], spare)
             shutil.rmtree(work, ignore_errors=True)
     except BackupBusy:

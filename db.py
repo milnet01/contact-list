@@ -19,21 +19,26 @@ def _use_wal(db: sqlite3.Connection) -> None:
     try:
         db.execute('PRAGMA journal_mode=WAL')
     except sqlite3.OperationalError as exc:
-        if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY:
+        if exc.sqlite_errorcode & 0xFF != sqlite3.SQLITE_BUSY:      # or a kind of busy
             raise
         log.info('Database busy; leaving its journal mode for the next connection')
 
 
 def get_db() -> sqlite3.Connection:
     if 'db' not in g:
-        g.db = sqlite3.connect(current_app.config['DATABASE'])
-        g.db.row_factory = sqlite3.Row
-        _use_wal(g.db)
-        g.db.execute('PRAGMA foreign_keys=ON')
-        g.db.execute('PRAGMA synchronous=NORMAL')
-        g.db.execute('PRAGMA busy_timeout=5000')
-        g.db.execute('PRAGMA cache_size=-8000')
-        g.db.execute('PRAGMA temp_store=MEMORY')
+        db = sqlite3.connect(current_app.config['DATABASE'])
+        try:
+            db.row_factory = sqlite3.Row
+            _use_wal(db)
+            db.execute('PRAGMA foreign_keys=ON')
+            db.execute('PRAGMA synchronous=NORMAL')
+            db.execute('PRAGMA busy_timeout=5000')
+            db.execute('PRAGMA cache_size=-8000')
+            db.execute('PRAGMA temp_store=MEMORY')
+        except BaseException:
+            db.close()
+            raise
+        g.db = db       # only now: a half set-up one must not be used later
     return g.db
 
 

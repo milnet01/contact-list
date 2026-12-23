@@ -183,6 +183,7 @@ def test_failed_daily_copy_is_shown(app, db, folder, monkeypatch):
     """INV-5."""
     app.config['AUTO_BACKUP'] = True
     _contact(app, db, 'Ann')
+    Path(folder).rmdir()
     Path(folder).write_text('in the way')
     _get(app).close()
     page = _get(app, '/about')
@@ -267,7 +268,8 @@ def _newer(entries: dict[str, bytes], tmp_path: Path) -> None:
 @pytest.mark.parametrize(('case', 'message'), [
     ('not listed', 'no longer in the list'), ('flipped byte', 'damaged'),
     ('extra entry', 'damaged'), ('not an image', 'damaged'),
-    ('newer version', 'newer version'), ('sync running', 'sync is running'),
+    ('newer version', 'newer version'), ('newer format', 'newer version'),
+    ('sync running', 'sync is running'),
     ('no safety copy', 'no'), ('unreadable photo', 'photo of Ann cannot be read'),
 ])
 def test_refused_restore_changes_nothing(app, db, folder, two, tmp_path, monkeypatch,
@@ -289,6 +291,9 @@ def test_refused_restore_changes_nothing(app, db, folder, two, tmp_path, monkeyp
         _repack(path, lambda e: e.update({photo: b'<svg>'}))
     elif case == 'newer version':
         _repack(path, lambda e: _newer(e, tmp_path))
+    elif case == 'newer format':
+        _repack(path, lambda e: e.update({'manifest.json': e['manifest.json'].replace(
+            b'"format": 1', b'"format": 2')}))
     elif case == 'sync running':
         lock = threading.Lock()
         lock.acquire()
@@ -533,6 +538,109 @@ def test_an_id_is_never_used_again(app, db):
     since = _contact(app, db, 'Ben')
     backup.restore(app.config, db, name)
     assert _contact(app, db, 'Cal') > since
+
+
+def test_an_id_is_never_used_again_after_an_empty_backup(app, db):
+    """CL-0342: such a backup has no row to raise."""
+    name = _back_up(app)
+    since = _contact(app, db, 'Ann')
+    backup.restore(app.config, db, name)
+    assert _contact(app, db, 'Cal') > since
+
+
+# --- Smaller faults (CL-0342) --------------------------------------------------
+
+
+@pytest.mark.parametrize('stuck', ['ready', 'photo'])
+def test_a_file_that_cannot_be_removed_does_not_fail_the_restore(
+        app, db, folder, two, monkeypatch, stuck):
+    name = _back_up(app)
+    extra = _contact(app, db, 'Cal', BLUE)
+    real = os.remove
+
+    def remove(path, *args, **kwargs):
+        if os.path.basename(path) == (stuck if stuck == 'ready' else f'{extra}.jpg'):
+            raise PermissionError('in use')
+        real(path, *args, **kwargs)
+
+    monkeypatch.setattr(backup.os, 'remove', remove)
+    monkeypatch.setattr(backup.time, 'sleep', lambda _seconds: None)
+    assert backup.restore(app.config, db, name) == 2
+    assert not os.path.exists(os.path.join(folder, 'restoring'))
+
+
+def test_ctrl_c_while_finishing_leaves_the_rest_for_the_next_start(
+        app, db, folder, two, monkeypatch):
+    old = _contents(app, db)
+    name = _back_up(app)
+    _change_everything(app, db, *two)
+    _killed_restore(app, name, 'after ready')
+
+    def stop(*args):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(backup, '_swap_photos', stop)
+        with pytest.raises(KeyboardInterrupt):
+            backup.finish_restore(app.config)
+    again = _start_again(app)
+    with again.app_context():
+        assert _contents(again, get_db()) == old
+
+
+def test_the_failure_notice_goes_once_there_is_a_copy(app, db, two, monkeypatch):
+    state = app.extensions['backups']
+
+    def fail(*args):
+        raise OSError('no')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(backup, '_prune', fail)       # the copy itself was made
+        backup.make_daily(app.config, state)
+    assert state.failure
+    backup.make_daily(app.config, state)
+    assert state.failure == ''
+
+
+def test_a_clock_before_1980_is_explained(app, client, two, monkeypatch):
+    monkeypatch.setattr(backup, '_now', lambda: datetime.datetime(1970, 1, 2, tzinfo=datetime.UTC))
+    assert b'clock is wrong' in _post(client, '/settings/backup').data
+
+
+def test_a_backup_removed_while_listing_is_left_out(app, folder, two, monkeypatch):
+    _back_up(app)
+
+    def gone(path):
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(backup.os.path, 'getsize', gone)
+    assert backup.list_backups(folder) == []
+
+
+def test_a_kind_of_damage_is_named_as_damage():
+    error = sqlite3.DatabaseError('bad index')
+    error.sqlite_errorcode = sqlite3.SQLITE_CORRUPT_INDEX
+    assert backup.reason(error) == 'the contacts file is damaged'
+
+
+def test_a_half_set_up_connection_is_not_used(app, monkeypatch):
+    import db as db_module
+
+    def fail(_db):
+        raise sqlite3.OperationalError('no')
+
+    with app.app_context():
+        with monkeypatch.context() as patch:
+            patch.setattr(db_module, '_use_wal', fail)
+            with pytest.raises(sqlite3.OperationalError):
+                get_db()
+        assert get_db().execute('PRAGMA foreign_keys').fetchone()[0] == 1
+
+
+def test_the_page_dates_the_last_good_backup(app, client, folder, two):
+    assert os.path.isdir(folder)        # there from the start, as the README needs
+    Path(folder, 'contact-list-2099-01-01T000000Z-manual.zip').write_bytes(b'broken')
+    assert 'No backup has been made yet.' in client.get('/settings').get_data(as_text=True)
 
 
 # --- The page ------------------------------------------------------------------
