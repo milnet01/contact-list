@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: CL=351 -->
+<!-- ants-roadmap-id-high-water: CL=352 -->
 
 # Contact List — Roadmap
 
@@ -4959,6 +4959,9 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   (google_sync._store_person_photo, photos spec section 5).
   Waiting-on: user (keep a chosen photo until Google's changes?, 2026-12-24).
   Recommended: yes.
+  Also from the review: when Google wins a conflict, the sync does not
+  fetch the photo Google changed in the same edit; the next change there
+  brings it. Settle it with this item.
   **Layman:** The app can swap your own picture for the one Google has.
   Kind: enhancement.
   Source: review-code-2026-12-23.
@@ -5003,6 +5006,13 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Kind: investigate.
   Source: review-code-2026-12-23.
   Priority: 3 — the only part the 2026-12-23 review left out.
+
+- 📋 [CL-0352] **Tray icon on Windows and macOS: faults that need those machines.**
+  Left out of CL-0345, because nothing here can show them or prove a fix. Windows: Restart and Shut down end the process without removing the icon, which can stay until the pointer passes over it (server_control._run_after_delay). macOS: the icon is stopped from the server thread, which AppKit may not allow (tray.TrayStopper), and SIGTERM may wait for the next menu click (launcher._stop_on_signals). All systems: if pystray's own loop fails it returns as if the user had quit, so the server runs on with no icon and no page.
+  **Layman:** Rare tray icon problems that can only be tested on Windows or a Mac.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 4.
 
 ## Efficiency & Refactoring
 
