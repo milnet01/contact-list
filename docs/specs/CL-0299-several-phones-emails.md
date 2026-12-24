@@ -1,7 +1,7 @@
 <!-- ants-spec-format: 1 -->
 # CL-0299 — Hold several phones and emails per contact, each with a label
 
-**Status:** spec draft (2026-12-24).
+**Status:** accepted (2026-12-24).
 **Kind:** implement.
 **Source:** ROADMAP CL-0299 (user request 2026-12-22, similar-product survey).
 
@@ -63,11 +63,12 @@ CREATE INDEX IF NOT EXISTS idx_extras_key ON contact_extras(kind, match_key);
 
 - **`match_key`** is `_phone_key(value, region)` for a phone and `value.lower()` for an
   email. The migration leaves it NULL. `models.backfill_extra_keys` fills the NULL ones
-  where `backfill_lookup` runs: at start, and on a restored backup.
+  where `backfill_lookup` runs: at start, and on a restored backup. It then drops an extra it
+  filled whose key another value of the contact already has.
   `rebuild_phone_keys` recomputes the phones when the region changes.
 - **A contact with extras of a kind always has a main one of it.** Every writer goes through
-  one function, `models.split_main(values)`, which takes `[(value, label), ...]`, drops
-  empty values and any whose key came earlier, and returns the main one and the extras.
+  one function, `models.split_main(kind, values, region)`, which takes `[(value, label), ...]`,
+  drops empty values and any whose key came earlier, and returns the main one and the extras.
 - **Limits:** `MAX_EXTRAS = 20` of each kind and `MAX_LABEL_LEN = 50`. As with the other
   caps, what a contact already holds, or Google sends, may exceed them.
 
@@ -94,7 +95,8 @@ numbers and labels Google already has (§4.7). Migration 016 did the same.
   `_write_contact`, `create_contact` and `_insert_imported` take `emails` and `phones`, each a
   list of `(value, label)` with the main one first, in place of `email` and `phone`.
 - `_write_contact` replaces the extras as it replaces the custom fields. A row whose key
-  was there keeps its `at_google`.
+  was there keeps its `at_google`. The main value has no such mark: it is always taken as held by
+  Google, as today. So an old main value that becomes an extra of a linked contact gets 1.
 - `_keep_replaced_values` records every email and phone of a contact at Google that the edit
   removes, not only the main one. The table keeps its shape; `field` still says `email` or
   `phone`.
@@ -127,7 +129,7 @@ with its label beside it. The contact list and the Trash page show the main one 
 | CSV import | A second column mapped to Email or Phone gives an extra with no label. `guess_target` reads `Email 2` and `Phone 2`, with any number, as Email and Phone. A value that is not valid still becomes a custom field with today's warning. |
 | CSV export | `Email 2`, `Phone 2` and so on are added after `Tags`, as many as the exported contacts need. Labels are not exported. The formula guard covers them. |
 | vCard | One `EMAIL` or `TEL` per value, main first; labels in §4.6. |
-| Merge | The chosen email and phone come first. Every other one of any merged contact follows, with its label, unless its key is there already. Past the limit the merge is refused, as for custom fields. |
+| Merge | The chosen email and phone come first. Every other one of any merged contact follows, with its label, unless its key is there already. Past the limit the merge is refused, as for custom fields. A `Phone 2` that is still a custom field is kept as today. |
 | Trash | `data` gains `email_label`, `phone_label` and `extras` (a list of kind, label, value, `at_google`). A row without them restores with none. |
 
 ### 4.6 Labels in a vCard
@@ -161,20 +163,24 @@ the region, have the same key; two emails when they are equal in lower case. Thi
    `mark_sync_pending(db, contact_id, started)`, so the next sync sends it. `started` is this
    sync's start, passed to `_upsert_person`. Where Google wins a conflict, `_resolve_update`
    clears the old mark before it applies Google's copy, not after, or it would remove this one.
+   The no-time give-up keeps today's order: without a time from Google nothing can be sent, so
+   the extra waits here until a later sync brings the contact in again.
 
 Which value is the main one is this app's own choice and is not sent as such.
 
-**Push** (`_person_body_for_push`), against Google's live copy. For each value here, main first:
+**Push** (`_person_body_for_push`), against Google's live copy. Three passes, main first, each over
+the values the pass before left:
 
-1. The first unused live entry with the same key is used. Its value stays as Google has it. Its
-   `type` becomes our label if ours is not empty.
-2. Otherwise the first unused live entry whose value is in `replaced_values` takes our value and
-   label, and keeps its other keys. That is an edited number.
-3. Otherwise a new entry is added, with `type` when there is a label.
+1. A value with the same key as an unused live entry uses the first such entry. Its value stays as
+   Google has it. Its `type` becomes our label if ours is not empty.
+2. A value takes the first unused live entry whose value is in `replaced_values`, with our value
+   and label, and keeps its other keys. That is an edited number.
+3. A value left is a new entry, with `type` when there is a label.
 
-Then each unused live entry stays, after ours, unless its value is in `replaced_values`: the
-user removed that one. One in neither place was added at Google and is not here yet. A field is
-written only when the result differs from the live list. A push that Google accepts sets
+Used entries keep their places in Google's list, and new ones go last. An unused live entry stays
+in its place unless its value is in `replaced_values`: the user removed that one. One
+in neither place was added at Google and is not here yet. A field is written only when the result
+differs from the live list. A push that Google accepts sets
 `at_google = 1` on each value it matched or sent.
 
 **A lost create:** for emails and phones only, `_identity` uses the single value as today, and a
@@ -186,7 +192,8 @@ row from before the upgrade still matches.
 "The new tests" are `tests/test_several_values.py`, which this item adds.
 
 - **INV-1** — A contact never has an extra of a kind without a main value of that kind, nor two
-  values of a kind with the same key, after any of: form save, import, merge, pull, restore.
+  values of a kind with the same key, after any of: form save, import, merge, pull,
+  restore, the first start after the upgrade.
   *Test:* the new tests, one case per writer, each given an empty main value, and a repeat typed
   another way.
   *Breaks when:* a writer skips `split_main`.
@@ -218,8 +225,8 @@ row from before the upgrade still matches.
   *Test:* the new tests, over every key of `models.LABELS` and a label holding `:;,"` and an accent.
   *Breaks when:* a label is written as an unquoted parameter.
 - **INV-8** — Delete then restore gives back the extras and labels.
-  *Test:* CL-0300's INV-3 test, which fails on a per-contact table or `contacts` column the trash
-  does not name.
+  *Test:* CL-0300's INV-3 tests. Its round trip gains both main labels and labelled extras of each
+  kind, with `at_google` 0 and 1. The other fails on a table or column the trash does not name.
   *Breaks when:* `trash_contacts` does not read the table.
 - **INV-9** — Every value and label is escaped on the pages, and a label is a bound SQL parameter.
   *Test:* the new tests save a label and a value from Google holding `<script>` and `'`.
@@ -230,6 +237,7 @@ row from before the upgrade still matches.
 | What happens | Result |
 |---|---|
 | Both sides changed and Google's change is newer | Google's list wins, as today. An extra added here is still kept and sent (§4.7). A removal made here is lost, as an edit is today. |
+| Google's list of a kind becomes empty while an extra here was never sent | That extra becomes the main one and goes with the next sync. If Google changes the contact again first, Google's list wins and it is lost, as an edit is today. |
 | The user empties a label here | Google's label comes back, because an empty label may only mean this app never read it. Choosing Other is kept. |
 | The same number is on Google twice | It is here once. The push uses one entry and leaves the other. |
 | The user removes a number that Google spelled another way | It is found by its key, and removed there. |
@@ -245,7 +253,7 @@ on the code before the change. Existing tests that assert `Phone 2` or `Email 2`
 change, in `test_vcard.py`, `test_importer.py`, `test_import_routes.py` and
 `test_save_and_merge_limits.py`, and so do the sync tests that pin entry 0. A headless
 `test_app_js.py` case adds and removes a row. A test creates 10,000 contacts with three phones
-each and holds the list, a search and the Duplicates page to DESIGN §7.1.
+each and holds the list and a search to DESIGN §7.1.
 
 ## 8. Alternatives considered (and rejected)
 
