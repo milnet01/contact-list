@@ -56,6 +56,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Several phones and emails for each contact, with labels.** (CL-0299)
+  Add as many as you need and call each one Mobile, Work or anything you like.
+  Search, duplicates, import, export, merging and Google sync use all of them.
+  Old "Phone 2" and "Email 2" fields become proper extra numbers and emails, and
+  the next sync sends them to Google. That sync also reads your whole Google list
+  again, so a contact you deleted here but not at Google can come back, unless it
+  is still in the trash.
+
 - **A trash for deleted contacts.** (CL-0300)
   A contact you delete, lose in a merge, or delete in Google now waits 30
   days on a new **Trash** page. Restoring it brings back its photo, tags and

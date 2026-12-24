@@ -289,7 +289,7 @@ def test_a_restored_contact_is_never_doubled(app, db, monkeypatch, case):
 
 
 def _restores_between_pages(app, cid: int, *pages) -> _Service:
-    """A sync during which the user restores \`cid\`, after the first page."""
+    """A sync during which the user restores `cid`, after the first page."""
     class Service(_Google):
         def list(self, **kwargs):
             if kwargs.get('pageToken'):
