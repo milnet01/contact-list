@@ -3396,7 +3396,7 @@ item sits here because placing it would be a guess, never because nobody looked.
   Kind: feature.
   Source: user-request-2026-08-06.
 
-- 📋 [CL-0299] **Hold several phones and emails per contact, each with a label.**
+- 🚧 [CL-0299] **Hold several phones and emails per contact, each with a label.**
   A contact has one email and one phone column, and a merge puts extras in
   custom fields such as "Phone 2". Google, vCard, Apple, Nextcloud and khard
   hold labelled lists. Needs a spec: it changes the data model, search,
@@ -3407,6 +3407,8 @@ item sits here because placing it would be a guess, never because nobody looked.
   not reviewed and not built. Waiting-on: user (should a number removed
   at Google also go here?, 2026-12-24). Does not block building.
   Recommended: yes, as happens to the one number today.
+  Spec reviewed 2026-12-24 (one loop, 15 found and fixed) and accepted.
+  Building.
   **Layman:** Store a mobile, work and home number for one person, not just one number.
   Kind: feature.
   Source: user-request-2026-12-22 (similar-product survey).
@@ -5002,10 +5004,16 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   Source: review-code-2026-12-23.
   Priority: 4 — wording only.
 
-- 📋 [CL-0351] **Review the build, packaging and CI files.**
+- ✅ [CL-0351] **Review the build, packaging and CI files.**
   The lane's brief is ready but was not run, to save allowance. Files: run.sh,
   local-ci.sh, scripts/, .githooks/, .github/, packaging/, requirements, and
   pyproject.toml.
+  Reviewed and fixed 2026-12-24. Left as it is: .claude/settings.json
+  gives the test hook 60 seconds for the whole suite, so on a busy
+  machine a failing test may go unreported. Waiting-on: user (raise that
+  limit, or run fewer tests in the hook?, 2026-12-24). Recommended: run
+  only the data tests there, since the push gate runs everything. Not
+  checked: the release build itself, and macOS.
   **Layman:** One part of the project was not checked in the last review.
   Kind: investigate.
   Source: review-code-2026-12-23.
