@@ -155,7 +155,7 @@ below stays exactly as it is.
 # distro upgrade still looks present while being unable to run at all.
 if [ -d "$VENV_DIR" ] && {
        ! grep -q '^include-system-site-packages = true' "$VENV_DIR/pyvenv.cfg" 2>/dev/null ||
-       ! "$VENV_DIR/bin/python" -c '' 2>/dev/null
+       ! venv_works      # Python 3.12 or newer, and its own packages folder exists
    }; then
     rm -rf "$VENV_DIR.old"
     mv "$VENV_DIR" "$VENV_DIR.old"      # put back if the rebuild fails (CL-0180)
@@ -166,9 +166,10 @@ fi
 # range -- see §4.2. One-time cost; the per-launch sync below stays a no-op.
 ```
 
-Both halves of the guard were executed before being written here. `"$VENV_DIR/bin/python" -c ''`
-exits 0 on a healthy venv and non-zero on one whose `pyvenv.cfg` and `bin/python`
-were repointed at an absent interpreter — the 3.13 → 3.14 case of §6.
+`venv_works` covers both forms of the 3.13 → 3.14 case of §6: the old interpreter is
+gone, or the venv's `python` now runs as 3.14 and looks for its packages in a folder
+that is not there. Only one start at a time may build or update the venv, and a build
+that was cut off is undone by the next start (CL-0351).
 
 **Harmless on macOS, where no GI stack is needed — but not inert.** `run.sh` is also
 the from-source path on macOS, and `--system-site-packages` there exposes whatever
@@ -216,17 +217,8 @@ under `.ci-venvs/`, explicitly "separate from the project's `./venv` used to run
 app", and the release workflow makes its own `build-venv`. Editing `run.sh` changes
 neither.
 
-**But the release workflow already has this exposure independently, and this spec
-does not close it.** `release.yml` creates `build-venv` with `--system-site-packages`
-and then runs `pip install -r requirements.txt pyinstaller` **without**
-`--ignore-installed` — the exact combination §4.2 exists to warn about. It is benign
-today only because `ubuntu-latest` carries no system Flask to shadow with, which is a
-fact about one runner image rather than an invariant, in a project whose policy keeps
-runner images on latest. Recorded as an **accepted risk with a named re-test
-trigger**: whenever the runner image is bumped, re-check whether the release AppImage
-still bundles the pinned Flask/Pillow rather than a distro copy. Adding
-`--ignore-installed` there would close it outright and is the obvious follow-up, but
-it is a release-pipeline change beyond this spec's two roadmap items (§9).
+The release workflow's `build-venv` is made with `--system-site-packages` too, so
+`release.yml` also installs with `--ignore-installed` (CL-0351).
 
 ### 4.3 `packaging/build-linux.sh` — build under a gi-capable interpreter
 
@@ -462,7 +454,7 @@ fatal, and only at build time.
 
 - **INV-3** — `run.sh` rebuilds a venv that is unusable for either reason — its
   `pyvenv.cfg` lacks `include-system-site-packages = true`, or its base interpreter
-  no longer runs — and the rebuilt venv then satisfies INV-1, so the next start does
+  no longer runs, was upgraded to another version, or is older than Python 3.12 — and the rebuilt venv then satisfies INV-1, so the next start does
   not rebuild it again. The old venv is kept as `venv.old` until the new one is
   ready. If the rebuild fails, the old one is put back and started, and the next
   start tries again (CL-0180).
@@ -560,7 +552,7 @@ fatal, and only at build time.
 | Assumption | When it breaks | Behaviour |
 |---|---|---|
 | The system Python has `gi` + the typelib | Packages not installed | Tray import fails → INV-7 headless fallback, INFO log. App works, no icon. |
-| The venv's base Python matches the system one | System Python upgrades 3.13 → 3.14 and the old interpreter is removed | The venv directory still exists and its `pyvenv.cfg` still says `include-system-site-packages = true`, so **neither the marker check nor the venv-missing branch fires**. §4.1's second guard — `"$VENV_DIR/bin/python" -c ''` — is what catches this: the orphaned interpreter fails to run, the venv is rebuilt, and `--system-site-packages` then points at the new version's site-packages. |
+| The venv's base Python matches the system one | System Python upgrades 3.13 → 3.14 and the old interpreter is removed | The venv directory still exists and its `pyvenv.cfg` still says `include-system-site-packages = true`, so **neither the marker check nor the venv-missing branch fires**. §4.1's second guard, `venv_works`, is what catches this: the interpreter fails to run, or runs as the new version without the venv's packages. The venv is rebuilt, and `--system-site-packages` then points at the new version's site-packages. |
 | A distro package shadows a pinned dep | Only if §4.2's `--ignore-installed` is skipped | INV-2 fails; the app runs on distro copies. This is the pre-fix behaviour, so it degrades to today rather than to broken. |
 | The tray is the only way in | Tray fails on a desktop with no tray support at all (GNOME without an AppIndicator extension is the common case) | **The browser opens** (INV-8, decision 6). This is the case that made the fallback necessary: on a frozen windowed build `launcher.py::_emit` can write nothing — `packaging/contact-list.spec` sets `console=False`, and `_emit`'s own docstring notes such a build *can* have `sys.stdout`/`sys.stderr` as `None`, in which case it no-ops — so the `Listening on http://127.0.0.1:<port>` line may reach no one. Without the fallback the user would have no icon, no tab and no visible address: a running server that cannot be reached. |
 | The user wants the page and the tray is fine | Any normal start | Nothing opens. The tray icon's *Open Contact List*, an external manager, or a second launch (INV-5) are the ways in. |

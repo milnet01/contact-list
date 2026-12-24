@@ -3,6 +3,7 @@ CL-0180). The run.sh tests use stand-ins for python3, pip and the venv's python,
 so nothing is installed."""
 from __future__ import annotations
 
+import concurrent.futures
 import contextlib
 import os
 import queue
@@ -10,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -145,22 +147,26 @@ class TestRebuildingTheVenv:
         # run.sh also calls python to see whether it works: say nothing then.
         return f'[ "$1" != launcher.py ] || echo "started {which}"'
 
-    def _run(self, folder: Path, *, old: str | None, pip: str):
+    def _run(self, folder: Path, *, old: str | None, pip: str,
+             old_has_system_packages: bool = False, python3_check: int = 0):
         """Run run.sh in ``folder``. ``old`` is what the old venv's python does
-        when given the app; ``pip`` is what the new venv's pip does."""
+        when given the app; ``pip`` is what the new venv's pip does;
+        ``python3_check`` is how python3 answers "are you new enough?"."""
         shutil.copy(ROOT / 'run.sh', folder)
         (folder / 'requirements.txt').write_text('flask\n')
         if old is not None:
             self._script(folder / 'venv/bin/python', old)
             (folder / 'venv/marker').write_text('old')
             self._script(folder / 'venv/bin/pip', 'exit 0')
-            (folder / 'venv/pyvenv.cfg').write_text('include-system-site-packages = false\n')
+            (folder / 'venv/pyvenv.cfg').write_text(
+                f'include-system-site-packages = {str(old_has_system_packages).lower()}\n')
         # Stands in for "python3 -m venv --system-site-packages <folder>".
         template = folder / 'template'
         self._script(template / 'bin/python', self._started('new'))
         self._script(template / 'bin/pip', pip)
         (template / 'pyvenv.cfg').write_text('include-system-site-packages = true\n')
-        self._script(folder / 'path/python3', f'cp -r "{template}" "$4"')
+        self._script(folder / 'path/python3',
+                     f'[ "$1" = -m ] || exit {python3_check}\ncp -r "{template}" "$4"')
         return subprocess.run(
             ['bash', str(folder / 'run.sh')], capture_output=True, text=True,
             timeout=30, check=False,
@@ -193,6 +199,81 @@ class TestRebuildingTheVenv:
         assert (tmp_path / 'venv/marker').read_text() == 'old'
         assert not (tmp_path / 'venv.old').exists()
 
+    def test_a_python_upgraded_under_the_venv_rebuilds_it(self, tmp_path):
+        """CL-0351: after 3.13 became 3.14 the venv's python still runs, and looks
+        for its packages in a folder that is not there. The real check runs here,
+        in a real python told that its packages are elsewhere."""
+        old = (f'[ "$1" = -c ] || {{ echo "started old"; exit; }}\n'
+               f'exec "{sys.executable}" -c "import sysconfig\n'
+               f'sysconfig.get_path = lambda name: \'/nowhere/python3.99\'\n$2"')
+        done = self._run(tmp_path, old=old, pip='exit 0', old_has_system_packages=True)
+        assert 'started new' in done.stdout, done.stdout + done.stderr
+
+    def test_a_good_venv_is_kept(self, tmp_path):
+        old = (f'[ "$1" = -c ] || {{ echo "started old"; exit; }}\n'
+               f'exec "{sys.executable}" "$@"')
+        done = self._run(tmp_path, old=old, pip='exit 0', old_has_system_packages=True)
+        assert 'started old' in done.stdout, done.stdout + done.stderr
+        assert 'Rebuilding' not in done.stdout
+
+    def test_a_python_that_is_too_old_is_named(self, tmp_path):
+        """CL-0351: the app needs 3.12, and nothing said so."""
+        done = self._run(tmp_path, old=None, pip='exit 0', python3_check=1)
+        assert done.returncode == 1
+        assert '3.12 or newer' in done.stderr
+        assert 'started' not in done.stdout
+        assert not (tmp_path / 'venv').exists()
+
+    def test_a_build_cut_off_by_a_power_cut_is_undone(self, tmp_path):
+        """CL-0351: the half-built venv looked usable, and the old one was lost."""
+        self._script(tmp_path / 'venv.old/bin/python', self._started('old'))
+        self._script(tmp_path / 'venv.old/bin/pip', 'exit 0')
+        (tmp_path / 'venv.old/pyvenv.cfg').write_text('include-system-site-packages = true\n')
+        (tmp_path / 'venv.building').touch()
+        done = self._run(tmp_path, old=self._started('half-built'), pip='exit 1',
+                         old_has_system_packages=True)
+        assert 'started old' in done.stdout, done.stdout + done.stderr
+        assert not (tmp_path / 'venv.building').exists()
+        assert not (tmp_path / 'venv.old').exists()
+
+    @pytest.mark.skipif(shutil.which('flock') is None, reason='needs flock')
+    def test_a_second_start_waits_for_the_first_build(self, tmp_path):
+        """CL-0351: it ran the app from the half-built venv."""
+        built = tmp_path / 'built'
+        # Only the build passes both of these; the later check for updates does not.
+        pip = (f'case "$*" in *--ignore-installed*" -r "*) echo x >>"{tmp_path}/building"; '
+               f'sleep 1.5; touch "{built}";; esac')
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            first = pool.submit(self._run, tmp_path, old=None, pip=pip)
+            deadline = time.monotonic() + 10
+            while not (tmp_path / 'building').exists():
+                assert time.monotonic() < deadline, 'the first start never built'
+                time.sleep(0.05)
+            second = self._again(tmp_path)
+            assert built.exists(), 'the second start did not wait'
+            assert 'started new' in second.stdout, second.stdout + second.stderr
+            assert 'started new' in first.result().stdout
+
+    @pytest.mark.skipif(shutil.which('flock') is None, reason='needs flock')
+    def test_the_running_app_does_not_hold_the_lock(self, tmp_path):
+        app = (f'[ "$1" = launcher.py ] || exit 0\n'
+               f'flock -n "{tmp_path}/run.sh" true && echo "lock is free"')
+        done = self._run(tmp_path, old=app, pip='exit 1')
+        assert 'lock is free' in done.stdout, done.stdout + done.stderr
+
+    def test_a_stamp_that_cannot_be_written_does_not_stop_the_start(self, tmp_path):
+        """CL-0351: the check is a warning, not a stop."""
+        pip = f'mkdir -p "{tmp_path}/venv/.last-dependency-check"'
+        done = self._run(tmp_path, old=None, pip=pip)
+        assert 'started new' in done.stdout, done.stdout + done.stderr
+
+    @staticmethod
+    def _again(folder: Path):
+        return subprocess.run(
+            ['bash', str(folder / 'run.sh')], capture_output=True, text=True,
+            timeout=30, check=False,
+            env={'PATH': f'{folder / "path"}{os.pathsep}{os.environ["PATH"]}'})
+
     def _launches(self, folder: Path, pip: str, between=lambda: None) -> list[int]:
         """Launch twice, with `between` run in the middle; how many times each
         launch called pip. The first builds the venv, so it always does."""
@@ -205,10 +286,7 @@ class TestRebuildingTheVenv:
             if relaunch:
                 between()
                 log.write_text('')
-                done = subprocess.run(
-                    ['bash', str(folder / 'run.sh')], capture_output=True, text=True,
-                    timeout=30, check=False,
-                    env={'PATH': f'{folder / "path"}{os.pathsep}{os.environ["PATH"]}'})
+                done = self._again(folder)
             assert 'started new' in done.stdout, done.stderr
             counts.append(len(log.read_text().splitlines()))
         assert counts[0] > 0

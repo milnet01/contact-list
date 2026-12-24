@@ -9,8 +9,9 @@
 #
 # A documentation-only push (every changed file a *.md or under docs/ -- no check
 # in scripts/gate.sh reads either) skips the gate only when the branch's last
-# GitHub CI run on a push succeeded (local-gate.md § 7). A tag push always runs
-# it: a release ships whatever the tree holds. Anything else runs it.
+# GitHub CI run on a push succeeded (local-gate.md § 7). A tag push is
+# never treated as one: a release ships whatever the tree holds. Anything else
+# runs the gate, unless this exact tree already passed it (local-gate.md § 7.1).
 #
 # Escape hatch for a genuine emergency:  SKIP_LOCAL_CI=1 git push
 # It skips the gate only; the secret scan still runs. Use it knowing you are
@@ -33,7 +34,10 @@ if [ -x "$HOME/.claude/githooks/pre-push" ]; then
 elif command -v gitleaks >/dev/null 2>&1; then
     while read -r _l local_sha _r remote_sha; do
         { [ -z "${local_sha:-}" ] || [ "$local_sha" = "$Z40" ]; } && continue
-        if [ "$remote_sha" = "$Z40" ]; then range="$local_sha"; else range="$remote_sha..$local_sha"; fi
+        # A remote commit this clone does not have makes the range unreadable, and
+        # gitleaks then scans nothing and still succeeds: scan the whole history.
+        range="$local_sha"
+        if git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then range="$remote_sha..$local_sha"; fi
         gitleaks git --no-banner --log-opts="$range" "$REPO_ROOT" || exit 1
     done <<<"$input"
 else
@@ -129,10 +133,11 @@ for sha in $pushed; do
         exit 1
     fi
 done
-if [ -n "$(git status --porcelain)" ]; then
+# --untracked-files=normal: a user's git setting can hide new files.
+if [ -n "$(git status --porcelain --untracked-files=normal)" ]; then
     echo "pre-push: uncommitted changes in the working tree -- local CI would test them, not the commits being pushed." >&2
     echo "          Commit or stash them (git stash -u), then push again." >&2
-    git status --short | head -10 | sed 's/^/    /' >&2
+    git status --short --untracked-files=normal | head -10 | sed 's/^/    /' >&2
     exit 1
 fi
 

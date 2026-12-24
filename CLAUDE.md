@@ -53,7 +53,8 @@ commit it with `ROADMAP.md`, or the hook refuses the push.
 
 Every push is secret-scanned first. A documentation-only push (every changed
 file a `*.md` or under `docs/`) skips local CI only when the branch's last
-GitHub CI run passed; a tag push never skips. `SKIP_LOCAL_CI=1 git push` is the
+GitHub CI run passed; a tag push never counts as one. Files that already passed
+a full local CI run, unchanged since, are not tested again. `SKIP_LOCAL_CI=1 git push` is the
 emergency override, and it skips the gate only, not the secret scan.
 
 ### Verifying a launch by hand

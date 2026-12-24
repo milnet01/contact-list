@@ -342,7 +342,7 @@ byte-for-byte the same recipe (this is the "catch errors locally first" guarante
   ship package data PyInstaller's import scan does not gather on its own):
   `googleapiclient` (dynamic discovery-based service modules + bundled discovery
   docs), `google_auth_oauthlib`, `google.auth`, `google_auth_httplib2`,
-  `phonenumbers` (ships region metadata as package data), `PIL`. The exact
+  `phonenumbers` (ships region metadata as package data). The exact
   hidden-import list is finalised empirically during implementation by running the
   frozen app through: launch → open a contact with a photo → attempt a Google sync
   → attempt authorize; any `ModuleNotFoundError`/missing-data error names the next
@@ -497,7 +497,7 @@ keeps running lint/type/test on every push). Triggers:
 
 - **`push` on tags `v*`** → real release: build all three, create a GitHub Release
   for the tag, attach the three files.
-- **`workflow_dispatch` with `dry_run: true`** → rehearsal: build all three,
+- **`workflow_dispatch`** (a run started by hand) → rehearsal: build all three,
   upload as **workflow artifacts** only; create **no** Release. This is the macOS
   blind-spot mitigation — exercise the Mac build (and all three) before tagging.
 

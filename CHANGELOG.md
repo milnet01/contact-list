@@ -125,6 +125,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Starting from source after a system update.** (CL-0351)
+  `run.sh` rebuilds its Python environment after the system moves to a newer
+  Python, instead of failing to start. Starting the app twice while it is being
+  set up, or losing power then, no longer leaves it broken, and a Python older
+  than 3.12 is named as the problem.
+
 - **Starting, restarting and the tray icon.** (CL-0345)
   Two quick starts on Windows no longer run two copies. The restart page waits
   until the app answers. Dates keep AM and PM on a desktop in another language,

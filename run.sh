@@ -5,6 +5,46 @@ set -euo pipefail
 APP_DIR="$(cd "$(dirname "$0")" && pwd)"
 VENV_DIR="$APP_DIR/venv"
 OLD_VENV="$VENV_DIR.old"
+BUILDING="$VENV_DIR.building"      # exists only while a venv is being built
+
+# One start at a time from here to the end of the dependency check: a second one
+# would find the first one's half-built venv. The lock is on this script itself, so
+# it leaves no file behind; macOS has no flock and goes without.
+exec 9<"$APP_DIR/run.sh"
+locked=0
+if command -v flock >/dev/null 2>&1; then
+    if flock -n 9; then
+        locked=1
+    else
+        echo "Another start is setting up the app -- waiting for it..."
+        if flock -w 600 9; then locked=1; fi
+    fi
+fi
+
+# The app needs Python 3.12 (DESIGN.md §2). True when the given python has it.
+new_enough() {
+    "$1" -c 'import sys; sys.exit(sys.version_info < (3, 12))' 2>/dev/null
+}
+
+# A distro upgrade from 3.13 to 3.14 leaves a venv whose python runs, as 3.14, and
+# looks for its packages in a folder that is not there.
+venv_works() {
+    new_enough "$VENV_DIR/bin/python" && "$VENV_DIR/bin/python" -c \
+        'import os, sys, sysconfig; sys.exit(not os.path.isdir(sysconfig.get_path("purelib")))' \
+        2>/dev/null
+}
+
+# Drop a half-built venv, and put the old one back if there is one. The mark goes
+# before the old one returns, so a stop in between cannot get that one deleted.
+undo_build() {
+    rm -rf "$VENV_DIR"
+    rm -f "$BUILDING"
+    [ ! -d "$OLD_VENV" ] || mv "$OLD_VENV" "$VENV_DIR"
+}
+
+# Still marked: the last build was cut off, by a power cut for example. Without the
+# lock it could be another start's build, still going, so it is left alone.
+if [ -e "$BUILDING" ] && [ "$locked" -eq 1 ]; then undo_build; fi
 
 # The tray icon's appindicator backend imports `gi` (PyGObject), a distro package
 # with no binary wheel — so the venv must be able to see the system one (CL-0057).
@@ -14,7 +54,7 @@ OLD_VENV="$VENV_DIR.old"
 # distro Python upgrade still looks present while being unable to run at all.
 if [ -d "$VENV_DIR" ] && {
        ! grep -q '^include-system-site-packages = true' "$VENV_DIR/pyvenv.cfg" 2>/dev/null ||
-       ! "$VENV_DIR/bin/python" -c '' 2>/dev/null
+       ! venv_works
    }; then
     echo "Rebuilding the app's Python environment (needed once after an update)..."
     # Kept until the new one is ready, so a rebuild that fails, offline for
@@ -29,15 +69,10 @@ build_venv() {
     # instead of our pinned ones. --ignore-installed forces OURS into the venv;
     # `gi` isn't in requirements.txt so it stays borrowed from the system. One-time
     # cost — the daily sync below stays a no-op.
-    python3 -m venv --system-site-packages "$VENV_DIR" &&
+    new_enough python3 && : >"$BUILDING" &&
+        python3 -m venv --system-site-packages "$VENV_DIR" &&
         "$VENV_DIR/bin/pip" install --quiet --ignore-installed \
             --retries 1 --timeout 10 -r "$APP_DIR/requirements.txt"
-}
-
-# Drop a half-built venv, and put the old one back if there is one.
-undo_build() {
-    rm -rf "$VENV_DIR"
-    [ ! -d "$OLD_VENV" ] || mv "$OLD_VENV" "$VENV_DIR"
 }
 
 if [ ! -d "$VENV_DIR" ]; then
@@ -46,12 +81,17 @@ if [ ! -d "$VENV_DIR" ]; then
     trap undo_build EXIT
     trap 'exit 130' INT TERM HUP
     if build_venv; then
+        rm -f "$BUILDING"
         trap - EXIT INT TERM HUP
         rm -rf "$OLD_VENV"
     else
         trap - EXIT INT TERM HUP
         undo_build
-        if ! "$VENV_DIR/bin/python" -c '' 2>/dev/null; then
+        if ! venv_works; then
+            if ! new_enough python3; then
+                echo "error: Contact List needs Python 3.12 or newer, and python3 here is older or missing." >&2
+                exit 1
+            fi
             echo "error: could not set up the app's Python environment (offline?)." >&2
             exit 1
         fi
@@ -96,7 +136,8 @@ if [ "$(cat "$SYNC_STAMP" 2>/dev/null)" != "$sync_key" ]; then
         grep -qx -- "$name" <<<"$local_pkgs" || missing+=("$req")
     done < <(grep -Ev '^[[:space:]]*(#|$)' "$APP_DIR/requirements.txt")
     if [ "${#missing[@]}" -gt 0 ]; then
-        "$VENV_DIR/bin/pip" install --quiet --ignore-installed "${missing[@]}" || sync_ok=0
+        "$VENV_DIR/bin/pip" install --quiet --ignore-installed \
+            --retries 1 --timeout 10 "${missing[@]}" || sync_ok=0
     fi
     if ! pip_out=$("$VENV_DIR/bin/pip" install --quiet --upgrade --upgrade-strategy eager \
                        --retries 1 --timeout 10 -r "$APP_DIR/requirements.txt" 2>&1); then
@@ -106,7 +147,8 @@ if [ "$(cat "$SYNC_STAMP" 2>/dev/null)" != "$sync_key" ]; then
     if [ "$sync_ok" -eq 0 ]; then
         echo "warning: could not update dependencies (offline?) -- starting with the ones already installed." >&2
     elif ! grep -q Retrying <<<"$pip_out"; then
-        printf '%s\n' "$sync_key" >"$SYNC_STAMP"
+        # Not written, on a full disk for example: the next start checks again.
+        { printf '%s\n' "$sync_key" >"$SYNC_STAMP"; } 2>/dev/null || true
     fi
 fi
 
@@ -114,4 +156,5 @@ fi
 # the single-instance hand-off, and the fallback when the tray fails to appear
 # (CL-0060). A normal launch opens nothing, so don't add an xdg-open here.
 cd "$APP_DIR"
+exec 9<&-       # the app must not hold the lock while it runs
 exec "$VENV_DIR/bin/python" launcher.py

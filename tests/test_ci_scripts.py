@@ -147,6 +147,37 @@ def test_a_branch_that_moves_during_the_checks_is_not_pushed(repo):
     assert 'moved while the checks ran' in done.stderr
 
 
+def test_a_scan_of_an_unknown_range_covers_the_whole_history(repo):
+    """CL-0351: gitleaks scans nothing and succeeds when the remote's commit is
+    not in this clone, so a push went out unscanned."""
+    (repo.path.parent / 'home/.claude/githooks/pre-push').unlink()
+    _script(repo.path.parent / 'tools/gitleaks', 'echo "SCAN $*"')
+    _script(repo.path / 'local-ci.sh', 'exit 0')
+    before = repo.commit()
+    (repo.path / 'code.py').write_text('changed\n')
+    after = repo.commit()
+    for remote, scanned in ((before, f'{before}..{after}'), ('1' * 40, after),
+                            ('0' * 40, after)):
+        done = repo.run('.githooks/pre-push', 'origin', 'url',
+                        input=f'refs/heads/main {after} refs/heads/main {remote}\n')
+        assert f'--log-opts={scanned} ' in done.stdout, done.stdout + done.stderr
+
+
+def test_new_files_hidden_by_a_git_setting_still_refuse_the_push(repo):
+    """CL-0351: the checks would pass with a file the pushed commit lacks."""
+    _script(repo.path / 'local-ci.sh', 'echo "CHECKS RAN"')
+    before = repo.commit()
+    (repo.path / 'code.py').write_text('changed\n')
+    after = repo.commit()
+    repo.run('git', 'config', 'status.showUntrackedFiles', 'no')
+    (repo.path / 'forgotten.py').write_text('x = 1\n')
+    done = repo.run('.githooks/pre-push', 'origin', 'url',
+                    input=f'refs/heads/main {after} refs/heads/main {before}\n')
+    assert done.returncode == 1
+    assert 'forgotten.py' in done.stderr
+    assert 'CHECKS RAN' not in done.stdout
+
+
 @pytest.mark.parametrize('signal_name', ['TERM', 'HUP'])
 def test_stopping_the_checks_leaves_their_caller_running(repo, signal_name):
     """CL-0184: and it stops the tools it started."""
