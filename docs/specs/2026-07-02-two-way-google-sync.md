@@ -627,6 +627,9 @@ using the Step-2 `get` result:
   more than one name, birthday or biography, so the entries that come from the
   person's own Google profile (`metadata.source.type` other than `CONTACT`) are
   left out of these three (CL-0333). Google ignores such entries in other fields.
+  When the name here differs from Google's `displayName`, entry 0 goes without
+  its old given, middle and family names, prefix and suffix, which could win over
+  the new name (CL-0197). Google works them out again, as for a new contact.
 
 ### 6.1 Clearing a managed field (CL-0064)
 

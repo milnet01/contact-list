@@ -133,6 +133,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Renaming a contact sends only the new name to Google.** (CL-0197)
+  The old first name and surname went along with it, and could have won.
+
 - **Starting from source after a system update.** (CL-0351)
   `run.sh` rebuilds its Python environment after the system moves to a newer
   Python, instead of failing to start. Starting the app twice while it is being

@@ -714,6 +714,9 @@ def _merge_primary(existing: list | None, value: str | dict, key: str) -> list:
     return entries
 
 
+_NAME_PARTS = frozenset(
+    {'givenName', 'middleName', 'familyName', 'honorificPrefix', 'honorificSuffix'})
+
 # Google's name for each kind of value a contact here can have several of.
 _VALUE_FIELDS = {'email': 'emailAddresses', 'phone': 'phoneNumbers'}
 
@@ -816,8 +819,13 @@ def _person_body_for_push(
     # empty case cannot arise and an empty local name would mean a bug, not a
     # user clear (§6.1).
     if contact['name']:
-        body['names'] = _merge_primary(_live_entries(existing, 'names'), contact['name'],
-                                       'unstructuredName')
+        names = _live_entries(existing, 'names')
+        if names and names[0].get('displayName') != contact['name']:
+            # Renamed here. The old first name and surname sent beside the new name
+            # could win over it, and the next pull would bring the old name back.
+            # Google works them out from a whole name, as for a new contact.
+            names = [{k: v for k, v in names[0].items() if k not in _NAME_PARTS}, *names[1:]]
+        body['names'] = _merge_primary(names, contact['name'], 'unstructuredName')
         fields.append('names')
 
     for kind, field_name in _VALUE_FIELDS.items():

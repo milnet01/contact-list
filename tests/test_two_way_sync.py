@@ -1264,3 +1264,26 @@ class TestContactGoneFromGoogle:
         assert result.skipped == 1
         assert cid in _pending(db)
         assert models.get_contact(db, cid)['google_id'] == 'people/ann'
+
+
+@pytest.mark.parametrize('renamed', [True, False])
+def test_a_rename_leaves_googles_old_name_parts_out(app, db, monkeypatch, renamed):
+    """CL-0197: the old first name and surname, sent beside the new name, could win
+    over it. Without a rename they stay, as every other key does (INV-2)."""
+    cid = models.create_contact(db, 'individual', 'Ann Jones' if renamed else 'Ann Lee',
+                                notes='new')
+    _link(db, cid, 'people/ann')
+    _set_prev_sync(db, '2020-01-01T00:00:00Z')
+    _make_dirty_edit(db, cid)
+    person = _person('people/ann', '2019-06-01T00:00:00Z')
+    person['names'] = [{'displayName': 'Ann Lee', 'unstructuredName': 'Ann Lee',
+                        'givenName': 'Ann', 'familyName': 'Lee', 'phoneticGivenName': 'An'}]
+    service = _FakeService(get_responses={'people/ann': person})
+    _run_sync(app, db, service, monkeypatch)
+    name = service.updated[0][2]['names'][0]
+    assert name['phoneticGivenName'] == 'An'
+    if renamed:
+        assert name['unstructuredName'] == 'Ann Jones'
+        assert not {'givenName', 'familyName'} & set(name)
+    else:
+        assert name == person['names'][0]
