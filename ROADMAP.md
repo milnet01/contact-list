@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: CL=352 -->
+<!-- ants-roadmap-id-high-water: CL=354 -->
 
 # Contact List — Roadmap
 
@@ -5030,6 +5030,20 @@ Items deferred from `/audit` and `/indie-review` sweeps that are not fixed inlin
   **Layman:** Rare tray icon problems that can only be tested on Windows or a Mac.
   Kind: fix.
   Source: review-code-2026-12-23.
+  Priority: 4.
+
+- 📋 [CL-0353] **Several phones and emails: small faults in the Google sync.**
+  Five low findings, none run: (1) a new phone region can leave one number twice on a contact, and a push sends both (models.rebuild_phone_keys does not drop repeats). (2) The pending mark for an unsent extra is dated from the start of the sync, so a Google change that its list did not show yet can be undone; date it from the pulled copy. (3) replaced_values outlives an accepted push, so a value removed here and added again at Google can be removed again. (4) A new number with no label, typed in place of a removed one, takes the old label at Google. (5) A contact already edited here at the upgrade may not get its other Google numbers until it next changes there. (2), (3) and (4) change the spec: CL-0299 section 4.7 and the two-way sync spec section 6.1.
+  **Layman:** Rare cases where an extra number gets a wrong label, comes twice, or is removed at Google again.
+  Kind: fix.
+  Source: cold-review-2026-12-24 (CL-0299).
+  Priority: 4.
+
+- 📋 [CL-0354] **Several phones and emails: small faults on the edit form.**
+  Three low findings, none run: (1) a contact over the limit through Google cannot have one value corrected, since the new value counts as an extra one; allow a save that does not raise the count. (2) A custom field named "Phone 2" or "Email 2" hides a changed second value in the message about a contact changed meanwhile (routes/contacts.py, _changed_meanwhile). (3) A form sent with a missing or unreadable count field drops every extra without a word; refuse it instead. The app's own page never sends one.
+  **Layman:** Rare cases on the edit page, such as correcting one number of a contact that has more than 21.
+  Kind: fix.
+  Source: cold-review-2026-12-24 (CL-0299).
   Priority: 4.
 
 ## Efficiency & Refactoring
