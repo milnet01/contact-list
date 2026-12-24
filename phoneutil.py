@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import phonenumbers
 
 
@@ -35,6 +37,24 @@ def format_phone(raw: str, region: str) -> str:
     if parsed is None:
         return raw
     return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.INTERNATIONAL)
+
+
+def extension(raw: str, region: str) -> str:
+    """The digits after "ext." in ``raw``, or ''. The E.164 form leaves them out."""
+    parsed = _parse(raw, region)
+    return (parsed.extension or '') if parsed else ''
+
+
+def national_digits(raw: str) -> str:
+    """The digits dialled inside the number's own country, or ''. ``raw`` is in
+    international format (+27 82 ...) or, without its country code, is those digits
+    already. '' also for one with an extension or other text."""
+    if '+' in raw:
+        parsed = _parse(raw, 'ZZ')      # no region: the number names its country
+        if parsed is None or parsed.extension:
+            return ''
+        raw = phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.NATIONAL)
+    return '' if re.search(r'[^\d\s().\-/]', raw) else re.sub(r'\D', '', raw)
 
 
 def normalize_e164(raw: str, region: str) -> str | None:

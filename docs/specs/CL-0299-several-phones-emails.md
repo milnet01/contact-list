@@ -61,8 +61,9 @@ CREATE TABLE IF NOT EXISTS contact_extras (
 CREATE INDEX IF NOT EXISTS idx_extras_key ON contact_extras(kind, match_key);
 ```
 
-- **`match_key`** is `_phone_key(value, region)` for a phone and `value.lower()` for an
-  email. The migration leaves it NULL. `models.backfill_extra_keys` fills the NULL ones
+- **A value's key** tells it from the contact's others: `_phone_key(value, region)` and the
+  extension for a phone, `value.lower()` for an email. **`match_key`**, for search and
+  duplicates, is the same without the extension. The migration leaves it NULL. `models.backfill_extra_keys` fills the NULL ones
   where `backfill_lookup` runs: at start, and on a restored backup. It then drops an extra it
   filled whose key another value of the contact already has.
   `rebuild_phone_keys` recomputes the phones when the region changes.
@@ -150,7 +151,9 @@ item1.X-ABLabel:Holiday house
 ### 4.7 The Google sync
 
 **One rule matches values on both sides:** two phones are the same when both, formatted for
-the region, have the same key; two emails when they are equal in lower case. This replaces
+the region, have the same key; two emails when they are equal in lower case. A push also takes two
+phones as the same when only one has its country code and the digits after it agree, for Google
+keeps the spelling it was given and the region here may have changed since. This replaces
 "entry 0" in the two-way sync spec §6 and §6.1.
 
 **Pull** (`_upsert_person`), for a contact it does not defer:
@@ -174,7 +177,8 @@ the values the pass before left:
 1. A value with the same key as an unused live entry uses the first such entry. Its value stays as
    Google has it. Its `type` becomes our label if ours is not empty.
 2. A value takes the first unused live entry whose value is in `replaced_values`, with our value
-   and label, and keeps its other keys. That is an edited number.
+   and label, and keeps its other keys. That is an edited number. An entry from the person's own
+   Google profile is not taken: Google ignores a change to it.
 3. A value left is a new entry, with `type` when there is a label.
 
 Used entries keep their places in Google's list, and new ones go last. An unused live entry stays

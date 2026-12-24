@@ -697,8 +697,12 @@ def _live_entries(person: dict, field_name: str) -> list[dict]:
     entries = person.get(field_name) or []
     if field_name not in ('names', 'birthdays', 'biographies'):
         return entries
-    return [e for e in entries
-            if e.get('metadata', {}).get('source', {}).get('type', 'CONTACT') == 'CONTACT']
+    return [e for e in entries if _is_contacts_own(e)]
+
+
+def _is_contacts_own(entry: dict) -> bool:
+    """Not one from the person's own Google profile."""
+    return entry.get('metadata', {}).get('source', {}).get('type', 'CONTACT') == 'CONTACT'
 
 
 def _merge_primary(existing: list | None, value: str | dict, key: str) -> list:
@@ -728,40 +732,53 @@ def _value_key(kind: str, value: str, region: str) -> str:
         kind, phoneutil.format_phone(value, region) if kind == 'phone' else value, region)
 
 
+def _same_values(kind: str, value: str, others: Mapping[int, str], region: str) -> list[int]:
+    """Which of `others`, values by place, are `value`. For a phone with none, those
+    with the same digits but for the country code: Google keeps the spelling
+    0825550101, which has another key once the phone region here has changed."""
+    key = _value_key(kind, value, region)
+    same = [i for i, other in others.items() if _value_key(kind, other, region) == key]
+    if same or kind != 'phone':
+        return same
+    digits = phoneutil.national_digits(value)
+    return [i for i, other in others.items()
+            if digits and ('+' in value) != ('+' in other)
+            and phoneutil.national_digits(other) == digits]
+
+
 def _merge_values(
     kind: str, values: models.LabelledValues, live: list[dict], replaced: Collection[str],
     region: str,
 ) -> list[dict]:
     """Google's list of emails or phones with the ones here worked in (several
-    values spec §4.7). `replaced` holds the keys of those the user replaced or
-    removed here. Any other entry stays, for it was added at Google (INV-2). An
-    entry keeps its other keys, and its label when there is none here: that may
-    only mean this app never read it."""
+    values spec §4.7). `replaced` holds those the user replaced or removed here.
+    Any other entry stays, for it was added at Google (INV-2). An entry keeps its
+    other keys, and its label when there is none here: that may only mean this app
+    never read it."""
     entries = [dict(entry) for entry in live]
-    keys = [_value_key(kind, entry.get('value') or '', region) for entry in entries]
-    unused = list(range(len(entries)))
+    unused = {i: entry.get('value') or '' for i, entry in enumerate(entries)}
     unmatched: list[tuple[str, str]] = []
     for value, label in values:
-        key = _value_key(kind, value, region)
-        found = next((i for i in unused if keys[i] == key), None)
+        found = next(iter(_same_values(kind, value, unused, region)), None)
         if found is None:
             unmatched.append((value, label))
             continue
-        unused.remove(found)    # Google's own spelling of the value stays
+        del unused[found]       # Google's own spelling of the value stays
         if label:
             entries[found]['type'] = label
+    gone = {i for value in replaced for i in _same_values(kind, value, unused, region)}
     # Only now, so that no value takes the entry of another one that is there.
     added: list[dict] = []
     for value, label in unmatched:
         new = {'value': value, 'type': label} if label else {'value': value}
-        found = next((i for i in unused if keys[i] in replaced), None)
+        # Google ignores a change to an entry from the person's own profile.
+        found = next((i for i in sorted(gone) if _is_contacts_own(entries[i])), None)
         if found is None:
             added.append(new)
         else:
-            unused.remove(found)
+            gone.remove(found)
             entries[found].update(new)
-    return [entry for i, entry in enumerate(entries)
-            if i not in unused or keys[i] not in replaced] + added
+    return [entry for i, entry in enumerate(entries) if i not in gone] + added
 
 
 def _notes_cleared_here(db: sqlite3.Connection, contact_id: int, google_notes: str) -> bool:
@@ -778,13 +795,13 @@ def _mark_at_google(
 ) -> None:
     """Mark each extra email and phone that `person`, Google's copy, holds: once it
     has been there, its absence means it was removed there. Caller commits."""
-    held = {kind: {_value_key(kind, entry.get('value') or '', region)
-                   for entry in person.get(field_name) or []}
+    held = {kind: {i: entry.get('value') or ''
+                   for i, entry in enumerate(person.get(field_name) or [])}
             for kind, field_name in _VALUE_FIELDS.items()}
     db.executemany(
         'UPDATE contact_extras SET at_google = 1 WHERE id = ?',
         [(row['id'],) for row in models.get_extras(db, contact_id)
-         if _value_key(row['kind'], row['value'], region) in held[row['kind']]])
+         if _same_values(row['kind'], row['value'], held[row['kind']], region)])
 
 
 def _birthday_to_google_date(value: str) -> dict | None:
@@ -831,9 +848,9 @@ def _person_body_for_push(
     for kind, field_name in _VALUE_FIELDS.items():
         values = models.contact_values(db, contact['id'], kind)
         # One removed and typed in again is not removed.
-        replaced = ({_value_key(kind, value, region) for of, value
-                     in models.get_replaced_values(db, contact['id']) if of == kind}
-                    - {_value_key(kind, value, region) for value, _ in values})
+        here = {_value_key(kind, value, region) for value, _ in values}
+        replaced = [value for of, value in models.get_replaced_values(db, contact['id'])
+                    if of == kind and _value_key(kind, value, region) not in here]
         live = existing.get(field_name) or []
         entries = _merge_values(kind, values, live, replaced, region)
         if entries != live:

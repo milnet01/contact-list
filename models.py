@@ -156,10 +156,18 @@ def _phone_key(phone: str | None, region: str) -> str | None:
     return phoneutil.normalize_e164(phone, region) or phone
 
 
+def _match_key(kind: str, value: str, region: str) -> str:
+    """contact_extras.match_key, for search and duplicates. `kind` is 'email' or
+    'phone'. A phone's extension is left out, as in contact_lookup.phone_key."""
+    return (_phone_key(value, region) or '') if kind == 'phone' else value.lower()
+
+
 def value_key(kind: str, value: str, region: str) -> str:
     """What tells one of a contact's emails or phones from another, however it was
-    typed. `kind` is 'email' or 'phone' (contact_extras.kind)."""
-    return (_phone_key(value, region) or '') if kind == 'phone' else value.lower()
+    typed. Two extensions of one number are two phones."""
+    key = _match_key(kind, value, region)
+    extension = phoneutil.extension(value, region) if kind == 'phone' else ''
+    return f'{key};ext={extension}' if extension else key
 
 
 def _distinct_values(
@@ -255,17 +263,18 @@ def backfill_extra_keys(db: sqlite3.Connection) -> None:
         db.execute('BEGIN IMMEDIATE')   # another copy may be starting (CL-0167)
         region = stored_region(db)
         for row in db.execute(unkeyed).fetchall():
-            key = value_key(row['kind'], row['value'], region)
-            main = db.execute(
-                f'SELECT {row["kind"]} FROM contacts WHERE id = ?', [row['contact_id']]
-            ).fetchone()[0] or ''
-            if key == value_key(row['kind'], main, region) or db.execute(
-                    'SELECT 1 FROM contact_extras WHERE contact_id = ? AND kind = ? '
-                    'AND match_key = ?', [row['contact_id'], row['kind'], key]).fetchone():
+            kind = row['kind']
+            kept = db.execute(
+                f'SELECT {kind} FROM contacts WHERE id = :id AND {kind} IS NOT NULL '
+                'UNION ALL SELECT value FROM contact_extras '
+                'WHERE contact_id = :id AND kind = :kind AND match_key IS NOT NULL',
+                {'id': row['contact_id'], 'kind': kind}).fetchall()
+            key = value_key(kind, row['value'], region)
+            if any(value_key(kind, value, region) == key for (value,) in kept):
                 db.execute('DELETE FROM contact_extras WHERE id = ?', [row['id']])
             else:
                 db.execute('UPDATE contact_extras SET match_key = ? WHERE id = ?',
-                           [key, row['id']])
+                           [_match_key(kind, row['value'], region), row['id']])
 
 
 def rebuild_phone_keys(db: sqlite3.Connection, region: str) -> None:
@@ -286,7 +295,7 @@ def rebuild_phone_keys(db: sqlite3.Connection, region: str) -> None:
     )
     extras = db.execute("SELECT id, value FROM contact_extras WHERE kind = 'phone'").fetchall()
     db.executemany('UPDATE contact_extras SET match_key = ? WHERE id = ?',
-                   [(value_key('phone', r['value'], region), r['id']) for r in extras])
+                   [(_match_key('phone', r['value'], region), r['id']) for r in extras])
 
 
 def _build_contact_query(
@@ -582,7 +591,7 @@ def find_duplicates(
         # (CL-0013). That form is stored per contact (CL-0066), so this is a
         # single indexed lookup. An unparseable number keys on its raw string
         # (_phone_key) and matches only an identical raw string.
-        target = value_key('phone', phone, region)
+        target = _match_key('phone', phone, region)
         rows = db.execute(
             'SELECT c.name FROM (SELECT contact_id FROM contact_lookup WHERE phone_key = ? '
             "UNION SELECT contact_id FROM contact_extras WHERE kind = 'phone' AND match_key = ?) l "
@@ -1553,7 +1562,7 @@ def write_values(
     region = stored_region(db)
     contact = db.execute(
         'SELECT email, phone, google_id FROM contacts WHERE id = ?', [contact_id]).fetchone()
-    at_google = {(row['kind'], row['match_key'])
+    at_google = {(row['kind'], value_key(row['kind'], row['value'], region))
                  for row in get_extras(db, contact_id) if row['at_google']}
     db.execute('DELETE FROM contact_extras WHERE contact_id = ?', [contact_id])
     for kind, values in (('email', emails), ('phone', phones)):
@@ -1562,13 +1571,13 @@ def write_values(
         main, extras = split_main(kind, values, region)
         db.execute(f'UPDATE contacts SET {kind} = ?, {kind}_label = ? WHERE id = ?',
                    [*main, contact_id])
-        keyed = [(value_key(kind, value, region), value, label) for value, label in extras]
         db.executemany(
             'INSERT INTO contact_extras '
             '(contact_id, kind, position, label, value, match_key, at_google) '
             'VALUES (?, ?, ?, ?, ?, ?, ?)',
-            [(contact_id, kind, position, label, value, key, (kind, key) in at_google)
-             for position, (key, value, label) in enumerate(keyed, start=1)])
+            [(contact_id, kind, position, label, value, _match_key(kind, value, region),
+              (kind, value_key(kind, value, region)) in at_google)
+             for position, (value, label) in enumerate(extras, start=1)])
 
 
 def _main_phone(db: sqlite3.Connection, contact_id: int) -> str | None:

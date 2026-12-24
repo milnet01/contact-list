@@ -77,7 +77,7 @@ def _assert_inv_1(db) -> None:
             keys = [models.value_key(kind, v, region)
                     for v, _ in models.contact_values(db, contact_id, kind)]
             assert len(set(keys)) == len(keys), keys
-            assert [r['match_key'] for r in extras] == keys[1:]
+            assert [r['match_key'] for r in extras] == [k.split(';ext=')[0] for k in keys[1:]]
 
 
 @pytest.mark.parametrize('editing', [False, True])
@@ -628,6 +628,42 @@ def test_inv_4_an_entry_keeps_googles_other_keys_and_spelling(db, sync):
         {'value': '+27 82 000 0005'}]
     assert google.person['emailAddresses'] == [
         {'value': 'b@example.com', 'type': 'home', **extra}]
+
+
+def test_two_extensions_of_one_number_are_two_phones(db, sync):
+    google = _Google(_entries(('+27 11 555 0001 ext. 12', 'work'), ('+27 11 555 0001 ext. 13', '')))
+    sync(google)
+    assert _phones(db) == [('+27 11 555 0001 ext. 12', 'work'), ('+27 11 555 0001 ext. 13', '')]
+    models.update_contact(db, 1, 'individual', 'Ann', [], [
+        ('+27 11 555 0001 ext. 34', 'work'), ('+27 11 555 0001 ext. 13', '')])
+    sync(google)
+    assert google.phones() == [('+27 11 555 0001 ext. 34', 'work'), ('+27 11 555 0001 ext. 13', '')]
+    _assert_settled(db, sync, google)
+    # Search and duplicates still go by the number alone.
+    assert {r['match_key'] for r in models.get_extras(db, 1)} == {'+27115550001'}
+
+
+@pytest.mark.parametrize('kept', [[A, B], [A]])
+def test_googles_own_spelling_is_known_under_another_region(db, sync, kept):
+    """Google holds a number without its country code, and the region changed since."""
+    entries = _entries((PHONE_AGAIN, 'mobile'), ('082 000 0002', 'work'))
+    google = _Google(entries)
+    sync(google)
+    assert _phones(db) == [A, B]
+    assert update_settings(db, {'phone_region': 'US'}) == []
+    models.update_contact(db, 1, 'individual', 'Ann', [], kept, 'new note')
+    sync(google)
+    assert google.person['phoneNumbers'] == entries[:len(kept)]
+
+
+def test_an_edit_does_not_go_into_an_entry_of_the_profile(db, sync):
+    """Google ignores a change to what comes from the person's own profile."""
+    profile = {'value': EMAIL, 'metadata': {'source': {'type': 'PROFILE'}}}
+    google = _Google([], [profile])
+    sync(google)
+    models.update_contact(db, 1, 'individual', 'Ann', [('b@example.com', '')])
+    sync(google)
+    assert {'value': 'b@example.com'} in google.person['emailAddresses']
 
 
 def test_a_field_google_already_holds_is_not_written(db, sync):
