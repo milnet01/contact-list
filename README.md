@@ -223,6 +223,9 @@ database. On Linux and macOS only your user account can read it.
 - **Contacts you add or edit here** are sent to Google.
 - **Contacts added or edited on Google** are brought in here. One without a name gets its
   organization, email or phone as its name.
+- **Every email and phone goes both ways, with its label.** A number you remove here is removed
+  on Google, and one removed on Google is removed here. A number that has never been on Google
+  is kept and sent.
 - **Edited in both places since the last sync:** the newest edit wins.
 - **Deleted here:** the contact stays on Google. Deletions are never sent. While it is in the
   trash, a sync does not bring it back. Once it has left the trash, a sync can: delete it on

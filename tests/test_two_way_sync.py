@@ -163,12 +163,12 @@ class _FakeService:
         return _Exec(run)
 
 
-def _run_sync(app, db, service, monkeypatch):
+def _run_sync(app, db, service, monkeypatch, region='US'):
     monkeypatch.setattr(google_sync, '_load_credentials', lambda config: object())
     import googleapiclient.discovery
     monkeypatch.setattr(googleapiclient.discovery, 'build', lambda *a, **k: service)
     with app.app_context():
-        return google_sync.sync_contacts(app.config, db, 'US')
+        return google_sync.sync_contacts(app.config, db, region)
 
 
 def _set_prev_sync(db, ts):
@@ -342,20 +342,20 @@ class TestPushUpdate:
     def test_multi_value_phone_preserved(self, app, db, monkeypatch):
         cid = models.create_contact(db, 'individual', 'Multi Mo', phones=[('+1 202-555-0100', '')])
         _link(db, cid, 'people/mo')
+        models.update_contact(db, cid, 'individual', 'Multi Mo', phones=[('+1 202-555-0111', '')])
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
         _make_dirty_edit(db, cid)
-        # Google contact has TWO phones; our edit must keep the second.
+        # Google contact has TWO phones; our edit must keep the one not here.
         service = _FakeService(get_responses={'people/mo': {
             'resourceName': 'people/mo', 'etag': 'e',
-            'phoneNumbers': [{'value': 'OLD-PRIMARY'}, {'value': 'SECOND-KEEP'}],
+            'phoneNumbers': [{'value': 'KEEP'}, {'value': '(202) 555-0100'}],
             'metadata': {'sources': [{'type': 'CONTACT',
                                       'updateTime': '2020-06-01T00:00:00Z'}]},
         }})
         _run_sync(app, db, service, monkeypatch)
         _res, _fields, body = service.updated[0]
         values = [p['value'] for p in body['phoneNumbers']]
-        assert 'SECOND-KEEP' in values          # secondary preserved (INV-2)
-        assert values[0] == '+1 202-555-0100'    # our value at index 0
+        assert values == ['KEEP', '+1 202-555-0111']     # ours in the old one's place (INV-2)
 
 
 class TestConflictLWW:
@@ -604,15 +604,15 @@ class TestFieldClear:
                                       'updateTime': '2019-06-01T00:00:00Z'}]},
         }})
 
-    def test_clearing_a_phone_drops_googles_primary_and_keeps_the_rest(
+    def test_clearing_a_phone_drops_it_on_google_and_keeps_the_rest(
         self, app, db, monkeypatch
     ):
         service = self._cleared_phone(
-            db, [{'value': '(202) 555-0100'}, {'value': 'SECOND-KEEP'}])
+            db, [{'value': 'KEEP'}, {'value': '(202) 555-0100'}])
         _run_sync(app, db, service, monkeypatch)
         _res, fields, body = service.updated[0]
         assert 'phoneNumbers' in fields, 'a cleared field must be listed, or Google never hears it'
-        assert [p['value'] for p in body['phoneNumbers']] == ['SECOND-KEEP']
+        assert [p['value'] for p in body['phoneNumbers']] == ['KEEP']
 
     def test_clearing_the_only_phone_sends_an_empty_list(
         self, app, db, monkeypatch
@@ -804,7 +804,7 @@ def test_a_google_profile_does_not_stop_an_edit(app, db, monkeypatch):
     assert [e['unstructuredName'] for e in body['names']] == ['Bea']
     assert [e['date'] for e in body['birthdays']] == [{'month': 2, 'day': 3, 'year': 1990}]
     assert [e['value'] for e in body['biographies']] == ['new']
-    assert [e['value'] for e in body['emailAddresses']] == ['new@x.com', 'c@x.com']
+    assert [e['value'] for e in body['emailAddresses']] == ['p@x.com', 'c@x.com', 'new@x.com']
 
 
 def test_a_pull_leaves_custom_fields_in_their_order(app, db, monkeypatch):

@@ -149,9 +149,8 @@ user-triggered, no background threads (DESIGN.md §7.2 — sync adds no threads)
   ones created long before this feature shipped. The first two-way sync therefore
   performs a **one-time bulk create** of every local-only contact. This is the
   intended behaviour; a future opt-out flag is §15.
-- **No multi-value editing.** The app models one email and one phone per contact;
-  it never *edits* a contact's *secondary* emails/phones on Google, and §6
-  guarantees it never *deletes* them either.
+- **No multi-value editing** of addresses, organizations or birthdays: the app holds one
+  of each. It edits every email and phone (CL-0299), and §6 preserves the rest.
 
 ## 3. OAuth scope upgrade & re-consent
 
@@ -506,7 +505,7 @@ For each id captured in Step 0:
   by the values sent, and by order only for ties and for answers it reworded
   beyond recognition (`_match_created`). Repeat a create only after a rate limit:
   after an outage or a lost reply Google may have done it (`_execute_create`).
-  So each contact's name, email and phone (all that is sent, when it has neither
+  So each contact's name, emails and phones (all that is sent, when it has neither
   email nor phone) are saved in `creates_sent` before it is sent, under the write
   lock its row was read under. They are removed once Google has clearly created or
   refused it (CL-0314); an unclear answer keeps them. For a contact left there, the
@@ -581,8 +580,8 @@ consequence of `edited_at` being pull-immune (§4).
 | Local | Google `personField` | Cardinality on Google |
 |-------|----------------------|-----------------------|
 | `name` | `names` | list (we manage the primary) |
-| `email` | `emailAddresses` | **list** (we manage one) |
-| `phone` | `phoneNumbers` | **list** (we manage one) |
+| `email` and the email extras | `emailAddresses` | **list** (we hold every one) |
+| `phone` and the phone extras | `phoneNumbers` | **list** (we hold every one) |
 | `notes` | `biographies` | list (single in practice) |
 | custom `birthday` | `birthdays` | list (single in practice) |
 | custom `address` | `addresses` | list (single in practice) |
@@ -608,25 +607,20 @@ and the fields written are only those the app manages. It **never** includes a
 personField the app does not manage, so Google-side data outside this set (photos
 on the Google side, relations, events, memberships, etc.) is untouched.
 
-**Multi-value preservation — the data-loss guard (INV-2).** The app stores only
-one email and one phone, but a Google contact may have several. Because
-`updateContact` **replaces** the entire value list for each `updatePersonFields`
-entry, a naive push of `emailAddresses=[our one email]` would **delete the
-contact's other emails on Google**. To prevent that, the update path does
-**read-modify-write** using the Step-2 `get` result:
+**Multi-value preservation — the data-loss guard (INV-2).** A Google contact may
+hold an email or phone that is not here yet, because the pull skips a contact
+edited here. `updateContact` **replaces** the entire value list for each
+`updatePersonFields` entry, so sending our list as it is would **delete that
+value on Google**. To prevent that, the update path does **read-modify-write**
+using the Step-2 `get` result:
 
-- **`emailAddresses` / `phoneNumbers`:** start from the **live Google list** and
-  replace the **first entry (index 0)** in place — set its `value` to ours, keeping
-  its other keys (`type`, `metadata`) — then keep entries `[1:]` unchanged; if the
-  list is empty, push a single new entry with our value. **Position-based, not
-  value-matching:** the app imports `…[0].value` (`_upsert_person` reads
-  `phoneNumbers[0]`/`emailAddresses[0]`) and re-formats the phone via
-  `phoneutil.format_phone`, so our stored value need not equal Google's raw stored
-  string — a value-equality match could silently miss and clobber the wrong entry.
-  Replacing index 0 is deterministic and mirrors what we imported. Accepted
-  limitation: if Google reordered the list so a *different* number is now `[0]`, we
-  update that one; still no entry is ever dropped (INV-2 holds). Never drop an entry
-  the app didn't add.
+- **`emailAddresses` / `phoneNumbers`:** every value on both sides is matched by
+  its key: a phone's number whatever its spelling, an email in any case. A
+  matched entry keeps its place, its spelling and its other keys. An edited value
+  takes the entry of one replaced here, and a new one goes last. The label here
+  becomes the entry's `type`, unless it is empty. The full rules, and those of the
+  pull, are the several values spec
+  ([CL-0299](CL-0299-several-phones-emails.md)) §4.7.
 - **`names` / `biographies` / `birthdays` / `addresses` / `organizations`:**
   single-valued in this app's model and in normal use; replace index 0 in place and
   preserve any additional entries the same way. Google refuses an update with
@@ -636,7 +630,7 @@ contact's other emails on Google**. To prevent that, the update path does
 
 ### 6.1 Clearing a managed field (CL-0064)
 
-The rules above describe replacing index 0 with a value. They did not say what
+The rules above describe sending a value. They did not say what
 happens when the local value is **empty**. The implementation omitted such a
 field from both the request body and `updatePersonFields`, so Google never heard
 about the change and kept its old value. That contradicts §7's "local wins",
@@ -654,18 +648,18 @@ delta never returns the contact — so local and Google simply diverge until a
 full re-sync (expired token, §2) re-imports the stale value. Both paths end with
 the cleared value restored; only the timing differs.
 
-**The trigger is "empty locally, and Google's entry `[0]` is a value the user
-replaced or removed here".** Empty alone is not enough: the pull skips a contact
-edited here, so a value just added on Google is not here yet, and clearing it
-would delete it (CL-0328). `_write_contact` records each email, phone and note
-it replaces on a contact at Google in `replaced_values` (migration 019). The
-record goes when Google's copy next comes in. Phones are compared formatted,
-the rest without outer spaces.
+**The trigger is a value on Google that the user replaced or removed here.** Its
+absence here is not enough: the pull skips a contact edited here, so a value just
+added on Google is not here yet, and clearing it would delete it (CL-0328).
+`_write_contact` records each email, phone and note it replaces or removes on a
+contact at Google in `replaced_values` (migration 019). The record goes when
+Google's copy next comes in. Emails and phones are compared by their key (§6), notes
+without outer spaces.
 
-**Clearable — `emailAddresses`, `phoneNumbers`, `biographies`.** Drop entry `[0]` from the live Google list and send the remainder, listing the
-field in `updatePersonFields`. Entries `[1:]` are preserved and keep their
-order: a list that had one entry becomes empty, a list that had two leaves
-Google holding the former secondary.
+**Clearable — `emailAddresses`, `phoneNumbers`, `biographies`.** Drop each email or
+phone entry so recorded that is not here again, or biography entry `[0]`, from the
+live Google list and send the remainder, listing the field in `updatePersonFields`.
+The other entries keep their order. A list that had one entry becomes empty.
 
 **Never cleared — `names`, `birthdays`, `addresses`, `organizations`.** Each for
 its own reason, and none of them is a clear the app can recognise:
@@ -689,21 +683,10 @@ its own reason, and none of them is a clear the app can recognise:
   empty list.
 
 **This does not weaken INV-2**, and that is the whole reason it is permitted.
-INV-2 forbids removing a value **the app does not manage**. On the three
-clearable fields, index 0 is precisely the value the app manages — it is the
-entry `_upsert_person` imported from and the entry the replace-in-place rule
-above already overwrites on every ordinary edit. Overwriting it with a new value
-and removing it are the same authority. Entries `[1:]` remain untouchable, and
-the four never-cleared fields are untouched by this rule entirely.
-
-**Consequence, stated rather than discovered later.** When a contact had two
-phone numbers and the user clears the app's one, the former `[1]` becomes
-Google's `[0]`, so the next pull imports **that** number as the contact's phone.
-The field does not stay empty — and a user who meant to empty it must clear it
-once per number Google holds. This is correct under the position-based rule the
-section above already accepts as a limitation ("if Google reordered the list so
-a *different* number is now `[0]`, we update that one"), and it is the same
-trade the app makes everywhere else it models one value for Google's many.
+INV-2 forbids removing a value **the app does not manage**. A value the user
+replaced or removed here was held here, so the app managed it. Every other entry
+remains untouchable, and the four never-cleared fields are untouched by this rule
+entirely.
 
 **Not affected: deleting a contact.** §2's non-goal and INV-4 are about
 `deleteContact` — removing a whole contact from Google — which this app still
@@ -942,7 +925,7 @@ subquery adds no per-row cost on the count path (same as `has_photo`). A NULL
 | Concern | Mitigation |
 |---------|------------|
 | Over-broad scope | Only `contacts` (read-write) is requested — the minimum for write-sync; no other Google scope. Disclosed on `/sync` + README (§3). |
-| Destroying Google data | INV-2 read-modify-write preserves values the app doesn't manage; **no contact deletions** are ever sent (§2, INV-4). `updatePersonFields` is restricted to managed fields, so unmanaged Google fields are never overwritten. Clearing `email`, `phone` or `notes` removes that field's index-0 entry and nothing else (§6.1) — the same authority the replace-in-place rule already exercises on every edit. The other four managed fields are never cleared by a push, because for them an empty local value does not imply the user cleared it. |
+| Destroying Google data | INV-2 read-modify-write preserves values the app doesn't manage; **no contact deletions** are ever sent (§2, INV-4). `updatePersonFields` is restricted to managed fields, so unmanaged Google fields are never overwritten. Clearing an email, a phone or the notes removes only an entry the user replaced or removed here (§6.1). The other four managed fields are never cleared by a push, because for them an empty local value does not imply the user cleared it. |
 | Silent overwrite of newer data | Timestamp LWW + fresh-etag backstop (§7, INV-3). A tie is Google-wins. |
 | SSRF / new network surface | None new — all writes go through the same authenticated `people` service object and Google endpoints; no app-controlled URL is fetched (unlike the photo download, which is unchanged). |
 | CSRF | Push rides the existing `POST /sync/start` with its validated `_csrf_token`; unchanged. |
@@ -1025,8 +1008,8 @@ Test-first (TDD), mocking the Google API client at the external boundary (DESIGN
 - **Push-update** — an edited linked contact triggers `updateContact` with the
   fresh etag and `updatePersonFields` limited to managed fields.
 - **Multi-value preservation (INV-2)** — a Google contact with two phone numbers,
-  edited locally, is pushed with **both** numbers present (ours updated, the
-  second preserved) — the core data-loss regression test.
+  one of them not here, edited locally, is pushed with **both** entries present (ours
+  updated, the other preserved) — the core data-loss regression test.
 - **Conflict LWW (§7)** — both sides changed: Google newer → local overwritten,
   no `updateContact` call; local newer → `updateContact` called; equal → Google
   wins.
@@ -1036,7 +1019,7 @@ Test-first (TDD), mocking the Google API client at the external boundary (DESIGN
   `deleteContact`; assert the API's delete method is never invoked.
 - **Field clear (INV-8, §6.1)** — clearing the local phone on a contact whose
   Google copy holds two numbers pushes `phoneNumbers` in `updatePersonFields`
-  with the former `[1]` as the only entry; clearing it on a one-number contact
+  with the other number as the only entry; clearing it on a one-number contact
   pushes an empty list; a field empty on both sides is absent from
   `updatePersonFields`.
 - **Never-cleared fields (INV-8, §6.1)** — a `type='company'` contact whose
@@ -1044,9 +1027,9 @@ Test-first (TDD), mocking the Google API client at the external boundary (DESIGN
   absent from `updatePersonFields`, and a contact whose Google birthday the
   import skipped is pushed with `birthdays` absent. Neither entry is removed on
   Google — the data-loss regression that scoping §6.1 exists to prevent.
-- **Multi-value match is position-based (INV-2)** — pushing an edit updates the
-  Google contact's index-0 email/phone and leaves index-1+ untouched, even when our
-  stored (formatted) value doesn't string-equal Google's raw stored value.
+- **Emails and phones are matched by key (INV-2)** — `tests/test_several_values.py`,
+  which holds the several values spec's INV-1 to INV-5: a value is found at any place in
+  Google's list and in any spelling, and only one removed or replaced here goes.
 - **Missing `updateTime` (§7)** — a `get` whose `CONTACT` source has no
   `updateTime` resolves Google-wins (no `updateContact` call).
 - **Per-contact isolation** — one push raising is caught, logged, counted in
@@ -1089,18 +1072,20 @@ Test-first (TDD), mocking the Google API client at the external boundary (DESIGN
   (`last_synced_at` read at sync start), or a `sync_pending` row, which only the
   sync writes (§5 Step 3, §9; CL-0121, CL-0124). A pull can therefore never make a contact
   look user-edited, and the displayed "Last edited" is never moved by a sync.
-- **INV-2** — A push never removes a value the app does not manage: multi-valued
-  Google fields (emails, phones) are read-modify-written to preserve secondary
-  entries, and `updatePersonFields` only ever lists managed fields.
+- **INV-2** — A push never removes a value the app does not manage: Google's lists of
+  emails and phones are read-modify-written, so an entry stays unless the user removed
+  or replaced its value here (extended to every email and phone by CL-0299's INV-3),
+  and `updatePersonFields` only ever lists managed fields.
 - **INV-3** — `updateContact` always carries the etag from a `get` performed in
   the same sync step; an etag/precondition failure skips-and-reports, never
   silently overwrites newer Google data.
 - **INV-4** — v2.0 never calls `deleteContact`; no local *contact* deletion
   propagates to Google. Clearing a managed **field** is not a contact deletion
   and is pushed (§6.1, INV-8).
-- **INV-8** — Clearing `email`, `phone` or `notes` locally removes exactly that
-  field's index-0 entry on Google and leaves entries `[1:]` intact, when that
-  entry is a value the user replaced or removed here (§6.1). `names`,
+- **INV-8** — Clearing an email, a phone or the notes locally removes exactly that
+  value's entry on Google (any entry of the list, since CL-0299; entry `[0]` for notes)
+  and leaves the others intact, when it is a value the user replaced or removed here
+  (§6.1). `names`,
   `birthdays`, `addresses` and `organizations` are never cleared by a push:
   for those, empty-locally does not imply the user cleared it (§6.1), so a
   removal would delete a value the app never managed — which is INV-2's
@@ -1133,8 +1118,6 @@ Test-first (TDD), mocking the Google API client at the external boundary (DESIGN
   bucket — they ship per §6.1 (CL-0064).
 - **Per-contact "don't sync to Google" opt-out** — v2.0 pushes all local-only
   contacts; a suppress flag is future work.
-- **Editing/managing secondary emails/phones** — the app still models one each; it
-  preserves but does not edit extras.
 - **Automatic/background sync** — still user-triggered (DESIGN.md §7.2).
 - **REST/JSON API** (the other half of the v2.0 line in DESIGN.md §13) — separate.
 - **Photo push** — the app downloads Google photos (CL-0026) but does not upload
@@ -1174,3 +1157,4 @@ older logs use.
 | impl | 2026-12-24 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0326, CL-0327 and CL-0328 amendments to §4, §5 Step 0, §6, §6.1, §7 and INV-8: a birthday Google cannot hold stays here, edits without a baseline are kept, and only a value the user replaced here is cleared on Google. INV-8 narrowed; no invariant added or withdrawn. |
 | impl | 2026-12-24 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0333 amendment to §6: a name, birthday or biography from the person's Google profile is not sent back. No invariant added or withdrawn. |
 | impl | 2026-12-24 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0337 and CL-0338 amendments to §5 Steps 1 and 3 and §8.1: a contact that fails to import is reported and asked for again, and connecting clears the sync token and waits for a running sync. No invariant added or withdrawn. |
+| impl | 2026-12-24 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0299 amendment to §2, §5 Step 2, §6, §6.1, §10, §13, §15, INV-2 and INV-8: every email and phone is managed, and matched by key instead of by place. INV-2 and INV-8 extended to every email and phone; no invariant added or withdrawn. |

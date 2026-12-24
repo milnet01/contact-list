@@ -761,7 +761,7 @@ class TestEditedDisplay:
             google_sync._upsert_person(
                 db, {'resourceName': 'people/x1',
                      'names': [{'displayName': 'Synced Sam'}]},
-                'US')
+                'US', '2026-01-01T00:00:00Z')
             db.commit()
             cid = db.execute(
                 "SELECT id FROM contacts WHERE name='Synced Sam'").fetchone()['id']

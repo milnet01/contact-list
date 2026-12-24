@@ -81,7 +81,7 @@ class TestCompanyComesBackFromGoogle:
     def test_a_linked_company_stays_a_company(self, app, db):
         cid = models.create_contact(db, 'company', 'Acme Ltd')
         _link(db, cid, 'people/acme')
-        google_sync._upsert_person(db, self._echo(), 'US')
+        google_sync._upsert_person(db, self._echo(), 'US', '2026-01-01T00:00:00Z')
         assert models.get_contact(db, cid)['type'] == 'company'
 
     def test_a_company_with_its_own_organization_field_stays_a_company(self, app, db):
@@ -89,14 +89,14 @@ class TestCompanyComesBackFromGoogle:
                                     custom_fields=[('Organization', 'Acme Group')])
         _link(db, cid, 'people/acme')
         google_sync._upsert_person(
-            db, self._echo(organizations=[{'name': 'Acme Group'}]), 'US')
+            db, self._echo(organizations=[{'name': 'Acme Group'}]), 'US', '2026-01-01T00:00:00Z')
         assert models.get_contact(db, cid)['type'] == 'company'
 
     def test_an_organization_on_google_still_decides(self, app, db):
         cid = models.create_contact(db, 'company', 'Acme Ltd')
         _link(db, cid, 'people/acme')
         google_sync._upsert_person(
-            db, self._echo(organizations=[{'name': 'Employer'}]), 'US')
+            db, self._echo(organizations=[{'name': 'Employer'}]), 'US', '2026-01-01T00:00:00Z')
         assert models.get_contact(db, cid)['type'] == 'individual'
 
 

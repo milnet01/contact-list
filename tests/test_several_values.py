@@ -3,6 +3,7 @@ invariant of docs/specs/CL-0299-several-phones-emails.md is named by its id."""
 
 from __future__ import annotations
 
+import copy
 import csv
 import html
 import io
@@ -13,9 +14,12 @@ import time
 import pytest
 
 import db as db_module
+import google_sync
 import models
 import vcard
 from settings import stored_region, update_settings
+from tests.test_lost_create_replies import _LosesReplies
+from tests.test_two_way_sync import _FakeService, _pending, _run_sync
 
 MIGRATION = '021_several_phones.sql'
 # One number and one address, each written two ways.
@@ -390,6 +394,306 @@ def test_every_removed_value_of_a_linked_contact_is_recorded(db):
         ('+27 82 000 0003', ''), (PHONE_AGAIN, '')])
     assert sorted(models.get_replaced_values(db, 1)) == [
         ('email', 'b@example.com'), ('phone', OTHER_PHONE)]
+
+
+# --- The Google sync ------------------------------------------------------------
+
+THIRD_PHONE, UNSENT = '+27 82 000 0003', '+27 82 000 0004'
+
+
+class _Google(_FakeService):
+    """One contact at Google. Every pull lists it, and an update changes it."""
+
+    def __init__(self, phones: list[dict], emails: list[dict] = ()):
+        self.person = {
+            'resourceName': 'people/ann', 'etag': 'e', 'names': [{'displayName': 'Ann'}],
+            'phoneNumbers': phones, 'emailAddresses': list(emails)}
+        super().__init__(get_responses={'people/ann': self.person})
+        self.changed_seconds_ago(1_000_000)
+
+    def changed_seconds_ago(self, seconds: int) -> None:
+        when = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - seconds))
+        self.person['metadata'] = {'sources': [{'type': 'CONTACT', 'updateTime': when}]}
+
+    def list(self, **kwargs):
+        self.pull_pages = [{'connections': [copy.deepcopy(self.person)], 'nextSyncToken': 'T'}]
+        return super().list(**kwargs)
+
+    def updateContact(self, resourceName=None, updatePersonFields=None, body=None):
+        call = super().updateContact(resourceName, updatePersonFields, body)
+        real = call._fn
+
+        def run():
+            self.person |= {name: body[name] for name in updatePersonFields.split(',')}
+            return real()
+        call._fn = run
+        return call
+
+    def phones(self) -> list[tuple[str, str]]:
+        return [(p['value'], p.get('type', '')) for p in self.person['phoneNumbers']]
+
+
+def _entries(*pairs: tuple[str, str]) -> list[dict]:
+    return [{'value': value, 'type': label} for value, label in pairs]
+
+
+@pytest.fixture()
+def sync(app, db, monkeypatch):
+    """Runs one sync two minutes after the last. An edit made since that one is a
+    minute old, and one it dealt with is too old to be sent again."""
+    def ago(seconds: int) -> str:
+        return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - seconds))
+
+    def run(google: _FakeService):
+        db.execute("UPDATE contact_edits SET edited_at = ? WHERE edited_at > '2002'", [ago(60)])
+        db.execute('INSERT INTO sync_state (id, last_synced_at) VALUES (1, :at) '
+                   'ON CONFLICT(id) DO UPDATE SET last_synced_at = :at', {'at': ago(120)})
+        db.commit()
+        result = _run_sync(app, db, google, monkeypatch, stored_region(db))
+        assert (result.error, result.skipped, result.not_imported) == (None, 0, 0)
+        _assert_inv_1(db)
+        db.execute("UPDATE contact_edits SET edited_at = '2001-01-01T00:00:00Z'")
+        db.commit()
+        return result
+    return run
+
+
+def _assert_settled(db, sync, google) -> None:
+    """INV-5: a further sync sends nothing and changes nothing."""
+    before = (len(google.updated), _phones(db), _emails(db))
+    sync(google)
+    assert (len(google.updated), _phones(db), _emails(db)) == before
+    assert _pending(db) == {}
+
+
+@pytest.mark.parametrize('here', [
+    None, ([], []), ([(EMAIL, '')], [(PHONE, '')]), ([], [(OTHER_PHONE, ''), (PHONE, '')])])
+def test_inv_1_pull(db, sync, here):
+    google = _Google(_entries(('', 'home'), (PHONE_AGAIN, ''), (PHONE, 'work'), (OTHER_PHONE, '')),
+                     _entries((' ', ''), (EMAIL_AGAIN, 'home'), (EMAIL, 'work')))
+    if here is not None:
+        models.create_contact(db, 'individual', 'Ann', *here)
+        db.execute("UPDATE contacts SET google_id = 'people/ann'")
+        db.execute('DELETE FROM contact_edits')
+    sync(google)
+    first, second = (PHONE, 'work'), (OTHER_PHONE, '')
+    kept_main = here is not None and here[1][:1] == [(OTHER_PHONE, '')]
+    assert _phones(db) == ([second, first] if kept_main else [first, second])
+    assert _emails(db) == [(EMAIL_AGAIN, 'home')]
+    assert db.execute('SELECT phone_key FROM contact_lookup').fetchone()[0] == models.value_key(
+        'phone', _phones(db)[0][0], stored_region(db))
+
+
+A, B, C = (PHONE, 'mobile'), (OTHER_PHONE, 'work'), (THIRD_PHONE, 'Holiday')
+
+
+@pytest.mark.parametrize(('google_now', 'here'), [
+    ([A, B, C], [A, B, C]),                         # added
+    ([C, B, A], [A, B, C]),                         # added first, and moved
+    ([A], [A]),                                     # removed
+    ([B], [B]),                                     # the main one removed
+    ([C, B], [C, B]),                               # and another put before the rest
+    ([], []),
+    ([(PHONE, 'home'), (OTHER_PHONE, '')], [(PHONE, 'home'), (OTHER_PHONE, '')]),   # relabelled
+])
+def test_inv_2_and_5_an_unedited_contact_follows_google(db, sync, google_now, here):
+    google = _Google(_entries(A, B), _entries((EMAIL, 'home')))
+    sync(google)
+    assert (_phones(db), _emails(db)) == ([A, B], [(EMAIL, 'home')])
+    google.person['phoneNumbers'] = _entries(*google_now)
+    sync(google)
+    assert _phones(db) == here
+    assert _emails(db) == [(EMAIL, 'home')]
+    assert set(_marks(db).values()) <= {1}
+    _assert_settled(db, sync, google)
+    assert google.updated == []
+
+
+@pytest.mark.parametrize(('google_now', 'here'), [([A, C], [A, C]), ([], [])])
+def test_inv_2_and_5_an_extra_google_never_had_is_kept_and_sent(db, sync, google_now, here):
+    google = _Google(_entries(A, B))
+    sync(google)
+    with db:        # as migration 021 leaves one
+        models.write_values(db, 1, [], [A, B, (UNSENT, '')])
+    google.person['phoneNumbers'] = _entries(*google_now)
+    sync(google)
+    assert _phones(db) == [*here, (UNSENT, '')]
+    assert list(_pending(db)) == [1] and google.updated == []
+    sync(google)
+    assert google.phones() == [*google_now, (UNSENT, '')]
+    assert len(google.updated) == 1 and _pending(db) == {}
+    assert set(_marks(db).values()) <= {1}
+    _assert_settled(db, sync, google)
+    google.person['phoneNumbers'] = _entries(A)     # it has been there, so now it was removed
+    sync(google)
+    assert _phones(db) == [A]
+
+
+def test_inv_2_an_extra_added_here_survives_a_newer_change_at_google(db, sync):
+    google = _Google(_entries(A, B))
+    sync(google)
+    models.update_contact(db, 1, 'individual', 'Ann B', [], [A, B, (UNSENT, 'home')])
+    google.person['phoneNumbers'] = _entries(A, C)
+    google.changed_seconds_ago(30)
+    assert sync(google).conflicts_google == 1
+    assert models.get_contact(db, 1)['name'] == 'Ann'
+    assert _phones(db) == [A, C, (UNSENT, 'home')]
+    assert google.updated == [] and list(_pending(db)) == [1]
+    sync(google)
+    assert google.phones() == [A, C, (UNSENT, 'home')]
+    _assert_settled(db, sync, google)
+
+
+def test_an_extra_waits_when_google_gives_no_time(db, sync):
+    google = _Google(_entries(A))
+    sync(google)
+    models.update_contact(db, 1, 'individual', 'Ann', [], [A, (UNSENT, '')])
+    del google.person['metadata']
+    for _ in range(google_sync.NO_TIME_GIVE_UP):
+        assert list(_pending(db)) in ([], [1])
+        result = sync(google)
+    assert result.no_time_google == ['Ann']
+    assert _phones(db) == [A, (UNSENT, '')]
+    assert _marks(db) == {UNSENT: 0} and _pending(db) == {}
+    google.changed_seconds_ago(1000)
+    sync(google)        # brings the contact in again
+    sync(google)
+    assert google.phones() == [A, (UNSENT, '')]
+
+
+@pytest.mark.parametrize(('kept', 'google_now', 'after'), [
+    # B removed here, C added at Google meanwhile.
+    ([A], [A, B, C], [A, C]),
+    ([A], [C, ('082 000 0002', 'work'), A], [C, A]),
+    ([], [A, C, B], [C]),
+    # Nothing removed here.
+    ([A, B], [A, C], [A, C, B]),
+    ([B, A], [A, B, C], [A, B, C]),
+    # The same number twice at Google.
+    ([A], [A, (PHONE_AGAIN, 'home'), B], [A, (PHONE_AGAIN, 'home')]),
+])
+def test_inv_3_and_5_only_what_was_removed_here_goes_at_google(
+        db, sync, kept, google_now, after):
+    google = _Google(_entries(A, B))
+    sync(google)
+    models.update_contact(db, 1, 'individual', 'Ann', [], kept)
+    google.person['phoneNumbers'] = _entries(*google_now)
+    sync(google)
+    assert google.phones() == after
+    sync(google)
+    assert sorted(_phones(db)) == sorted(v for v in after if v[0] != PHONE_AGAIN)
+    _assert_settled(db, sync, google)
+    assert len(google.updated) == 1
+
+
+def test_inv_3_a_number_removed_and_typed_in_again_is_not_removed(db, sync):
+    google = _Google(_entries(A, B))
+    sync(google)
+    for phones in ([B], [B, A]):
+        models.update_contact(db, 1, 'individual', 'Ann', [], phones)
+    google.person['phoneNumbers'] = twice = _entries(A, (PHONE_AGAIN, 'home'), B)
+    sync(google)
+    assert google.person['phoneNumbers'] == twice
+
+
+@pytest.mark.parametrize(('now', 'sent'), [
+    (EMAIL_AGAIN, None),        # the same email: nothing to send
+    ('b@example.com', [{'value': 'b@example.com', 'type': 'work'}]),
+    ('', []),
+])
+def test_inv_3_an_email_is_the_same_in_any_case(db, sync, now, sent):
+    google = _Google([], _entries((EMAIL, 'work')))
+    sync(google)
+    models.update_contact(db, 1, 'individual', 'Ann', [(now, 'work')])
+    google.person['emailAddresses'] = _entries((EMAIL.upper(), 'work'))
+    sync(google)
+    assert google.updated[0][2].get('emailAddresses') == sent
+
+
+def test_inv_4_an_entry_keeps_googles_other_keys_and_spelling(db, sync):
+    extra = {'metadata': {'primary': True}, 'displayName': 'Ann at work'}
+    google = _Google(
+        [{'value': PHONE_AGAIN, 'type': 'home', **extra}, {'value': '082 000 0002', **extra},
+         {'value': THIRD_PHONE, 'type': 'pager', **extra}],
+        [{'value': EMAIL, 'type': 'home', **extra}])
+    sync(google)
+    models.update_contact(
+        db, 1, 'individual', 'Ann', [('b@example.com', '')],
+        [(UNSENT, 'Holiday'), (PHONE, 'work'), (THIRD_PHONE, ''), ('+27 82 000 0005', '')])
+    sync(google)
+    assert google.person['phoneNumbers'] == [
+        {'value': PHONE_AGAIN, 'type': 'work', **extra},
+        {'value': UNSENT, 'type': 'Holiday', **extra},      # an edited number
+        {'value': THIRD_PHONE, 'type': 'pager', **extra},   # an empty label says nothing
+        {'value': '+27 82 000 0005'}]
+    assert google.person['emailAddresses'] == [
+        {'value': 'b@example.com', 'type': 'home', **extra}]
+
+
+def test_a_field_google_already_holds_is_not_written(db, sync):
+    google = _Google([{'value': PHONE_AGAIN, 'type': 'mobile'}], _entries((EMAIL, '')))
+    sync(google)
+    models.update_contact(db, 1, 'individual', 'Ann B', [(EMAIL, '')], [A])
+    sync(google)
+    assert [fields for _name, fields, _body in google.updated] == ['names']
+
+
+def test_a_created_contact_sends_every_value_and_marks_it(db, sync):
+    models.create_contact(db, 'individual', 'Ann', [(EMAIL, 'home')], [A, (OTHER_PHONE, '')])
+    google = _FakeService()
+    sync(google)
+    assert google.created[0]['emailAddresses'] == _entries((EMAIL, 'home'))
+    assert google.created[0]['phoneNumbers'] == [*_entries(A), {'value': OTHER_PHONE}]
+    assert _marks(db) == {OTHER_PHONE: 1}
+
+
+def test_an_extra_added_while_its_contact_is_sent_is_not_marked(db, sync):
+    google = _Google(_entries(A))
+    sync(google)
+    models.update_contact(db, 1, 'individual', 'Ann', [], [A, B])
+    send = google.updateContact
+
+    def edit_meanwhile(*args, **kwargs):
+        models.update_contact(db, 1, 'individual', 'Ann', [], [A, B, (UNSENT, '')])
+        return send(*args, **kwargs)
+    google.updateContact = edit_meanwhile
+    sync(google)
+    assert google.phones() == [A, B]
+    assert _marks(db) == {OTHER_PHONE: 1, UNSENT: 0}
+
+
+@pytest.mark.parametrize('edited', [False, True])
+def test_a_lost_create_is_known_by_all_its_values_in_any_order(db, sync, app, monkeypatch, edited):
+    models.create_contact(db, 'individual', 'Ann', [(EMAIL, '')], [A, B])
+    lost = _LosesReplies()
+    _run_sync(app, db, lost, monkeypatch, stored_region(db))
+    google = _Google(lost.created[0]['phoneNumbers'][::-1], lost.created[0]['emailAddresses'])
+    google.person['names'] = [{**lost.created[0]['names'][0], 'displayName': 'Ann'}]
+    db.execute("UPDATE contact_edits SET edited_at = '2001-01-01T00:00:00Z'")
+    if edited:
+        models.update_contact(db, 1, 'individual', 'Ann B', [(EMAIL, '')], [A, B])
+    db.execute("UPDATE creates_sent SET sent_at = '2020-01-01T00:00:00Z'")
+    sync(google)
+    assert google.created == [] and models.list_contacts(db)[1] == 1
+    assert (models.get_contact(db, 1)['google_id'], _phones(db)) == ('people/ann', [A, B])
+    assert _marks(db) == {OTHER_PHONE: 1}
+    assert list(_pending(db)) == ([1] if edited else [])
+
+
+def test_a_create_sent_before_the_upgrade_still_matches():
+    """The old app saved the name, first email and first phone."""
+    person = {'names': [{'unstructuredName': 'Ann'}], 'emailAddresses': [{'value': EMAIL}],
+              'phoneNumbers': [{'value': PHONE, 'type': 'mobile'}]}
+    assert google_sync._sent_identity(person) == f'["Ann", "{EMAIL}", "{PHONE}"]'
+
+
+def test_inv_9_a_value_and_label_from_google_are_escaped(client, db, sync):
+    bad = "<script>alert('x')</script>"
+    sync(_Google(_entries(A, (bad, bad)), _entries((bad, bad))))
+    assert (_phones(db), _emails(db)) == ([A, (bad, bad)], [(bad, bad)])
+    for url in ('/contacts/1', '/contacts/1/edit', '/contacts'):
+        page = client.get(url).get_data(as_text=True)
+        assert '<script>alert' not in page and bad in html.unescape(page), url
 
 
 # --- Search and duplicates ------------------------------------------------------

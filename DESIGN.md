@@ -641,12 +641,15 @@ onefile every-launch extraction, ~1–2 s — is exempt.
 | Google Field | Local Field |
 |-------------|-------------|
 | `names[0].displayName` | `name` |
-| `emailAddresses[0].value` | `email` |
-| `phoneNumbers[0].value` | `phone` |
+| `emailAddresses[]`: `value`, `type` | `email` and `email_label` for the main one, `contact_extras` for the others |
+| `phoneNumbers[]`: `value`, `type` | `phone` and `phone_label`, and `contact_extras`, likewise |
 | `organizations[0].name` | `type='company'` or custom field |
 | `biographies[0].value` | `notes` |
 | `birthdays[0].date` | custom field: `birthday` |
 | `addresses[0].formattedValue` | custom field: `address` |
+
+  Emails and phones are matched on both sides by key, not by place. Which one is the main one
+  is this app's own choice. The rules are in `docs/specs/CL-0299-several-phones-emails.md` §4.7.
 
 ### 8.3 Bidirectional Sync (v2.0 — CL-0033, shipped)
 
@@ -658,8 +661,8 @@ onefile every-launch extraction, ~1–2 s — is exempt.
   `updateTime` timestamps; the `etag` is the write-time precondition backstop, not
   the conflict signal.
 - Automatic last-write-wins by timestamp (no per-conflict prompt), with a post-sync
-  report. Multi-valued Google fields (email/phone) are read-modify-written to
-  preserve secondary entries. Spec: `docs/specs/2026-07-02-two-way-google-sync.md`.
+  report. Google's lists of emails and phones are read-modify-written to
+  preserve an entry that is not here yet. Spec: `docs/specs/2026-07-02-two-way-google-sync.md`.
 
 ---
 

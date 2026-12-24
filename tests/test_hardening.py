@@ -61,7 +61,7 @@ class TestCompanyDetection:
             'names': [{'displayName': 'Acme Inc'}],
             'organizations': [{'name': 'Acme Inc'}],
         }
-        google_sync._upsert_person(db, person, 'US')
+        google_sync._upsert_person(db, person, 'US', '2026-01-01T00:00:00Z')
         row = db.execute("SELECT type FROM contacts WHERE name = 'Acme Inc'").fetchone()
         assert row['type'] == 'company'
 
@@ -73,7 +73,7 @@ class TestCompanyDetection:
                        'familyName': 'Smith'}],
             'organizations': [{'name': 'Acme Inc'}],  # employer, but a person
         }
-        google_sync._upsert_person(db, person, 'US')
+        google_sync._upsert_person(db, person, 'US', '2026-01-01T00:00:00Z')
         row = db.execute("SELECT type FROM contacts WHERE name = 'Bob Smith'").fetchone()
         assert row['type'] == 'individual'
 
@@ -294,7 +294,7 @@ class TestSyncPhotos:
         import models
         monkeypatch.setattr(google_sync, '_fetch_photo_bytes', lambda url: self._PNG)
         person = self._person('https://lh3.googleusercontent.com/abc')
-        cid = google_sync._upsert_person(db, person, 'US')
+        cid = google_sync._upsert_person(db, person, 'US', '2026-01-01T00:00:00Z')
         google_sync._store_person_photo(app.config, db, cid, person)
         assert models.get_contact_photo_ext(db, cid) == 'png'
         assert os.path.exists(os.path.join(app.config['PHOTOS_DIR'], f'{cid}.png'))
@@ -304,7 +304,7 @@ class TestSyncPhotos:
         import models
         monkeypatch.setattr(google_sync, '_fetch_photo_bytes', lambda url: self._PNG)
         person = self._person('https://lh3.googleusercontent.com/abc', default=True)
-        cid = google_sync._upsert_person(db, person, 'US')
+        cid = google_sync._upsert_person(db, person, 'US', '2026-01-01T00:00:00Z')
         google_sync._store_person_photo(app.config, db, cid, person)
         assert models.get_contact_photo_ext(db, cid) is None
 
@@ -314,7 +314,7 @@ class TestSyncPhotos:
         # Even if the fetch would succeed, a non-googleusercontent host is skipped.
         monkeypatch.setattr(google_sync, '_fetch_photo_bytes', lambda url: self._PNG)
         person = self._person('https://evil.example.com/abc.png')
-        cid = google_sync._upsert_person(db, person, 'US')
+        cid = google_sync._upsert_person(db, person, 'US', '2026-01-01T00:00:00Z')
         google_sync._store_person_photo(app.config, db, cid, person)
         assert models.get_contact_photo_ext(db, cid) is None
 
@@ -328,7 +328,7 @@ class TestSyncPhotos:
         monkeypatch.setattr(google_sync, '_fetch_photo_bytes', boom)
         person = self._person('https://lh3.googleusercontent.com/abc')
         # Import must still succeed; the contact is stored without a photo.
-        cid = google_sync._upsert_person(db, person, 'US')
+        cid = google_sync._upsert_person(db, person, 'US', '2026-01-01T00:00:00Z')
         assert cid == self._cid(db)
         google_sync._store_person_photo(app.config, db, cid, person)  # must not raise
         assert models.get_contact_photo_ext(db, cid) is None
@@ -350,7 +350,7 @@ class TestSyncPhotos:
         import google_sync
         calls = self._counting_fetch(monkeypatch)
         person = self._person('https://lh3.googleusercontent.com/abc')
-        cid = google_sync._upsert_person(db, person, 'US')
+        cid = google_sync._upsert_person(db, person, 'US', '2026-01-01T00:00:00Z')
         google_sync._store_person_photo(app.config, db, cid, person)
         google_sync._store_person_photo(app.config, db, cid, person)
         assert len(calls) == 1
@@ -360,7 +360,7 @@ class TestSyncPhotos:
         import models
         calls = self._counting_fetch(monkeypatch)
         cid = google_sync._upsert_person(
-            db, self._person('https://lh3.googleusercontent.com/a'), 'US')
+            db, self._person('https://lh3.googleusercontent.com/a'), 'US', '2026-01-01T00:00:00Z')
         google_sync._store_person_photo(app.config, db, cid, self._person('https://lh3.googleusercontent.com/a'))
         google_sync._store_person_photo(app.config, db, cid, self._person('https://lh3.googleusercontent.com/b'))
         assert calls == ['https://lh3.googleusercontent.com/a', 'https://lh3.googleusercontent.com/b']
@@ -371,7 +371,7 @@ class TestSyncPhotos:
         import models
         self._counting_fetch(monkeypatch)
         cid = google_sync._upsert_person(
-            db, self._person('https://lh3.googleusercontent.com/a'), 'US')
+            db, self._person('https://lh3.googleusercontent.com/a'), 'US', '2026-01-01T00:00:00Z')
         google_sync._store_person_photo(app.config, db, cid, self._person('https://lh3.googleusercontent.com/a'))
 
         def boom(url):
@@ -385,7 +385,7 @@ class TestSyncPhotos:
         import google_sync
         calls = self._counting_fetch(monkeypatch)
         person = self._person('https://lh3.googleusercontent.com/abc')
-        cid = google_sync._upsert_person(db, person, 'US')
+        cid = google_sync._upsert_person(db, person, 'US', '2026-01-01T00:00:00Z')
         google_sync._store_person_photo(app.config, db, cid, person)
         os.remove(os.path.join(app.config['PHOTOS_DIR'], f'{cid}.png'))
         google_sync._store_person_photo(app.config, db, cid, person)
@@ -396,7 +396,7 @@ class TestSyncPhotos:
         import models
         self._counting_fetch(monkeypatch)
         person = self._person('https://lh3.googleusercontent.com/abc')
-        cid = google_sync._upsert_person(db, person, 'US')
+        cid = google_sync._upsert_person(db, person, 'US', '2026-01-01T00:00:00Z')
         google_sync._store_person_photo(app.config, db, cid, person)
         db.commit()
         client = app.test_client()
@@ -416,7 +416,7 @@ class TestSyncPhotos:
         import models
         self._counting_fetch(monkeypatch)
         person = self._person('https://lh3.googleusercontent.com/abc')
-        cid = google_sync._upsert_person(db, person, 'US')
+        cid = google_sync._upsert_person(db, person, 'US', '2026-01-01T00:00:00Z')
         google_sync._store_person_photo(app.config, db, cid, person)
         db.commit()
         client = app.test_client()

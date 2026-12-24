@@ -22,12 +22,14 @@ from typing import IO, Any
 import models
 import phoneutil
 import photos
+from settings import stored_region
 
 log = logging.getLogger(__name__)
 
 # Citations in this module: a bare "INV-n" or "§n" is in the two-way sync spec,
 # docs/specs/2026-07-02-two-way-google-sync.md. Rules from the photo spec,
-# docs/specs/2026-07-01-contact-photos-design.md, are cited as "photos spec INV-n".
+# docs/specs/2026-07-01-contact-photos-design.md, are cited as "photos spec INV-n", and
+# from docs/specs/CL-0299-several-phones-emails.md as "several values spec §n".
 
 
 @dataclass
@@ -384,7 +386,7 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
         # none lands before this page commits (CL-0322).
         db.execute('BEGIN IMMEDIATE')
         dirty_google_ids |= _link_lost_creates(
-            db, results.get('connections', []), started)
+            db, results.get('connections', []), region, started)
         for old, new in _listed_renames(results.get('connections', [])):
             models.rename_trashed(db, old, new)
             if _relink_renamed(db, old, new, here_before):
@@ -413,7 +415,7 @@ def _sync_contacts(config: dict, db: sqlite3.Connection, region: str) -> SyncRes
             try:
                 db.execute('SAVEPOINT person')
                 imported = _upsert_person(
-                    db, person, region, edited, not_added)
+                    db, person, region, started, edited, not_added)
                 if person.get('resourceName') in edited - dirty_google_ids:
                     # Not pushed this time, so a Google change made since the
                     # sync began still counts next time.
@@ -557,7 +559,7 @@ def _relink_renamed(
 
 def _follow_unlisted_rename(
     db: sqlite3.Connection, region: str, old: str, person: dict,
-    here_before: frozenset[int], edited: frozenset[str],
+    here_before: frozenset[int], edited: frozenset[str], started: str,
 ) -> sqlite3.Row | None:
     """Relink a contact Google answered for under another name, and import that
     answer unless the contact was edited here. Returns the id and photo type of
@@ -569,7 +571,7 @@ def _follow_unlisted_rename(
     if not _relink_renamed(db, old, new, here_before):
         return None
     if old not in edited:
-        _upsert_person(db, person, region)
+        _upsert_person(db, person, region, started)
     return copy
 
 
@@ -602,7 +604,7 @@ def _settle_unlisted(
                 db.execute('BEGIN IMMEDIATE')   # no edit lands between check and delete
                 _upsert_person(
                     db, {'resourceName': google_id, 'metadata': {'deleted': True}}, region,
-                    edited | models.get_edited_google_ids(db, started))
+                    started, edited | models.get_edited_google_ids(db, started))
                 db.commit()
             except Exception:
                 db.rollback()
@@ -617,7 +619,7 @@ def _settle_unlisted(
             db.execute('BEGIN IMMEDIATE')
             copy = _follow_unlisted_rename(
                 db, region, google_id, person, here_before,
-                edited | models.get_edited_google_ids(db, started))
+                edited | models.get_edited_google_ids(db, started), started)
             db.commit()
         except Exception:
             db.rollback()
@@ -702,9 +704,8 @@ def _live_entries(person: dict, field_name: str) -> list[dict]:
 def _merge_primary(existing: list | None, value: str | dict, key: str) -> list:
     """Set the value of the FIRST entry (index 0) in place, preserving its other
     keys and every later entry — the multi-value-preservation guard (INV-2). If
-    the list is empty, create one entry. Position-based (not value-matching): the
-    app imports index 0 and re-formats phones, so a value-equality match could
-    silently clobber the wrong entry."""
+    the list is empty, create one entry. For the fields the app holds one value of,
+    which it imports from index 0; emails and phones go through _merge_values."""
     entries = [dict(e) for e in (existing or [])]
     if entries:
         entries[0][key] = value
@@ -713,48 +714,74 @@ def _merge_primary(existing: list | None, value: str | dict, key: str) -> list:
     return entries
 
 
-def _clearable_entries(
-    existing: list | None, value: str | None, key: str, cleared: bool
-) -> list | None:
-    """Entries to send for one CLEARABLE managed field (§6.1, INV-8).
-
-    A value replaces entry 0 in place, via _merge_primary. An EMPTY local value
-    is a clear: entry 0 is removed and the rest returned, so Google's secondary
-    entries survive -- INV-2 forbids removing a value the app does not manage,
-    and entry 0 is precisely the one it does. None means write nothing: empty on
-    both sides, or empty here only because Google's value has not been brought in
-    yet (not `cleared`, CL-0328).
-
-    Only email, phone and notes use this. A name is never empty (the form
-    rejects it), and a birthday or address is dropped by the import on a partial
-    date or a missing formattedValue, so their emptiness says nothing about what
-    the user did.
-    """
-    if value:
-        return _merge_primary(existing, value, key)
-    return [dict(e) for e in existing[1:]] if existing and cleared else None
+# Google's name for each kind of value a contact here can have several of.
+_VALUE_FIELDS = {'email': 'emailAddresses', 'phone': 'phoneNumbers'}
 
 
-# The clearable fields (§6.1): the contacts column and Google's name for it.
-_CLEARABLE = {'email': 'emailAddresses', 'phone': 'phoneNumbers', 'notes': 'biographies'}
+def _value_key(kind: str, value: str, region: str) -> str:
+    """The same for two emails, or two phones, that are one, however each side
+    writes it (several values spec §4.7)."""
+    return models.value_key(
+        kind, phoneutil.format_phone(value, region) if kind == 'phone' else value, region)
 
 
-def _cleared_here(
+def _merge_values(
+    kind: str, values: models.LabelledValues, live: list[dict], replaced: Collection[str],
+    region: str,
+) -> list[dict]:
+    """Google's list of emails or phones with the ones here worked in (several
+    values spec §4.7). `replaced` holds the keys of those the user replaced or
+    removed here. Any other entry stays, for it was added at Google (INV-2). An
+    entry keeps its other keys, and its label when there is none here: that may
+    only mean this app never read it."""
+    entries = [dict(entry) for entry in live]
+    keys = [_value_key(kind, entry.get('value') or '', region) for entry in entries]
+    unused = list(range(len(entries)))
+    unmatched: list[tuple[str, str]] = []
+    for value, label in values:
+        key = _value_key(kind, value, region)
+        found = next((i for i in unused if keys[i] == key), None)
+        if found is None:
+            unmatched.append((value, label))
+            continue
+        unused.remove(found)    # Google's own spelling of the value stays
+        if label:
+            entries[found]['type'] = label
+    # Only now, so that no value takes the entry of another one that is there.
+    added: list[dict] = []
+    for value, label in unmatched:
+        new = {'value': value, 'type': label} if label else {'value': value}
+        found = next((i for i in unused if keys[i] in replaced), None)
+        if found is None:
+            added.append(new)
+        else:
+            unused.remove(found)
+            entries[found].update(new)
+    return [entry for i, entry in enumerate(entries)
+            if i not in unused or keys[i] not in replaced] + added
+
+
+def _notes_cleared_here(db: sqlite3.Connection, contact_id: int, google_notes: str) -> bool:
+    """True when the notes on Google are ones the user has replaced or removed here
+    since Google's copy last came in (§6.1, CL-0328)."""
+    return any(
+        field == 'notes'
+        and models.unix_lines(value).strip() == models.unix_lines(google_notes).strip()
+        for field, value in models.get_replaced_values(db, contact_id))
+
+
+def _mark_at_google(
     db: sqlite3.Connection, contact_id: int, person: dict, region: str
-) -> set[str]:
-    """The clearable columns whose value on Google is one the user has replaced or
-    removed here since Google's copy last came in (§6.1, CL-0328)."""
-    def same(column: str, a: str, b: str) -> bool:
-        if column == 'phone':
-            a, b = (phoneutil.format_phone(v, region) for v in (a, b))
-        return models.unix_lines(a).strip() == models.unix_lines(b).strip()
-
-    cleared = set()
-    for column, value in models.get_replaced_values(db, contact_id):
-        entries = _live_entries(person, _CLEARABLE[column])
-        if entries and same(column, entries[0].get('value') or '', value):
-            cleared.add(column)
-    return cleared
+) -> None:
+    """Mark each extra email and phone that `person`, Google's copy, holds: once it
+    has been there, its absence means it was removed there. Caller commits."""
+    held = {kind: {_value_key(kind, entry.get('value') or '', region)
+                   for entry in person.get(field_name) or []}
+            for kind, field_name in _VALUE_FIELDS.items()}
+    db.executemany(
+        'UPDATE contact_extras SET at_google = 1 WHERE id = ?',
+        [(row['id'],) for row in models.get_extras(db, contact_id)
+         if _value_key(row['kind'], row['value'], region) in held[row['kind']]])
 
 
 def _birthday_to_google_date(value: str) -> dict | None:
@@ -775,13 +802,12 @@ def _birthday_to_google_date(value: str) -> dict | None:
 
 
 def _person_body_for_push(
-    contact: sqlite3.Row, custom_fields: list, existing: dict | None,
-    cleared: Collection[str] = (),
+    db: sqlite3.Connection, contact: sqlite3.Row, region: str, existing: dict | None = None,
 ) -> tuple[dict, list[str]]:
     """Build a People API person body + the list of personFields being written,
     from a local contact. `existing` is the live Google person (update, to preserve
-    multi-values) or None (create). `cleared` names the columns the user emptied
-    (_cleared_here). Only managed fields are ever written."""
+    what this app does not manage) or None (create). Only managed fields are ever
+    written."""
     existing = existing or {}
     body: dict = {}
     fields: list[str] = []
@@ -794,17 +820,30 @@ def _person_body_for_push(
                                        'unstructuredName')
         fields.append('names')
 
-    # The three clearable fields (§6.1, INV-8). Clearing one locally pushes the
-    # removal of Google's entry 0 rather than omitting the field -- omitting it
-    # is what let Google keep the old value and put it back (CL-0064).
-    for column, field_name in _CLEARABLE.items():
-        entries = _clearable_entries(
-            _live_entries(existing, field_name), contact[column], 'value', column in cleared)
-        if entries is not None:
+    for kind, field_name in _VALUE_FIELDS.items():
+        values = models.contact_values(db, contact['id'], kind)
+        # One removed and typed in again is not removed.
+        replaced = ({_value_key(kind, value, region) for of, value
+                     in models.get_replaced_values(db, contact['id']) if of == kind}
+                    - {_value_key(kind, value, region) for value, _ in values})
+        live = existing.get(field_name) or []
+        entries = _merge_values(kind, values, live, replaced, region)
+        if entries != live:
             body[field_name] = entries
             fields.append(field_name)
 
-    cf = {r['field_name'].lower(): r['field_value'] for r in custom_fields}
+    # Empty notes that the user cleared remove Google's entry 0. Leaving the field
+    # out let Google keep the old value and put it back (§6.1, INV-8, CL-0064).
+    notes = _live_entries(existing, 'biographies')
+    if contact['notes']:
+        body['biographies'] = _merge_primary(notes, contact['notes'], 'value')
+        fields.append('biographies')
+    elif notes and _notes_cleared_here(db, contact['id'], notes[0].get('value') or ''):
+        body['biographies'] = notes[1:]
+        fields.append('biographies')
+
+    cf = {r['field_name'].lower(): r['field_value']
+          for r in models.get_custom_fields(db, contact['id'])}
     date = _birthday_to_google_date(cf['birthday']) if cf.get('birthday') else None
     if date:
         # Via _merge_primary like every managed field, so a second birthday
@@ -826,12 +865,14 @@ def _person_body_for_push(
     return body, fields
 
 
-def _apply_google_to_local(db: sqlite3.Connection, person: dict, region: str) -> None:
+def _apply_google_to_local(
+    db: sqlite3.Connection, person: dict, region: str, started: str
+) -> None:
     """Overwrite the local row with Google's copy (a Google-wins conflict). Reuses
     the pull's upsert, so it writes updated_at, never edited_at (INV-1)."""
     db.execute('SAVEPOINT applygoogle')
     try:
-        _upsert_person(db, person, region)
+        _upsert_person(db, person, region, started)
         db.execute('RELEASE SAVEPOINT applygoogle')
     except Exception:
         db.execute('ROLLBACK TO SAVEPOINT applygoogle')
@@ -983,12 +1024,22 @@ _CREATED_KEYS: tuple[tuple[tuple[str, str], ...], ...] = (
 
 
 def _identity(person: dict, keys: tuple[tuple[str, str], ...]) -> list:
-    return [(person.get(field) or [{}])[0].get(key) for field, key in keys]
+    """What `person` holds under `keys`. Several emails or phones are one sorted
+    list, for Google may answer in another order. A single one is not in a list, as
+    in the creates_sent rows of before there could be several."""
+    found: list = []
+    for field_name, key in keys:
+        entries = person.get(field_name) or [{}]
+        if field_name in _VALUE_FIELDS.values() and len(entries) > 1:
+            found.append(sorted(entry.get(key) or '' for entry in entries))
+        else:
+            found.append(entries[0].get(key))
+    return found
 
 
 def _sent_identity(person: dict) -> str:
-    """What to know a contact again by: the name, first email and first phone, or
-    all that is sent when it has neither email nor phone."""
+    """What to know a contact again by: the name, emails and phones, or all
+    that is sent when it has neither email nor phone."""
     brief = _identity(person, _CREATED_KEYS[1])
     return json.dumps(brief if any(brief[1:]) else _identity(person, _CREATED_KEYS[0]))
 
@@ -998,12 +1049,11 @@ def create_identity(db: sqlite3.Connection, contact_id: int) -> str:
     contact = models.get_contact(db, contact_id)
     if contact is None:
         raise LookupError(f'no contact {contact_id}')
-    return _sent_identity(_person_body_for_push(
-        contact, models.get_custom_fields(db, contact_id), None)[0])
+    return _sent_identity(_person_body_for_push(db, contact, stored_region(db))[0])
 
 
 def _link_lost_creates(
-    db: sqlite3.Connection, people: list[dict], started: str,
+    db: sqlite3.Connection, people: list[dict], region: str, started: str,
 ) -> set[str]:
     """Link the contacts Google created although its answer never arrived
     (CL-0314). Returns the resourceNames of those edited here since they were sent.
@@ -1029,6 +1079,7 @@ def _link_lost_creates(
         models.forget_creates_sent(db, [contact_id])
         if (models.get_edited_at(db, contact_id) or '') >= sent_at:
             models.mark_sync_pending(db, contact_id, started)
+            _mark_at_google(db, contact_id, person, region)    # the pull defers it
             edited.add(google_id)
     return edited
 
@@ -1070,7 +1121,7 @@ def _surely_refused(exc: Exception) -> bool:
 
 
 def _push_creates(
-    service: Any, db: sqlite3.Connection, contact_ids: list[int], started: str,
+    service: Any, db: sqlite3.Connection, region: str, contact_ids: list[int], started: str,
     result: SyncResult,
 ) -> None:
     """Create local-only contacts on Google, a batch at a time. One sent before
@@ -1099,6 +1150,7 @@ def _push_creates(
                 created = _answered_person(answer)
                 models.link_google_contact(
                     db, item[0], created['resourceName'], created.get('etag'))
+                _mark_at_google(db, item[0], item[1], region)
                 models.record_push_echo(db, created['resourceName'])
                 models.clear_sync_pending(db, item[0])  # an unlinked dirty contact
                 models.forget_creates_sent(db, [item[0]])
@@ -1122,8 +1174,7 @@ def _push_creates(
                     log.info('Contact %s waits: Google may have created it', contact_id)
                     result.skipped += 1
                     continue
-                cfs = models.get_custom_fields(db, contact_id)
-                items.append((contact_id, _person_body_for_push(contact, cfs, None)[0]))
+                items.append((contact_id, _person_body_for_push(db, contact, region)[0]))
             except Exception:
                 log.exception('Failed to prepare contact %s for Google', contact_id)
                 result.skipped += 1
@@ -1149,11 +1200,12 @@ class _Update:
     row: sqlite3.Row            # its get_dirty_linked row
     body: dict
     fields: tuple[str, ...]     # the person fields the body writes
+    after: dict                 # Google's copy once the update is accepted
     google_changed: bool        # Google's copy changed too, and lost
 
 
 def _resolve_update(
-    db: sqlite3.Connection, region: str, row: sqlite3.Row, person: dict,
+    db: sqlite3.Connection, region: str, row: sqlite3.Row, person: dict, started: str,
     result: SyncResult,
 ) -> _Update | None:
     """Decide one edited contact against Google's live copy (§7). Returns the
@@ -1180,8 +1232,10 @@ def _resolve_update(
         if models.count_no_time_miss(db, contact_id) >= NO_TIME_GIVE_UP:
             # The pull skips a pending contact, so give Google the win
             # rather than freeze it both ways; the report names it so
-            # the edit can be redone (spec §7, CL-0126).
-            _apply_google_to_local(db, person, region)
+            # the edit can be redone (spec §7, CL-0126). The mark goes last, with
+            # any made for an extra Google lacks: without a time it cannot be
+            # sent. It waits here until a later pull brings the contact in.
+            _apply_google_to_local(db, person, region, started)
             models.clear_sync_pending(db, contact_id)
             result.no_time_google.append(contact['name'])
         return None
@@ -1192,21 +1246,23 @@ def _resolve_update(
                       or google_dt.replace(microsecond=0) > prev_dt)
     if google_changed and not (local_dt is not None and local_dt > google_dt):
         # Both changed and Google is newer-or-equal -> Google wins.
-        _apply_google_to_local(db, person, region)
+        # The old mark goes first: applying Google's copy makes a new one for an
+        # extra still to send.
         models.clear_sync_pending(db, contact_id)
+        _apply_google_to_local(db, person, region, started)
         result.conflicts_google += 1
         return None
-    cfs = models.get_custom_fields(db, contact_id)
-    body, fields = _person_body_for_push(
-        contact, cfs, person, _cleared_here(db, contact_id, person, region))
+    body, fields = _person_body_for_push(db, contact, region, person)
+    after = person | body
     if not fields:
+        _mark_at_google(db, contact_id, after, region)
         models.clear_sync_pending(db, contact_id)
         return None
     body['etag'] = person.get('etag')
     # Google refuses an update that does not name the contact's source (CL-0318).
     body['metadata'] = {'sources': [
         s for s in person['metadata']['sources'] if s.get('type') == 'CONTACT']}
-    return _Update(row, body, tuple(fields), google_changed)
+    return _Update(row, body, tuple(fields), after, google_changed)
 
 
 def _read_live(
@@ -1229,7 +1285,7 @@ def _read_live(
 
 def _push_updates(
     service: Any, db: sqlite3.Connection, region: str, unsettled: dict[int, sqlite3.Row],
-    result: SyncResult,
+    started: str, result: SyncResult,
 ) -> None:
     """Push edits to linked contacts, a batch at a time. `unsettled` holds the
     get_dirty_linked rows by contact id, and each leaves it once dealt with.
@@ -1255,6 +1311,7 @@ def _push_updates(
             try:
                 updated = _answered_person(answers.get(google_id))
                 models.set_contact_etag(db, contact_id, updated.get('etag'))
+                _mark_at_google(db, contact_id, update.after, region)
                 models.record_push_echo(db, google_id)
                 models.clear_sync_pending(db, contact_id)
                 db.commit()
@@ -1303,7 +1360,7 @@ def _push_updates(
             try:
                 db.execute('BEGIN IMMEDIATE')
                 update = _resolve_update(
-                    db, region, row, people.pop(row['google_id']), result)
+                    db, region, row, people.pop(row['google_id']), started, result)
                 db.commit()
             except Exception as exc:  # noqa: BLE001 -- logged by give_up
                 db.rollback()
@@ -1361,8 +1418,8 @@ def _push_local_changes(
             unsettled[row['id']] = row
 
     try:
-        _push_creates(service, db, creates, started, result)
-        _push_updates(service, db, region, unsettled, result)
+        _push_creates(service, db, region, creates, started, result)
+        _push_updates(service, db, region, unsettled, started, result)
     except Exception as exc:
         if not _is_write_scope_denied(exc):
             raise
@@ -1477,7 +1534,7 @@ def _store_person_photo(
 
 
 def _upsert_person(
-    db: sqlite3.Connection, person: dict, region: str,
+    db: sqlite3.Connection, person: dict, region: str, started: str,
     skip_google_ids: frozenset[str] = frozenset(),
     not_added: frozenset[str] = frozenset(),
 ) -> int | None:
@@ -1485,6 +1542,7 @@ def _upsert_person(
     updated, None for a delete tombstone, a record with no usable name, or a
     deferred one. It does not fetch the photo: the caller does that with
     ``_store_person_photo`` once its transaction has committed (CL-0070).
+    ``started`` is when this sync began.
 
     A resourceName in skip_google_ids is a locally-edited contact whose pull we
     DEFER so the local edit survives for the push phase to resolve (CL-0033).
@@ -1514,11 +1572,8 @@ def _upsert_person(
     names = person.get('names', [])
     name = names[0].get('displayName', '') if names else ''
     etag = person.get('etag')
-    emails = person.get('emailAddresses', [])
-    email = emails[0].get('value') if emails else None
-    phones = person.get('phoneNumbers', [])
-    raw_phone = phones[0].get('value') if phones else None
-    phone = phoneutil.format_phone(raw_phone, region) if raw_phone else raw_phone
+    emails = _google_values(person, 'email', region)
+    phones = _google_values(person, 'phone', region)
     orgs = person.get('organizations', [])
     org_name = orgs[0].get('name', '') if orgs else ''
     name_fields = names[0] if names else {}
@@ -1532,7 +1587,8 @@ def _upsert_person(
         'SELECT id, type, name FROM contacts WHERE google_id = ?', [google_id]
     ).fetchone()
     # Google does not ask for a name, and this app does (CL-0337).
-    name = name or (existing['name'] if existing else org_name or email or phone)
+    name = name or (existing['name'] if existing else
+                    org_name or next((value for value, _ in emails + phones), ''))
     if not name:
         log.warning('Left out a Google contact with no name, organization, email or phone')
         return None
@@ -1551,10 +1607,10 @@ def _upsert_person(
                 contact_type = 'company'
         db.execute(
             """UPDATE contacts
-               SET type=?, name=?, email=?, phone=?, notes=?, etag=?,
+               SET type=?, name=?, notes=?, etag=?,
                    updated_at=strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
                WHERE id=?""",
-            [contact_type, name, email, phone, notes, etag, contact_id],
+            [contact_type, name, notes, etag, contact_id],
         )
         cf = _update_google_fields(db, contact_id, dict(cf))
         models.forget_replaced_values(db, contact_id)
@@ -1562,23 +1618,64 @@ def _upsert_person(
         return None
     else:
         cursor = db.execute(
-            'INSERT INTO contacts (type, name, email, phone, notes, google_id, etag) '
-            'VALUES (?, ?, ?, ?, ?, ?, ?)',
-            [contact_type, name, email, phone, notes, google_id, etag],
+            'INSERT INTO contacts (type, name, notes, google_id, etag) VALUES (?, ?, ?, ?, ?)',
+            [contact_type, name, notes, google_id, etag],
         )
         contact_id = cursor.lastrowid
         assert contact_id is not None  # lastrowid is always set after an INSERT
 
-    # CL-0066: both branches wrote contacts.name and contacts.phone, so the
+    _store_google_values(db, contact_id, person, region, started)
+
+    # CL-0066: contacts.name and contacts.phone were written, so the
     # derived lookup keys have to be re-derived inside this same transaction.
     # A pulled contact that skipped this would be absent from the alpha nav's
     # counts and invisible to duplicate detection.
-    models.sync_lookup(db, contact_id, name, phone)
+    models.sync_lookup(db, contact_id, name, models._main_phone(db, contact_id))
 
     if cf:
         models.insert_custom_fields(db, contact_id, cf)
 
     return contact_id
+
+
+def _google_values(person: dict, kind: str, region: str) -> list[tuple[str, str]]:
+    """Every email, or every phone, of Google's copy as (value, label)."""
+    values = [(entry.get('value') or '', entry.get('type') or '')
+              for entry in person.get(_VALUE_FIELDS[kind]) or []]
+    return [(phoneutil.format_phone(value, region) if kind == 'phone' else value, label)
+            for value, label in values if value.strip()]
+
+
+def _store_google_values(
+    db: sqlite3.Connection, contact_id: int, person: dict, region: str, started: str,
+) -> None:
+    """Give a contact Google's emails and phones in place of its own (several values
+    spec §4.7). The main one stays the main one while Google has it. An extra
+    Google has never had stays too, last, and the contact is marked pending, so
+    the next sync sends it. Caller commits."""
+    extras = models.get_extras(db, contact_id)
+    new: dict[str, list[tuple[str, str]]] = {}
+    unsent = False
+    for kind in _VALUE_FIELDS:
+        values = _google_values(person, kind, region)
+        keys = [_value_key(kind, value, region) for value, _ in values]
+        here = [_value_key(kind, value, region)
+                for value, _ in models.contact_values(db, contact_id, kind)]
+        # The order here, and new ones after it in Google's.
+        order = {key: i for i, key in enumerate(here)}
+        if keys and here and here[0] not in keys:
+            order[keys[0]] = -1     # the main one is gone from Google
+        ranked = sorted(zip(keys, values, strict=True),
+                        key=lambda pair: order.get(pair[0], len(order)))
+        waiting = [(row['value'], row['label']) for row in extras
+                   if row['kind'] == kind and not row['at_google']
+                   and _value_key(kind, row['value'], region) not in keys]
+        unsent = unsent or bool(waiting)
+        new[kind] = [value for _, value in ranked] + waiting
+    models.write_values(db, contact_id, new['email'], new['phone'])
+    _mark_at_google(db, contact_id, person, region)
+    if unsent:
+        models.mark_sync_pending(db, contact_id, started)
 
 
 def _google_fields(person: dict, org_name: str) -> list[tuple[str, str]]:
