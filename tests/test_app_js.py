@@ -246,6 +246,19 @@ def _at_rest(run_js, width: int) -> dict:
                 topWidth: style.borderTopWidth};''', width=width)
 
 
+def test_every_phone_is_under_the_first(run_js, app):
+    """CL-0299: a second one took the place of the next heading."""
+    cid = _contact(app, 'Ann', phones=[('1', ''), ('2', ''), ('3', '')], notes='x')
+    lefts = run_js(f'/contacts/{cid}', '''
+        return Array.from(document.querySelectorAll('dd')).map(function (d) {
+            return Math.round(d.getBoundingClientRect().left);
+        }).concat(Math.round($('dt').getBoundingClientRect().left));''')
+    *values, heading = lefts
+    assert len(values) == 4
+    assert len(set(values)) == 1
+    assert values[0] > heading
+
+
 @pytest.mark.parametrize('layout', ['card view', 'narrow window'])
 def test_a_card_has_a_line_on_its_left_edge(run_js, app, layout):
     """CL-0106."""
