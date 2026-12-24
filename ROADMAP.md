@@ -956,7 +956,7 @@ efficiency / coding standards every item must comply with.
   Kind: fix.
   Source: review-2026-12-12 RC-28 (part); RC-F (app.js:630).
 
-- 💭 [CL-0197] **Unverified: a rename may not reach Google, and the next sync may restore the old name.**
+- ✅ [CL-0197] **Unverified: a rename may not reach Google, and the next sync may restore the old name.**
   Review type: Codebase.
   google_sync.py:513 sets unstructuredName on names[0] but keeps the old
   givenName/familyName. If Google prefers the structured fields, the rename
@@ -964,6 +964,8 @@ efficiency / coding standards every item must comply with.
   rename a synced contact, sync twice, compare. Proof test: if confirmed, a
   push test asserting given/family are cleared or set.
   Severity: bug. Batch: considered.
+  2026-12-24: a rename now sends only the whole name, so the old parts
+  cannot win. Not seen on a real account.
   **Layman:** Renaming a contact may not stick after a Google sync; nobody has checked.
   Kind: audit-fix.
   Source: review-2026-12-12 lane D open question (google_sync.py:513).
@@ -3396,7 +3398,7 @@ item sits here because placing it would be a guess, never because nobody looked.
   Kind: feature.
   Source: user-request-2026-08-06.
 
-- 🚧 [CL-0299] **Hold several phones and emails per contact, each with a label.**
+- ✅ [CL-0299] **Hold several phones and emails per contact, each with a label.**
   A contact has one email and one phone column, and a merge puts extras in
   custom fields such as "Phone 2". Google, vCard, Apple, Nextcloud and khard
   hold labelled lists. Needs a spec: it changes the data model, search,
@@ -3409,6 +3411,10 @@ item sits here because placing it would be a guess, never because nobody looked.
   Recommended: yes, as happens to the one number today.
   Spec reviewed 2026-12-24 (one loop, 15 found and fixed) and accepted.
   Building.
+  Built and reviewed 2026-12-24 (two cold lanes; the serious findings
+  are fixed, the small ones are their own items). Not tried on a real
+  Google account. Waiting-on: user (should a number removed at Google
+  also go here?, 2026-12-24). Recommended: yes, as built.
   **Layman:** Store a mobile, work and home number for one person, not just one number.
   Kind: feature.
   Source: user-request-2026-12-22 (similar-product survey).
