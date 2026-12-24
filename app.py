@@ -20,11 +20,14 @@ import settings as settings_mod
 from config import APP_VERSION, Config, ensure_private_dir, megabytes_text
 from db import close_db, get_db, init_db
 from models import (
+    LABELS,
     MAX_CF_NAME_LEN,
     MAX_CF_VALUE_LEN,
     MAX_CUSTOM_FIELDS,
+    backfill_extra_keys,
     backfill_lookup,
     backfill_tag_keys,
+    show_label,
 )
 from resources import resource_path
 
@@ -89,6 +92,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         # contact has a row.
         backfill_lookup(get_db())
         backfill_tag_keys(get_db())
+        backfill_extra_keys(get_db())
 
     log.info('App initialized — database: %s', app.config['DATABASE'])
 
@@ -203,7 +207,10 @@ def create_app(test_config: dict | None = None) -> Flask:
                 'name': MAX_CF_NAME_LEN,
                 'value': MAX_CF_VALUE_LEN,
             },
+            'value_labels': list(LABELS.values()),
         }
+
+    app.add_template_filter(show_label)
 
     @app.template_filter('friendly_date')
     def friendly_date(value: str) -> str:

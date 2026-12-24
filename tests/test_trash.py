@@ -119,9 +119,9 @@ def test_a_failed_delete_changes_nothing(app, db):
 def test_a_trashed_contact_is_shown_nowhere(app, db, client, monkeypatch):
     """INV-2. Each place finds Zed before the delete, and not after."""
     monkeypatch.setattr(models, '_next_birthday', lambda month, day, today: today)
-    cid = _contact(app, db, 'Zed Zulu', email='zed@x.com', phone='+27 11 555 0001',
-                   custom_fields=FIELDS, tags=['Zoo'])
-    twin = _contact(app, db, 'Zed Zulu', email='zed@x.com')
+    cid = _contact(app, db, 'Zed Zulu', emails=[('zed@x.com', '')],
+                   phones=[('+27 11 555 0001', '')], custom_fields=FIELDS, tags=['Zoo'])
+    twin = _contact(app, db, 'Zed Zulu', emails=[('zed@x.com', '')])
     models.delete_contact(db, twin)     # so the scan below needs both of them
 
     def shown() -> dict[str, bool]:
@@ -159,6 +159,7 @@ def _everything(app, db, cid: int) -> dict:
         'contact': dict(db.execute('SELECT * FROM contacts WHERE id = ?', [cid]).fetchone()),
         'fields': [(r['field_name'], r['field_value']) for r in models.get_custom_fields(db, cid)],
         'tags': models.get_contact_tags(db, cid),
+        'extras': [tuple(r)[2:] for r in models.get_extras(db, cid)],
         'files': _files(app),
         **{t: [r[1] for r in db.execute(f'SELECT * FROM {t} WHERE contact_id = ?', [cid])]
            for t in tables if t != 'contact_favourites'},
@@ -168,8 +169,11 @@ def _everything(app, db, cid: int) -> dict:
 
 def test_restore_brings_everything_back(app, db):
     """INV-3."""
-    cid = _contact(app, db, 'Ann', RED, email='a@x.com', phone='+27 11 555 0001', notes='Hi',
-                   custom_fields=FIELDS, tags=['Family', 'Zoo'])
+    cid = _contact(app, db, 'Ann', RED, notes='Hi', custom_fields=FIELDS, tags=['Family', 'Zoo'],
+                   emails=[('a@x.com', 'home'), ('b@x.com', 'work'), ('c@x.com', 'My own')],
+                   phones=[('+27 11 555 0001', 'mobile'), ('+27 11 555 0002', 'homeFax'),
+                           ('+27 11 555 0003', '')])
+    db.execute("UPDATE contact_extras SET at_google = 1 WHERE position = 1")
     photos.avatar_filename(app.config, cid, 'png')      # makes the thumbnail
     models.set_favourite(db, cid, True)
     models.set_photo_source(db, cid, 'https://example.org/p')
@@ -178,6 +182,8 @@ def test_restore_brings_everything_back(app, db):
     db.execute("UPDATE contacts SET created_at = ?, updated_at = ?", [LONG_AGO, LONG_AGO])
     db.commit()
     before = _everything(app, db, cid)
+    assert [(kind, at_google) for kind, *_, at_google in before['extras']] == [
+        ('email', 1), ('email', 0), ('phone', 1), ('phone', 0)]
     models.delete_contact(db, cid)
     assert models.get_all_tags(db) == []
     assert _restore(db, cid) == ([cid], [])
@@ -195,7 +201,7 @@ def test_the_trash_keeps_every_column_and_table(app, db):
               if any(r['table'] == 'contacts' for r in db.execute(f'PRAGMA foreign_key_list({t})'))}
     assert linked == {
         'custom_fields', 'contact_photos', 'contact_edits', 'contact_favourites', 'contact_tags',
-        'contact_lookup', 'contact_photo_sources', 'creates_sent',
+        'contact_lookup', 'contact_photo_sources', 'creates_sent', 'contact_extras',
         'sync_pending',     # not kept: a restore sets its own mark
         'replaced_values',  # not kept: a cleared phone Google still has comes back
     }
@@ -230,7 +236,7 @@ def test_one_that_google_brought_back_stays_in_the_trash(app, db, client):
 ])
 def test_a_restored_contact_is_never_doubled(app, db, monkeypatch, case):
     """INV-4: two syncs later there is one here and one at Google."""
-    cid = _contact(app, db, 'Ann Lee', email='ann@x.com', tags=['Family'])
+    cid = _contact(app, db, 'Ann Lee', emails=[('ann@x.com', '')], tags=['Family'])
     _set_prev_sync(db, '2020-01-01T00:00:00Z')
     _make_dirty_edit(db, cid, LONG_AGO)
     there = {**_person('people/ann', '2019-06-01T00:00:00Z'),
@@ -297,7 +303,7 @@ def _restores_between_pages(app, cid: int, *pages) -> _Service:
 @pytest.mark.parametrize('listed', ['changed', 'deleted'])
 def test_a_contact_restored_during_a_sync_keeps_its_values(app, db, monkeypatch, listed):
     """INV-4."""
-    cid = _contact(app, db, 'Ann', email='ann@x.com')
+    cid = _contact(app, db, 'Ann', emails=[('ann@x.com', '')])
     _link(db, cid, 'people/ann')
     _make_dirty_edit(db, cid, LONG_AGO)
     _set_prev_sync(db, LONG_AGO)
@@ -379,7 +385,7 @@ def test_deleted_while_it_was_being_sent(app, db, monkeypatch):
 @pytest.mark.parametrize('refused', [False, True])
 def test_deleted_with_the_answer_lost(app, db, monkeypatch, refused):
     """INV-5: Google's copy is found by its values, unless Google refused to make one."""
-    cid = _contact(app, db, 'Ann Lee', email='ann@x.com')
+    cid = _contact(app, db, 'Ann Lee', emails=[('ann@x.com', '')])
     models.record_creates_sent(db, {cid: google_sync.create_identity(db, cid)})
     db.commit()
     models.delete_contact(db, cid)
@@ -475,7 +481,7 @@ def test_the_forms_need_the_token_and_post(app, db, client, action):
 
 def test_the_page_escapes_names_and_says_what_is_left(app, db, client):
     """INV-9."""
-    cid = _contact(app, db, '<script>x</script>', email='a@x.com')
+    cid = _contact(app, db, '<script>x</script>', emails=[('a@x.com', '')])
     models.delete_contact(db, cid)
     _age(db, cid, '-3 days')
     page = client.get('/contacts/trash').get_data(as_text=True)

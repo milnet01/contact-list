@@ -19,8 +19,9 @@ your system tray (the small icons near the clock). Click its icon and choose
 ## Features
 
 **Your contacts**
-- **People and companies** — a name, an email, a phone number and free-form notes. Add more
-  emails or phone numbers as custom fields.
+- **People and companies** — a name, free-form notes, and as many as 21 emails and 21 phone
+  numbers, each with a label such as Mobile, Work or your own words. The first one is the main
+  one, which the contact list shows.
 - **Photos & avatars** — upload a photo, or let Google sync pull one in; a coloured
   initial is shown otherwise.
 - **Custom fields** — add your own fields (birthday, address, anything) to any contact,
@@ -35,7 +36,7 @@ your system tray (the small icons near the clock). Click its icon and choose
   its photo and tags. So does a contact you merged into another one.
 
 **Finding and organising**
-- **Fast search** — by name, email, phone, notes, *and* custom-field values.
+- **Fast search** — by name, any email or phone, notes, *and* custom-field values.
 - **Filter, sort, paginate** — by contact type, first letter, or tag.
 - **Duplicate detection & merge** — find likely duplicates and combine them, choosing
   which details to keep.
@@ -48,9 +49,9 @@ your system tray (the small icons near the clock). Click its icon and choose
 - **Export what you see** — the export buttons on the contact list follow your search and
   filters. The Import page exports everyone.
 - **CSV** — import with a column-matching screen that remembers your choices, and export
-  the main fields (name, type, email, phone, notes, tags and dates). Custom fields go out
-  in vCard only.
-- **vCard (.vcf)** — import and export standard vCard files. Birthdays, addresses and organizations use the standard fields other contact apps read, and custom fields and tags round-trip. Download one contact from its page. Phone exports in the older quoted-printable encoding import too.
+  the main fields (name, type, emails, phones, notes, tags and dates). Custom fields and the
+  labels of emails and phones go out in vCard only.
+- **vCard (.vcf)** — import and export standard vCard files. Birthdays, addresses and organizations use the standard fields other contact apps read, and custom fields, tags, and every email and phone with its label round-trip. Download one contact from its page. Phone exports in the older quoted-printable encoding import too.
 
 **Google Contacts sync (optional)**
 - **Two-way** — pull your Google contacts in, and push local edits and new contacts back;

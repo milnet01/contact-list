@@ -167,8 +167,8 @@ reaches a path. Steps 1 to 4 change nothing the user has.
      was made by a newer version of Contact List. Update the app, then restore it."
    - the disk has free space for four times the larger of the backup's contents and
      the present data, plus 50 MB.
-3. **Bring it up to date**: run the missing migrations, `models.backfill_lookup` and
-   `models.backfill_tag_keys` on the unpacked database. `db.init_db`'s loop moves into
+3. **Bring it up to date**: run the missing migrations, `models.backfill_lookup`,
+   `models.backfill_tag_keys` and `models.backfill_extra_keys` (CL-0299) on the unpacked database. `db.init_db`'s loop moves into
    `db.migrate(connection)`, which both use.
 4. **Take `photos.change_lock` and hold it to the end of step 6.** Make the
    before-restore backup of the present state. If it fails, stop. Here a photo that exists

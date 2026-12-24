@@ -35,7 +35,8 @@ class _LosesReplies(_FakeService):
 
 def _lose(app, db, monkeypatch, status=None) -> tuple[int, dict]:
     """Send one contact and lose the reply. Returns its id and Google's copy."""
-    cid = models.create_contact(db, 'individual', 'Ann Lee', 'ann@x.com', '+27 82 123 4567')
+    cid = models.create_contact(db, 'individual', 'Ann Lee', [('ann@x.com', '')],
+                                [('+27 82 123 4567', '')])
     _set_prev_sync(db, LONG_AGO)
     service = _LosesReplies()
     service.status = status
@@ -100,7 +101,7 @@ def test_a_refused_contact_is_sent_again_at_once(app, db, monkeypatch):
 def test_an_edit_made_since_is_kept_and_sent(app, db, monkeypatch):
     cid, copy = _lose(app, db, monkeypatch)
     _long_ago(db)
-    models.update_contact(db, cid, 'individual', 'Ann Smith', 'ann@x.com')
+    models.update_contact(db, cid, 'individual', 'Ann Smith', [('ann@x.com', '')])
     _run_sync(app, db, _listing(copy), monkeypatch)
     row = models.get_contact(db, cid)
     assert (row['name'], row['google_id']) == ('Ann Smith', 'people/ann')

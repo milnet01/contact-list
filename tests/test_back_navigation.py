@@ -34,8 +34,8 @@ def _detail_links(page: str, cid: int) -> list[str]:
 def _two_dupes(app) -> tuple[int, int]:
     with app.app_context():
         db = get_db()
-        return (models.create_contact(db, 'individual', 'Ann', 'ann@x.com'),
-                models.create_contact(db, 'individual', 'Ann', None, '555-1'))
+        return (models.create_contact(db, 'individual', 'Ann', [('ann@x.com', '')]),
+                models.create_contact(db, 'individual', 'Ann', [], [('555-1', '')]))
 
 
 class TestStarOnDetail:

@@ -1,8 +1,7 @@
 """Shared helpers for CSV and vCard import (CL-0022, CL-0023).
 
-Kept separate from `models.py` (DB access) and `vcard.py` (vCard text) so the
-one multi-value rule — first value is primary, extras become numbered custom
-fields — lives in a single place both import paths call.
+Kept separate from `models.py` (DB access) and `vcard.py` (vCard text), so both
+import paths number a repeated custom-field label the same way (unique_label).
 """
 
 from __future__ import annotations
@@ -10,6 +9,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import re
 from collections import Counter
 
 from config import VALID_CONTACT_TYPES
@@ -23,12 +23,15 @@ _ALIASES = {
     'family name': 'name', 'contact name': 'name',
     'type': 'type', 'category': 'type',
     'email': 'email', 'e-mail': 'email', 'email address': 'email',
-    'e-mail address': 'email', 'email 1': 'email',
+    'e-mail address': 'email',
     'phone': 'phone', 'mobile': 'phone', 'tel': 'phone', 'telephone': 'phone',
-    'phone 1': 'phone', 'phone number': 'phone', 'cell': 'phone',
+    'phone number': 'phone', 'cell': 'phone',
     'notes': 'notes', 'note': 'notes',
     'tags': 'tags', 'tag': 'tags',
 }
+
+# 'Email 2', as this app's own export and others name one of several.
+_NUMBERED_RE = re.compile(r'(email|phone) [0-9]+')
 
 TARGETS = ('name', 'type', 'email', 'phone', 'notes', 'tags', 'custom', 'ignore')
 
@@ -42,18 +45,6 @@ def header_signature(headers: list[str]) -> str:
     return hashlib.sha256(norm.encode('utf-8')).hexdigest()
 
 
-def split_multivalue(kind: str, values: list[str]) -> tuple[str | None, list[tuple[str, str]]]:
-    """Given a `kind` label ('Email' / 'Phone') and its values in order, return
-    (primary, extras) where `primary` is the first non-empty value and `extras`
-    is a list of (label, value) pairs numbered from 2 — e.g. ('Email 2', ...).
-    The numbered labels are always valid `field_name`s."""
-    vals = [v.strip() for v in values if v and v.strip()]
-    if not vals:
-        return None, []
-    extras = [(f'{kind} {i}', v) for i, v in enumerate(vals[1:], start=2)]
-    return vals[0], extras
-
-
 def parse_csv(text: str) -> tuple[list[str], list[list[str]]]:
     """Parse CSV text into (headers, data_rows). Rows are returned verbatim
     (possibly ragged); apply_mapping pads/truncates them against the header."""
@@ -65,7 +56,9 @@ def parse_csv(text: str) -> tuple[list[str], list[list[str]]]:
 
 def guess_target(header: str) -> str:
     """Guess a mapping target for one column header (else 'ignore')."""
-    return _ALIASES.get(header.strip().lower(), 'ignore')
+    header = header.strip().lower()
+    numbered = _NUMBERED_RE.fullmatch(header)
+    return numbered[1] if numbered else _ALIASES.get(header, 'ignore')
 
 
 def guess_mapping(headers: list[str]) -> dict[int, str]:
@@ -100,8 +93,9 @@ def apply_mapping(
     where each built entry is (fields, custom_fields) ready for
     models.import_contact, skipped counts rows with no name and no email, and
     bad_types counts the built rows per unknown type that got default_type.
-    Duplicate/extra values fold into numbered custom fields with row-unique
-    labels (never a dup that would trip idx_cf_unique)."""
+    Each email and phone of a row is kept, in column order and with no label. A
+    repeated custom-field label is numbered (never a dup that would trip
+    idx_cf_unique)."""
     n = len(headers)
     # A mapping entry for a column the file does not have is ignored.
     mapping = {i: target for i, target in mapping.items() if i < n}
@@ -133,9 +127,11 @@ def apply_mapping(
                 if val:
                     type_val = val
             elif target == 'email':
-                emails.append(val)
+                if val:
+                    emails.append(val)
             elif target == 'phone':
-                phones.append(val)
+                if val:
+                    phones.append(val)
             elif target == 'notes':
                 if val:
                     notes_parts.append(val)
@@ -145,21 +141,19 @@ def apply_mapping(
                 raw_customs.append((base_labels[i], val))
 
         name = ' '.join(names).strip()
-        email, email_extras = split_multivalue('Email', emails)
-        phone, phone_extras = split_multivalue('Phone', phones)
         # Only a row with neither name nor email is skipped. A row with an email
         # and no name is kept, named by its email: no contact has an empty name
         # (CL-0112, decided by the user 2026-11-05).
         if not name:
-            if not email:
+            if not emails:
                 skipped += 1
                 continue
-            name = email
+            name = emails[0]
 
         used: dict[str, int] = {}
         customs = [
             (unique_label(label, used), val)
-            for label, val in (raw_customs + email_extras + phone_extras)
+            for label, val in raw_customs
         ]
         ctype = type_val.lower() or default_type
         if ctype not in VALID_CONTACT_TYPES:
@@ -168,8 +162,8 @@ def apply_mapping(
         fields = {
             'type': ctype,
             'name': name,
-            'email': email,
-            'phone': phone,
+            'emails': [(val, '') for val in emails],
+            'phones': [(val, '') for val in phones],
             'notes': '\n'.join(notes_parts) if notes_parts else None,
             'tags': ', '.join(tags),
         }

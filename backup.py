@@ -407,6 +407,7 @@ def _bring_up_to_date(db: sqlite3.Connection) -> None:
     migrate(db)
     models.backfill_lookup(db)
     models.backfill_tag_keys(db)
+    models.backfill_extra_keys(db)
 
 
 def _settle_links(backup: sqlite3.Connection, live: sqlite3.Connection) -> None:

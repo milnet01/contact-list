@@ -1,6 +1,6 @@
 """Minimal hand-rolled vCard 3.0/4.0 parser and emitter (CL-0023).
 
-Our contact record is small (one name, one email, one phone, plus custom
+Our contact record is small (one name, some emails and phones, plus custom
 fields), and vCard is a line-based text format, so a dedicated library would be
 more surface area than value. Export writes vCard 3.0; import reads 3.0 and 4.0,
 plus vCard 2.1's quoted-printable values (CL-0075). The birthday, address and
@@ -8,7 +8,8 @@ organization custom fields travel as the standard BDAY, ADR and ORG so other
 apps read them; every other custom field round-trips via
 `X-CL;X-LABEL=<name>:<value>`. Custom-field names are constrained to a
 param-safe character set, so X-LABEL needs no quoting. Tags travel as the
-standard CATEGORIES (CL-0302).
+standard CATEGORIES (CL-0302). The label of an email or phone is a TYPE where
+vCard has one for it, else the X-ABLabel line that Apple and Google write (CL-0299).
 """
 
 from __future__ import annotations
@@ -18,17 +19,30 @@ import quopri
 import re
 from collections.abc import Iterable, Iterator
 
-from importer import split_multivalue
 from models import (
     _BIRTHDAY_RE,
     STANDARD_CUSTOM_FIELDS,
     classify_contact_type,
+    show_label,
+    store_label,
     unix_lines,
     valid_field_name,
 )
 
 # The property each of STANDARD_CUSTOM_FIELDS travels as (CL-0075).
 _STANDARD_FIELDS = dict(zip(STANDARD_CUSTOM_FIELDS, ('BDAY', 'ADR', 'ORG'), strict=True))
+# The TYPE of a label (models.LABELS). A label not here is written as X-ABLabel.
+_LABEL_TYPES = {
+    'home': 'HOME', 'work': 'WORK', 'mobile': 'CELL',
+    'homeFax': 'HOME,FAX', 'workFax': 'WORK,FAX', 'pager': 'PAGER',
+}
+# Read back in this order: a TYPE often names more than one thing.
+_TYPE_LABELS = (
+    ({'home', 'fax'}, 'homeFax'), ({'work', 'fax'}, 'workFax'), ({'pager'}, 'pager'),
+    ({'cell'}, 'mobile'), ({'home'}, 'home'), ({'work'}, 'work'),
+    ({'main'}, 'main'), ({'other'}, 'other'),
+)
+_APPLE_LABEL_RE = re.compile(r'_\$!<(.*)>!\$_')
 _FOLD_OCTETS = 75  # RFC 6350 §3.2
 # BDAY forms read on import: YYYY-MM-DD, YYYYMMDD, --MM-DD, --MMDD.
 _BDAY_IN_RE = re.compile(r'(\d{4})-?(\d{2})-?(\d{2})|--(\d{2})-?(\d{2})')
@@ -128,10 +142,27 @@ def _standard_property(name: str, value: str, contact_type: str | None) -> str |
     return None
 
 
+def _value_lines(contact: dict) -> list[str]:
+    """The EMAIL and TEL lines, main ones first, each with its label (CL-0299)."""
+    lines: list[str] = []
+    groups = 0
+    for prop, values in (('EMAIL', contact['emails']), ('TEL', contact['phones'])):
+        for value, label in values:
+            kind = _LABEL_TYPES.get(label)
+            if kind or not label:
+                lines.append(f'{prop}{f";TYPE={kind}" if kind else ""}:{_escape(value)}')
+                continue
+            groups += 1
+            lines.append(f'item{groups}.{prop}:{_escape(value)}')
+            lines.append(f'item{groups}.X-ABLabel:{_escape(show_label(label))}')
+    return lines
+
+
 def iter_emit(contacts: Iterable[dict]) -> Iterator[str]:
     """Yield one serialised vCard 3.0 per contact, CRLF-terminated, so an export can
     stream card by card (CL-0067). Each contact is a dict with keys type, name,
-    email, phone, notes, custom_fields (list of (name, value)) and tags (list)."""
+    emails and phones (lists of (value, label), main one first), notes,
+    custom_fields (list of (name, value)) and tags (list)."""
     for c in contacts:
         name = c['name']
         lines = ['BEGIN:VCARD', 'VERSION:3.0', f'FN:{_escape(name)}']
@@ -146,10 +177,7 @@ def iter_emit(contacts: Iterable[dict]) -> Iterator[str]:
             if not given:
                 given, family = [family], ''
             lines.append(f'N:{_escape(family)};{_escape(" ".join(given))};;;')
-        if c.get('email'):
-            lines.append(f'EMAIL:{_escape(c["email"])}')
-        if c.get('phone'):
-            lines.append(f'TEL:{_escape(c["phone"])}')
+        lines += _value_lines(c)
         if c.get('notes'):
             lines.append(f'NOTE:{_escape(c["notes"])}')
         for fn, fv in c.get('custom_fields', []):
@@ -181,8 +209,9 @@ def _finalize(card: dict) -> dict | None:
     contact_type = 'company' if card['kind'] == 'org' else classify_contact_type(
         card['org'], has_personal_name)
 
-    email, email_extras = split_multivalue('Email', card['emails'])
-    phone, phone_extras = split_multivalue('Phone', card['phones'])
+    def labelled(values: list[tuple[str, str, str]]) -> list[tuple[str, str]]:
+        return [(value.strip(), card['labels'].get(group) or label)
+                for value, label, group in values if value.strip()]
 
     standard: list[tuple[str, str]] = []
     if card['bday'] is not None:
@@ -197,15 +226,14 @@ def _finalize(card: dict) -> dict | None:
     # idx_cf_unique compares them, so the pair cannot collide on insert.
     taken = {n.lower() for n, _ in standard}
     private = [(n, v) for n, v in card['custom'] if n.lower() not in taken]
-    custom = standard + private + email_extras + phone_extras
 
     return {
         'type': contact_type,
         'name': name,
-        'email': email,
-        'phone': phone,
+        'emails': labelled(card['emails']),
+        'phones': labelled(card['phones']),
         'notes': card['notes'],
-        'custom_fields': custom,
+        'custom_fields': standard + private,
         'tags': card['tags'],
     }
 
@@ -285,6 +313,23 @@ def _label(params: list[str], default: str) -> str:
     return label if label and valid_field_name(label) else default
 
 
+def _type_label(params: list[str]) -> str:
+    """The label a TYPE stands for, or '' when it says nothing the app shows, such as
+    VOICE. A card may repeat TYPE, or list several in one; 2.1 writes them bare."""
+    types: set[str] = set()
+    for param in params:
+        key, equals, value = param.partition('=')
+        if not equals or key.upper() == 'TYPE':
+            types.update((value if equals else key).strip('"').lower().split(','))
+    return next((label for wanted, label in _TYPE_LABELS if wanted <= types), '')
+
+
+def _custom_label(text: str) -> str:
+    """The label an X-ABLabel line gives. Apple wraps its own words: _$!<Mobile>!$_"""
+    wrapped = _APPLE_LABEL_RE.fullmatch(text.strip())
+    return store_label(wrapped[1] if wrapped else text)
+
+
 # A property's name and parameters are looked for in this much of a line.
 _MAX_HEAD = 2000
 
@@ -355,7 +400,8 @@ def parse(text: str) -> list[dict]:
       bday          (label, unescaped value); _finalize normalises the value.
       adr           (label, RAW value); _finalize splits and unescapes it.
       emails,
-      phones        unescaped values in file order.
+      phones        (unescaped value, its TYPE's label, its group) in file order.
+      labels        X-ABLabel text by group; it wins over the TYPE.
       custom        (label, unescaped value) per X-CL line or phone extension.
       tags          unescaped CATEGORIES values, of every such line.
     A single-valued property keeps its first occurrence for ORG, BDAY and ADR
@@ -374,7 +420,7 @@ def parse(text: str) -> list[dict]:
                 'fn': None, 'n_raw': None, 'n_given': '', 'n_family': '',
                 'org': None, 'org_label': None, 'kind': None, 'notes': None,
                 'bday': None, 'adr': None,
-                'emails': [], 'phones': [], 'custom': [], 'tags': [],
+                'emails': [], 'phones': [], 'labels': {}, 'custom': [], 'tags': [],
             }
             continue
         if upper.startswith('END:VCARD'):
@@ -395,7 +441,7 @@ def parse(text: str) -> list[dict]:
         # "ITEM1.EMAIL" matched no branch below and the property was dropped
         # silently -- losing exactly the emails and phones that carried a
         # custom label from a real phone or Google export.
-        prop = segments[0].rsplit('.', 1)[-1].upper()
+        group, _, prop = segments[0].upper().rpartition('.')
         params = segments[1:]
         if _is_quoted_printable(params):
             value = _decode_quoted_printable(value, params)
@@ -420,12 +466,14 @@ def parse(text: str) -> list[dict]:
         elif prop == 'KIND':
             card['kind'] = _unescape(value).strip().lower()
         elif prop == 'EMAIL':
-            card['emails'].append(_unescape(value))
+            card['emails'].append((_unescape(value), _type_label(params), group))
         elif prop == 'TEL':
             number, extension = _split_tel_uri(_unescape(value))
-            card['phones'].append(number)
+            card['phones'].append((number, _type_label(params), group))
             if extension:
                 card['custom'].append(('Phone extension', extension))
+        elif prop == 'X-ABLABEL' and group:
+            card['labels'][group] = _custom_label(_unescape(value))
         elif prop == 'NOTE':
             card['notes'] = _unescape(value)
         elif prop == 'CATEGORIES':

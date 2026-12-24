@@ -104,7 +104,7 @@ class TestNotesLineBreaks:
         sent = self.NOTE.replace('\n', '\r\n')
         assert len(self.NOTE) < models.MAX_NOTES_LEN < len(sent)
         with app.app_context():
-            fields, errors = validate_core_fields('individual', 'Ann', None, None, sent)
+            fields, errors = validate_core_fields('individual', 'Ann', [], [], sent)
         assert errors == []
         assert fields['notes'] == self.NOTE
 
@@ -183,7 +183,7 @@ class TestMergeLongValues:
         with app.app_context():
             assert models.get_contact(get_db(), a)['phone'] == phone
 
-    def test_a_long_email_not_chosen_is_kept_as_a_field(self, app, client):
+    def test_a_long_email_not_chosen_is_kept_as_an_extra(self, app, client):
         email = 'x' * models.MAX_CF_VALUE_LEN + '@x.com'
         a, b = self._pair(app)
         with app.app_context():
@@ -191,7 +191,9 @@ class TestMergeLongValues:
             with db:
                 db.execute('UPDATE contacts SET email = ? WHERE id = ?', [email, b])
         self._merge(client, a, b, field_email='a@x.com')
-        assert _values(app, a) == {'Email 2': email}
+        with app.app_context():
+            assert models.contact_values(get_db(), a, 'email') == [('a@x.com', ''), (email, '')]
+        assert _values(app, a) == {}
 
 
 class TestMergeKeepsEverythingItPromises:
@@ -201,7 +203,7 @@ class TestMergeKeepsEverythingItPromises:
         with app.app_context():
             db = get_db()
             return tuple(models.create_contact(
-                db, 'individual', 'Ann', phone='+27 82 000 0001',
+                db, 'individual', 'Ann', phones=[('+27 82 000 0001', '')],
                 custom_fields=[('Phone 2', phone), ('Nick', phone)])
                 for phone in (first, second))
 
@@ -309,7 +311,7 @@ def test_a_refused_form_asks_for_the_photo_again(app, client):
 
 def test_an_email_link_is_encoded(app, client):
     """CL-0341: "?" in an address used to start the message's own settings."""
-    cid = _contact(app, email='a?b&c@example.com')
+    cid = _contact(app, emails=[('a?b&c@example.com', '')])
     assert 'href="mailto:a%3Fb%26c@example.com"' in client.get(
         f'/contacts/{cid}').get_data(as_text=True)
 

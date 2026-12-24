@@ -342,7 +342,9 @@ def test_older_backup_is_migrated(app, db, folder, tmp_path):
     for file in sorted((ROOT / 'migrations').iterdir())[:10]:
         old.executescript(file.read_text())
         old.execute('INSERT INTO schema_version (filename) VALUES (?)', [file.name])
-    old.execute("INSERT INTO contacts (type, name) VALUES ('individual', 'Older')")
+    old.execute("INSERT INTO contacts (type, name, phone) VALUES ('individual', 'Older', '1')")
+    old.execute("INSERT INTO custom_fields (contact_id, field_name, field_value) "
+                "VALUES (1, 'Phone 2', '+27 11 555 0001')")
     old.commit()
     old.close()
     _repack(os.path.join(folder, name), lambda e: e.update({'contacts.db': path.read_bytes()}))
@@ -351,6 +353,7 @@ def test_older_backup_is_migrated(app, db, folder, tmp_path):
     applied = {r['filename'] for r in db.execute('SELECT filename FROM schema_version')}
     assert applied == {f.name for f in (ROOT / 'migrations').iterdir()}
     assert models.list_contacts(db, search='older')[1] == 1
+    assert models.get_extras(db, 1)[0]['match_key'] == '+27115550001'
 
 
 # --- Killed and failed restores ------------------------------------------------
@@ -469,7 +472,7 @@ class _Gone(Exception):
 
 def test_sync_after_restore_deletes_nothing(app, db, monkeypatch):
     """INV-11."""
-    cid = _contact(app, db, 'Ann', email='ann@x.com')
+    cid = _contact(app, db, 'Ann', emails=[('ann@x.com', '')])
     ben = _contact(app, db, 'Ben')
     _link(db, cid, 'people/ann')
     _link(db, ben, 'people/ben')
@@ -503,7 +506,7 @@ def test_sync_after_restore_deletes_nothing(app, db, monkeypatch):
 @pytest.mark.parametrize('case', ['still here', 'deleted here', 'reconnected', 'renamed'])
 def test_sync_after_restore_makes_no_duplicates(app, db, monkeypatch, case):
     """INV-12."""
-    cid = _contact(app, db, 'Ann Lee', email='ann@x.com')
+    cid = _contact(app, db, 'Ann Lee', emails=[('ann@x.com', '')])
     _set_prev_sync(db, LONG_AGO)
     if case == 'renamed':
         _link(db, cid, 'people/old')
@@ -514,7 +517,7 @@ def test_sync_after_restore_makes_no_duplicates(app, db, monkeypatch, case):
             'names': [{'unstructuredName': 'Ann Lee', 'displayName': 'Ann Lee'}],
             'emailAddresses': [{'value': 'ann@x.com'}]}
     if case == 'still here':
-        models.update_contact(db, cid, 'individual', 'Ann Lee', 'new@x.com')
+        models.update_contact(db, cid, 'individual', 'Ann Lee', [('new@x.com', '')])
         copy['emailAddresses'] = [{'value': 'new@x.com'}]
     elif case in ('deleted here', 'reconnected'):
         models.delete_contact(db, cid)

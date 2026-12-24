@@ -166,7 +166,7 @@ class TestImportApply:
 
     def test_additive_update_reported(self, client, app):
         with app.app_context():
-            models.create_contact(get_db(), 'individual', 'Alice', 'a@x.com')
+            models.create_contact(get_db(), 'individual', 'Alice', [('a@x.com', '')])
         token = _csrf(client)
         resp = client.post('/contacts/import/apply', data={
             '_csrf_token': token,
@@ -223,7 +223,7 @@ class TestImportFixes:
                 get_db(), 'individual', 'Alice',
                 custom_fields=[(f'F{i}', 'v') for i in range(models.MAX_CUSTOM_FIELDS)])
         resp = self._apply(client, 'Name,Extra\nAlice,e\n', 'name', 'custom')
-        assert b'1 custom field(s) past the limit' in resp.data
+        assert b'1 value(s) past the limit' in resp.data
         with app.app_context():
             assert len(models.get_custom_fields(get_db(), cid)) == models.MAX_CUSTOM_FIELDS
 
@@ -233,15 +233,14 @@ class TestImportFixes:
             client, 'Name,Email,Email,Phone\nAlice,a@b.com; c@d.com,e@f.com,call me\n',
             'name', 'email', 'email', 'phone')
         page = resp.get_data(as_text=True)
-        assert 'Email 3' in page and 'Phone 2' in page
+        assert 'Email 2' in page and 'Phone 2' in page
         with app.app_context():
             db = get_db()
             contact = models.list_contacts(db)[0][0]
             fields = {r['field_name']: r['field_value']
                       for r in models.get_custom_fields(db, contact['id'])}
-        assert contact['email'] is None and contact['phone'] is None
-        assert fields == {'Email 2': 'e@f.com', 'Email 3': 'a@b.com; c@d.com',
-                          'Phone 2': 'call me'}
+        assert contact['email'] == 'e@f.com' and contact['phone'] is None
+        assert fields == {'Email 2': 'a@b.com; c@d.com', 'Phone 2': 'call me'}
         names = sorted(fields)
         saved = client.post(f'/contacts/{contact["id"]}', data={
             '_csrf_token': _csrf(client), 'type': 'individual', 'name': 'Alice',
@@ -404,7 +403,9 @@ class TestVcardImportExport:
 
         with app.app_context():
             for name, email, phone in people:
-                models.create_contact(get_db(), 'individual', name, email, phone)
+                models.create_contact(get_db(), 'individual', name,
+                                      [(email, '')] if email else [],
+                                      [(phone, '')] if phone else [])
         before = held()
         vcf = client.get('/contacts/export/vcard').get_data()
         for keep in (False, True):      # into an empty book, then onto the same people
@@ -469,7 +470,7 @@ class TestVcardImportExport:
 
     def test_export_vcard(self, client, app):
         with app.app_context():
-            models.create_contact(get_db(), 'individual', 'Alice', 'a@x.com',
+            models.create_contact(get_db(), 'individual', 'Alice', [('a@x.com', '')],
                                   custom_fields=[('Nickname', 'Al')])
         resp = client.get('/contacts/export/vcard')
         assert resp.status_code == 200
@@ -504,8 +505,8 @@ class TestMerge:
     def _two_dupes(self, app):
         with app.app_context():
             db = get_db()
-            a = models.create_contact(db, 'individual', 'Ann', 'ann@x.com')
-            b = models.create_contact(db, 'individual', 'Ann', None, '555-1')
+            a = models.create_contact(db, 'individual', 'Ann', [('ann@x.com', '')])
+            b = models.create_contact(db, 'individual', 'Ann', [], [('555-1', '')])
             return a, b
 
     def test_merge_button_on_contacts_list(self, client, app):
@@ -606,11 +607,11 @@ class TestMerge:
             assert models.get_contact(db, a)['phone'] == '555-1'
             assert models.get_contact(db, b) is None
 
-    def test_apply_preserves_non_chosen_phone_as_custom_field(self, client, app):
+    def test_apply_preserves_non_chosen_phone_as_an_extra(self, client, app):
         with app.app_context():
             db = get_db()
-            a = models.create_contact(db, 'individual', 'Zed', None, '111')
-            b = models.create_contact(db, 'individual', 'Zed', None, '222')
+            a = models.create_contact(db, 'individual', 'Zed', [], [('111', '')])
+            b = models.create_contact(db, 'individual', 'Zed', [], [('222', '')])
         token = _csrf(client)
         client.post('/contacts/merge/apply', data={
             '_csrf_token': token, 'survivor_id': str(a), 'loser_id': [str(b)],
@@ -619,9 +620,9 @@ class TestMerge:
         }, follow_redirects=True)
         with app.app_context():
             db = get_db()
-            assert models.get_contact(db, a)['phone'] == '222'   # chosen primary
-            values = {c['field_value'] for c in models.get_custom_fields(db, a)}
-            assert '111' in values   # the non-chosen phone is preserved, not lost
+            # The chosen phone is the main one, and the other is kept.
+            assert models.contact_values(db, a, 'phone') == [('222', ''), ('111', '')]
+            assert models.get_custom_fields(db, a) == []
 
     def test_apply_rejects_what_the_contact_form_rejects(self, client, app):
         # CL-0079: merge had its own copy of the field checks and never got
@@ -642,8 +643,8 @@ class TestMerge:
             db = get_db()
             import settings
             assert settings.update_settings(db, {'phone_region': 'AU'}) == []
-            a = models.create_contact(db, 'individual', 'Pat', None, '0412345678')
-            b = models.create_contact(db, 'individual', 'Pat', None, '0412345678')
+            a = models.create_contact(db, 'individual', 'Pat', [], [('0412345678', '')])
+            b = models.create_contact(db, 'individual', 'Pat', [], [('0412345678', '')])
         token = _csrf(client)
         client.post('/contacts/merge/apply', data={
             '_csrf_token': token, 'survivor_id': str(a), 'loser_id': [str(b)],
@@ -654,7 +655,7 @@ class TestMerge:
             db = get_db()
             assert models.get_contact(db, a)['phone'] == '+61 412 345 678'
             # The raw copy on the loser is the same number, not an extra one.
-            assert models.get_custom_fields(db, a) == []
+            assert models.get_extras(db, a) == []
 
     def test_apply_missing_csrf_rejected(self, client, app):
         a, b = self._two_dupes(app)
@@ -714,13 +715,14 @@ class TestMergeCustomFieldCap:
             assert models.get_contact(db, b) is not None   # nothing merged
             assert len(models.get_custom_fields(db, a)) < n
 
-    def test_apply_explains_when_kept_emails_push_it_over(self, client, app):
+    def test_apply_explains_when_kept_numbered_fields_push_it_over(self, client, app):
         cap = models.MAX_CUSTOM_FIELDS
         with app.app_context():
             db = get_db()
-            a = models.create_contact(db, 'individual', 'Ann', 'a@x.com',
+            a = models.create_contact(db, 'individual', 'Ann', [('a@x.com', '')],
                                       custom_fields=[(f'F{i}', 'v') for i in range(cap)])
-            b = models.create_contact(db, 'individual', 'Ann', 'b@x.com')
+            b = models.create_contact(db, 'individual', 'Ann',
+                                      custom_fields=[('Email 2', 'ask Bob')])
         data = {
             '_csrf_token': _csrf(client), 'survivor_id': str(a),
             'loser_id': [str(b)], 'field_type': 'individual',
@@ -731,9 +733,9 @@ class TestMergeCustomFieldCap:
             data[f'cf_value_{i}'] = 'v'
         resp = client.post('/contacts/merge/apply', data=data,
                            follow_redirects=True)
-        # b@x.com would become "Email 2", the 51st field.
+        # "Email 2" would be the 51st field.
         assert f'{cap + 1} custom fields'.encode() in resp.data
-        assert b'extra emails and phones' in resp.data
+        assert b'numbered emails and phones' in resp.data
         with app.app_context():
             assert models.get_contact(get_db(), b) is not None   # nothing merged
 
@@ -826,8 +828,8 @@ class TestAccessibleNames:
     def test_merge_page_names_its_groups_and_tags(self, client, app):
         with app.app_context():
             db = get_db()
-            a = models.create_contact(db, 'individual', 'Ann', 'ann@x.com')
-            b = models.create_contact(db, 'company', 'Ann', 'ann@y.com')
+            a = models.create_contact(db, 'individual', 'Ann', [('ann@x.com', '')])
+            b = models.create_contact(db, 'company', 'Ann', [('ann@y.com', '')])
         token = _csrf(client)
         html = client.post('/contacts/merge', data={
             '_csrf_token': token, 'selected': [str(a), str(b)],
@@ -849,8 +851,8 @@ class TestAccessibleNames:
     def test_selection_count_has_a_live_region(self, client, app, url):
         with app.app_context():
             db = get_db()
-            models.create_contact(db, 'individual', 'Ann', 'ann@x.com')
-            models.create_contact(db, 'individual', 'Ann', 'ann@x.com')
+            models.create_contact(db, 'individual', 'Ann', [('ann@x.com', '')])
+            models.create_contact(db, 'individual', 'Ann', [('ann@x.com', '')])
         html = client.get(url).get_data(as_text=True)
         # Outside the bulk bar, which is hidden until the first selection: a
         # live region must exist before it changes to be announced.
@@ -914,8 +916,8 @@ class TestExportFilters:
             db = get_db()
             return {
                 'Alice': models.create_contact(
-                    db, 'individual', 'Alice', phone='+27 82 123 4567', tags=['work', 'gym'],
-                    custom_fields=[('Nickname', 'Al')]),
+                    db, 'individual', 'Alice', phones=[('+27 82 123 4567', '')],
+                    tags=['work', 'gym'], custom_fields=[('Nickname', 'Al')]),
                 'Bob': models.create_contact(db, 'individual', 'Bob', tags=['work']),
                 'Acme': models.create_contact(db, 'company', 'Acme'),
             }

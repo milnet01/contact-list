@@ -47,16 +47,6 @@ class TestHeaderSignature:
                importer.header_signature(['Email', 'Name'])
 
 
-class TestSplitMultivalue:
-    def test_primary_and_numbered_extras(self):
-        primary, extras = importer.split_multivalue('Email', ['a@x', 'b@x', 'c@x'])
-        assert primary == 'a@x'
-        assert extras == [('Email 2', 'b@x'), ('Email 3', 'c@x')]
-
-    def test_all_empty(self):
-        assert importer.split_multivalue('Phone', ['', '  ']) == (None, [])
-
-
 class TestParseCsv:
     def test_header_and_rows(self):
         headers, rows = importer.parse_csv('Name,Email\nAlice,a@x.com\nBob,b@x.com\n')
@@ -78,6 +68,11 @@ class TestGuessMapping:
         assert m[3] == 'notes'
         assert m[4] == 'ignore'
 
+    def test_a_numbered_email_or_phone(self):
+        headers = ['Email 1', 'email 2', 'PHONE 12', 'Phone extension', 'Phone 2 label']
+        assert [importer.guess_target(h) for h in headers] == [
+            'email', 'email', 'phone', 'ignore', 'ignore']
+
 
 class TestApplyMapping:
     def _apply(self, headers, rows, mapping, default_type='individual'):
@@ -90,7 +85,7 @@ class TestApplyMapping:
         assert skipped == 0
         fields, _cfs = built[0]
         assert fields['name'] == 'Alice'
-        assert fields['email'] == 'a@x.com'
+        assert fields['emails'] == [('a@x.com', '')]
         assert fields['type'] == 'individual'
 
     def test_two_name_columns_join(self):
@@ -99,13 +94,13 @@ class TestApplyMapping:
         )
         assert built[0][0]['name'] == 'Alice Smith'
 
-    def test_extra_email_column_becomes_custom_field(self):
+    def test_a_second_email_column_gives_an_extra(self):
         built, *_ = self._apply(
             ['Email', 'Email2'], [['a@x.com', 'b@x.com']], {0: 'email', 1: 'email'}
         )
         fields, cfs = built[0]
-        assert fields['email'] == 'a@x.com'
-        assert ('Email 2', 'b@x.com') in cfs
+        assert fields['emails'] == [('a@x.com', ''), ('b@x.com', '')]
+        assert cfs == []
 
     def test_row_with_only_a_custom_value_is_skipped(self):
         built, skipped, _bad = self._apply(['Nickname'], [['hi']], {0: 'custom'})
@@ -149,7 +144,7 @@ class TestApplyMapping:
         )
         assert skipped == 0
         assert built[0][0]['name'] == 'Alice'
-        assert built[0][0]['email'] is None
+        assert built[0][0]['emails'] == []
 
     def test_blank_row_skipped(self):
         built, skipped, _bad = self._apply(
@@ -167,7 +162,7 @@ class TestApplyMapping:
         )
         assert skipped == 0
         assert built[0][0]['name'] == 'sam@x.com'
-        assert built[0][0]['email'] == 'sam@x.com'
+        assert built[0][0]['emails'] == [('sam@x.com', '')]
 
     def test_ragged_row_padded(self):
         built, *_ = self._apply(
@@ -175,4 +170,4 @@ class TestApplyMapping:
         )
         fields = built[0][0]
         assert fields['name'] == 'Bob'
-        assert fields['email'] is None
+        assert fields['emails'] == []

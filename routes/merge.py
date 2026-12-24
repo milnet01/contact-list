@@ -24,38 +24,39 @@ from db import get_db
 from models import (
     MAX_CUSTOM_FIELDS,
     MAX_TAGS,
+    LabelledValues,
     _normalize_tags,
+    contact_values,
     contact_version,
     get_contact,
     get_contact_tags,
     get_custom_fields,
+    held_fields,
     merge_contacts,
     unix_lines,
 )
 from routes.contacts import _safe_ref, bp, selected_ids, validate_core_fields
 
 
-def _preserve_extra(
-    involved: list, key: str, kind: str, chosen: str | None,
-    customs: list[tuple[str, str]], used: set[str], numbered: list[tuple[str, str]],
+def _preserve_numbered(
+    kind: str, values: LabelledValues, customs: list[tuple[str, str]], used: set[str],
+    fields: list[tuple[str, str]],
 ) -> None:
-    """Keep every distinct ``key`` value of the merged contacts that was not
-    chosen, as a numbered custom field ('Email 2', ...), so a merge never drops
-    a unique email or phone (the import's "extras become custom fields" rule).
-    That includes the numbered fields they already have: ``numbered`` holds every
-    custom field of the merged contacts, and two "Phone 2" share a name (CL-0336).
+    """Keep every distinct value the merged contacts hold in a custom field named
+    `kind` and a number ('Phone 2'), so a merge never drops one: two "Phone 2" share
+    a name (CL-0336). Such a field is an email or phone that could not be stored as
+    one. `fields` holds every custom field of the merged contacts, and `values` the
+    emails or phones the merged contact will have, which need no copy.
 
-    Appends to ``customs`` and adds each new label to ``used`` (lower-case names
-    already taken). Run it before merge_contacts deletes the losers, while
-    ``involved`` still holds their values.
+    Appends to `customs` and adds each new label to `used` (lower-case names
+    already taken).
     """
     is_numbered = re.compile(rf'{kind} \d+', re.IGNORECASE).fullmatch
-    kept = {chosen.strip().lower()} if chosen else set()
+    kept = {value.lower() for value, _ in values}
     kept |= {value.lower() for label, value in customs if is_numbered(label)}
-    for value in [*(c[key] for c in involved),
-                  *(value for label, value in numbered if is_numbered(label))]:
-        value = unix_lines(value or '').strip()
-        if not value or value.lower() in kept:
+    for label, value in fields:
+        value = unix_lines(value).strip()
+        if not is_numbered(label) or not value or value.lower() in kept:
             continue
         kept.add(value.lower())
         n = 2
@@ -67,10 +68,10 @@ def _preserve_extra(
         customs.append((label, value))
 
 
-def _too_many_fields(count: int, extras: bool = False) -> str:
+def _too_many_fields(count: int, numbered: bool = False) -> str:
     """The message refusing a merge whose contact would pass MAX_CUSTOM_FIELDS.
     A merge is refused rather than trimmed, so no field is lost (CL-0118)."""
-    why = ', counting the extra emails and phones kept as fields,' if extras else ''
+    why = ', counting the numbered emails and phones among them,' if numbered else ''
     return (
         f'These contacts would have {count} custom fields{why} and a contact '
         f'can hold at most {MAX_CUSTOM_FIELDS}. Remove some fields from one of '
@@ -159,21 +160,18 @@ def merge_apply() -> ResponseReturnValue:
         flash('One of these contacts changed while the merge page was open, in a sync '
               'or another tab. Nothing was merged. Please choose them again.', 'error')
         return redirect(back)
-    # Read before merge_contacts deletes the losers: their values may be kept.
-    involved = [c for c in (get_contact(db, i) for i in ids) if c]
-
     # An unknown type falls back to individual rather than failing the merge:
     # the field is a <select>, so only a tampered request sends anything else.
     ctype = request.form.get('field_type')
-    raw_email = (request.form.get('field_email') or '').strip() or None
-    raw_phone = (request.form.get('field_phone') or '').strip() or None
+    chosen = {kind: (request.form.get(f'field_{kind}') or '').strip()
+              for kind in ('email', 'phone')}
     fields, errors = validate_core_fields(
         ctype if ctype in VALID_CONTACT_TYPES else 'individual',
         (request.form.get('field_name') or '').strip(),
-        raw_email,
-        raw_phone,
+        [(chosen['email'], '')] if chosen['email'] else [],
+        [(chosen['phone'], '')] if chosen['phone'] else [],
         (request.form.get('field_notes') or '').strip() or None,
-        involved,
+        held_fields(db, ids),
     )
     if errors:
         for error in errors:
@@ -203,14 +201,18 @@ def merge_apply() -> ResponseReturnValue:
 
     used = {n.lower() for n, _ in customs}
 
-    # Compare against the values as submitted: the chosen phone is now in
-    # international form, and the other contacts still hold the raw one.
-    numbered = [(cf['field_name'], cf['field_value'])
-                for c in involved for cf in get_custom_fields(db, c['id'])]
-    _preserve_extra(involved, 'email', 'Email', raw_email, customs, used, numbered)
-    _preserve_extra(involved, 'phone', 'Phone', raw_phone, customs, used, numbered)
+    # Read before merge_contacts deletes the losers. Every email and phone of any of
+    # them follows the chosen one, which takes its label from its own copy among them:
+    # the model drops the repeats (split_main).
+    held_customs = [(cf['field_name'], cf['field_value'])
+                    for i in ids for cf in get_custom_fields(db, i)]
+    for kind in ('email', 'phone'):
+        values = fields[f'{kind}s']
+        for i in ids:
+            values += contact_values(db, i, kind)
+        _preserve_numbered(kind.capitalize(), values, customs, used, held_customs)
     if len(customs) > MAX_CUSTOM_FIELDS:
-        flash(_too_many_fields(len(customs), extras=True), 'error')
+        flash(_too_many_fields(len(customs), numbered=True), 'error')
         return redirect(back)
 
     tags = _normalize_tags(request.form.get('tags', ''))

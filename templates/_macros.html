@@ -109,8 +109,8 @@
             <td data-label="" class="td-check"><input type="checkbox" name="selected" value="{{ c.id }}" data-email="{{ c.email or '' }}" class="row-select" aria-label="Select {{ c.name }}"></td>
             <td data-label="Name">{{ name_cell(c, url_for('contacts.detail', contact_id=c.id, ref=url_for('contacts.duplicates'))) }}</td>
             <td data-label="Type"><span class="badge badge-{{ c.type }}">{{ c.type }}</span></td>
-            <td data-label="Email">{% if matched_on == 'email' %}<strong>{{ c.email }}</strong>{% else %}{{ c.email or '' }}{% endif %}</td>
-            <td data-label="Phone">{% if matched_on == 'phone' %}<strong>{{ c.phone }}</strong>{% else %}{{ c.phone or '' }}{% endif %}</td>
+            <td data-label="Email">{% if matched_on == 'email' %}<strong>{{ c.matched }}</strong>{% else %}{{ c.email or '' }}{% endif %}</td>
+            <td data-label="Phone">{% if matched_on == 'phone' %}<strong>{{ c.matched }}</strong>{% else %}{{ c.phone or '' }}{% endif %}</td>
         </tr>
         {% endfor %}
     </tbody>

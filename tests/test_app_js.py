@@ -212,7 +212,7 @@ class TestDuplicatesSelection:
 
     @pytest.fixture()
     def twins(self, app) -> list[int]:
-        return [_contact(app, 'Ann', phone='+27 82 555 0101') for _ in range(2)]
+        return [_contact(app, 'Ann', phones=[('+27 82 555 0101', '')]) for _ in range(2)]
 
     def test_unticking_one_box_unticks_its_twin(self, run_js, twins):
         got = run_js('/contacts/duplicates', '''
@@ -334,9 +334,9 @@ class TestCopyEmails:
     '''
 
     def test_copies_one_list_and_says_how_many_had_none(self, run_js, app):
-        _contact(app, 'Ann', email='ann@example.com')
-        _contact(app, 'Ben', email='ben@example.com')
-        _contact(app, 'Bea', email='BEN@example.com')     # shares Ben's address
+        _contact(app, 'Ann', emails=[('ann@example.com', '')])
+        _contact(app, 'Ben', emails=[('ben@example.com', '')])
+        _contact(app, 'Bea', emails=[('BEN@example.com', '')])     # shares Ben's address
         _contact(app, 'Cal')
         got = run_js('/contacts', f'''
             tick($('#select-all'), true);
@@ -356,7 +356,7 @@ class TestCopyEmails:
         assert got == [[], 'No email addresses to copy.']
 
     def test_a_refused_copy_says_so(self, run_js, app):
-        _contact(app, 'Ann', email='ann@example.com')
+        _contact(app, 'Ann', emails=[('ann@example.com', '')])
         got = run_js('/contacts', f'''
             tick($('#select-all'), true);
             {self.COPY}
@@ -365,7 +365,7 @@ class TestCopyEmails:
 
     def test_a_contact_ticked_twice_on_duplicates_is_copied_once(self, run_js, app):
         for _ in range(2):
-            _contact(app, 'Ann', email='ann@example.com')
+            _contact(app, 'Ann', emails=[('ann@example.com', '')])
         got = run_js('/contacts/duplicates', f'''
             tick($('.group-select'), true);
             {self.COPY}
@@ -421,7 +421,7 @@ class TestSelectAndSortWithoutTheTable:
         return 1200
 
     def test_contacts(self, run_js, app, width):
-        _contact(app, 'Ann', email='a@example.com')
+        _contact(app, 'Ann', emails=[('a@example.com', '')])
         got = run_js('/contacts', _HEADINGS, width=width)
         assert got == {'boxes': [True], 'words': [True], 'sorts': [True, True],
                        'plain': [False] * 3}
@@ -477,7 +477,7 @@ class TestCardLayout:
         _use_card_view(app)
         for name in ('Ann', 'Ben'):
             for i in range(4):
-                _contact(app, name, email=f'{name}{i}@example.com' if i % 2 else None)
+                _contact(app, name, emails=[(f'{name}{i}@example.com', '')] if i % 2 else [])
         got = run_js(path, self.CHECK, first=self.WATCH)
         assert got['measured'] >= 8
         assert got['late'] == 0
@@ -632,6 +632,31 @@ class TestKeyboard:
             second.click();
             out.push(document.activeElement.id);
             return out;''') == [True, 'add-field']
+
+    def test_adding_and_removing_a_phone(self, run_js, app):
+        """CL-0299: a new row gets a number no other row has, so none is lost."""
+        cid = _contact(app, 'Ann', phones=[('1', ''), ('2', 'work'), ('3', '')])
+        got = run_js(f'/contacts/{cid}/edit', '''
+            var box = $('[name=phone_count]').closest('.extra-values');
+            var names = function () {
+                return Array.from(box.querySelectorAll('.extra-rows input'))
+                    .map(function (i) { return i.name; });
+            };
+            var out = [];
+            var first = box.querySelectorAll('.remove-value')[1];
+            box.querySelector('.remove-value').click();
+            out.push(document.activeElement === first);
+            box.querySelector('.add-value').click();
+            out.push(document.activeElement.name, names(), $('[name=phone_count]').value,
+                     $('[name=email_count]').value);
+            document.querySelectorAll('.extra-rows .remove-value').forEach(function (b) {
+                b.click();
+            });
+            out.push(document.activeElement === box.querySelector('.add-value'));
+            return out;''')
+        assert got == [True, 'phone_value_2',
+                       ['phone_value_1', 'phone_label_1', 'phone_value_2', 'phone_label_2'],
+                       '3', '0', True]
 
     def test_only_the_handle_drags_a_field(self, run_js, app):
         cid = _contact(app, 'Ann', custom_fields=[('a', '1')])

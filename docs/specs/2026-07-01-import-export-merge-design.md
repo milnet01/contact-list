@@ -85,8 +85,8 @@ Each `map_<i>` select is pre-selected by, in order:
    (§2.4).
 2. **Name guess** — case-insensitive match of the header against an alias table
    (`name`→Name; `first name`/`last name`→Name, §2.3; `type`/`category`→Type;
-   `email`/`e-mail`/`email address`→Email; `phone`/`mobile`/`tel`/`phone 1`→
-   Phone; `notes`/`note`→Notes; `tags`/`tag`→Tags). Unmatched headers default to Ignore.
+   `email`/`e-mail`/`email address`→Email; `phone`/`mobile`/`tel`→Phone;
+   `email <n>` and `phone <n>`→the same (CL-0299); `notes`/`note`→Notes; `tags`/`tag`→Tags). Unmatched headers default to Ignore.
 3. **Ignore**.
 
 Only the pre-selection is automatic; the user reviews and can change every
@@ -97,14 +97,12 @@ select before importing.
 - **Name.** One column → Name uses its value. Two+ columns → Name (e.g.
   `First Name` + `Last Name`) join their non-empty values with a single space in
   source-column order.
-- **Extra Email / Phone.** The contact holds one email and one phone. If more
-  than one column maps to Email (or Phone), the **first non-empty** value (in
-  source-column order) becomes the contact's email/phone; each **additional**
-  non-empty value is stored as a custom field labelled `Email 2`, `Email 3`, …
-  (`Phone 2`, …).
+- **Extra Email / Phone.** More than one column may map to Email (or Phone). The
+  **first non-empty** value (in source-column order) becomes the contact's main
+  email/phone; each **additional** one is an extra email or phone with no label,
+  not a custom field (CL-0299).
 - **Custom-field labels are sanitised.** Any label from a source header (a
-  column mapped to `Custom field`) or generated for an extra value is passed
-  through a sanitiser: chars outside `[a-zA-Z0-9_ ]` → space, runs of spaces
+  column mapped to `Custom field`) is passed through a sanitiser: chars outside `[a-zA-Z0-9_ ]` → space, runs of spaces
   collapsed, trimmed, truncated to 64. Empty result → `Field <n>`. The sanitised
   label MUST pass `models.valid_field_name` (a whole-string match of
   `[a-zA-Z0-9_ ]{1,64}`) before use — nothing that fails it
@@ -138,8 +136,8 @@ For each parsed row, resolve a **match** against the contacts that were there
 before this import. Two rows of one file are two people, even when they share an
 email or a name (CL-0330).
 
-1. If the row has a non-empty mapped email: a contact with that email, compared
-   case-insensitively.
+1. If the row has a non-empty mapped email: a contact with that email as its main
+   or an extra one, compared case-insensitively. Only the row's main email is looked for.
 2. Only when the row has no email (none mapped, blank, or moved by the check
    below), on the mapped name — a row whose email matches nobody is a new
    contact, even when its name is taken (CL-0145):
@@ -151,17 +149,18 @@ Of several matches, one with the row's name wins, then one with its phone, then
 the lowest id.
 
 - **No match** → create a new contact.
-- **Match** → **additive update only**: set phone or notes on the existing
-  contact **only if that field is currently NULL/empty**; never overwrite a
-  non-empty value. Add a custom field **only if the existing
+- **Match** → **additive update only**: add each email and phone the contact lacks
+  after its own, compared by `models.value_key`, and fill an empty label of one both
+  have (CL-0299). Set the notes **only if they are currently NULL/empty**; never
+  overwrite a non-empty value. Add a custom field **only if the existing
   contact has no custom field of that name** (case-insensitive, per
   `idx_cf_unique`, `migrations/002:17`).
   Tags the contact lacks are added (CL-0302), which does not mark it edited:
   tags are not sent to Google.
 - **Empty rows** (no mapped name and no mapped email) are skipped.
 
-Before matching, both import paths hold the email and phone to the contact
-form's rules (CL-0147): the phone is formatted, and a value the form would refuse
+Before matching, both import paths hold every email and phone to the contact
+form's rules (CL-0147): a phone is formatted, and a value the form would refuse
 becomes the row's next free `Email <n>` / `Phone <n>` custom field. A warning says
 so, or says the value was not saved when a matched contact has no free field of
 that name.
@@ -171,8 +170,8 @@ past `MAX_NAME_LEN`, is cut with a warning (CL-0331). A CSV cell loses the
 leading quote that §3.1's export adds against formulas, and a file of more than
 `_MAX_COLUMNS` columns is refused (CL-0343).
 New custom fields stop at `MAX_CUSTOM_FIELDS`, counting those a matched contact
-already has; the rest are dropped with a warning (CL-0146). Tags stop at
-`MAX_TAGS` the same way. The Type cell is
+already has; the rest are dropped with a warning (CL-0146). Extra emails and phones
+stop at `MAX_EXTRAS` of each (CL-0299), and tags at `MAX_TAGS`, the same way. The Type cell is
 read in any letter case (CL-0148).
 
 The summary reports: created N, updated M (listing updated names), skipped S
@@ -187,10 +186,7 @@ unknown type value, counting the rows read as the default type. This satisfies
 - **Duplicate source headers.** Two columns sharing a header (e.g. two `Email`
   columns) are disambiguated **by appending ` <n>` for the 2nd+ occurrence**
   before use as a custom-field label: headers `Email`,`Email` → labels
-  `Email`,`Email 2`. (This is the same numbering scheme as §2.3's extra-value
-  labels, so a duplicate header mapped to `Custom field` and an extra value
-  mapped to Email both yield `Email 2` — one consistent rule, and never a
-  collision on `idx_cf_unique`.) The `header_signature` (§2.4) uses the
+  `Email`,`Email 2`, never a collision on `idx_cf_unique`. The `header_signature` (§2.4) uses the
   normalised ordered header list, so duplicate headers still yield a stable
   signature.
 - **Encoding.** Decoded `utf-8-sig` (§2.1); non-UTF-8 flashes an error, not 500.
@@ -204,7 +200,8 @@ importer builds fields dynamically from the mapping, unlike `create_contact`'s
 flat kwargs), resolves the match (§2.5), performs create-or-additive-update,
 and returns
 `(contact_id, 'created' | 'updated', dropped)`, `dropped` being the custom
-fields past `MAX_CUSTOM_FIELDS`.
+fields past `MAX_CUSTOM_FIELDS` and the emails and phones past `MAX_EXTRAS`.
+The dict's `emails` and `phones` are lists of `(value, label)`, main one first (CL-0299).
 Reuses `_validate_contact_type` / `_validate_custom_field_names`.
 
 It runs inside the caller's `import_transaction(db)`, which opens with
@@ -216,7 +213,7 @@ refused row undoes only its own writes (a savepoint).
 ## 3. vCard import & export (CL-0023)
 
 New module `vcard.py` — a small hand-rolled parser and emitter. No dependency:
-our record is one name + one email + one phone + custom fields, vCard 3.0 is a
+our record is one name + emails + phones + custom fields, vCard 3.0 is a
 line-based text format, and the popular lib (`vobject`) is heavier and lightly
 maintained.
 
@@ -253,9 +250,12 @@ maintained.
     and display by `N`; import reads `FN` first (§3.2), so the name
     round-trips unchanged. Companies: `FN:<name>` + `N:;;;;` (RFC 2426 makes
     `N` required in 3.0) + `ORG:<name>`.
-  - `EMAIL:<email>`, `TEL:<phone>`, `NOTE:<notes>` when present.
+  - One `EMAIL:<email>` or `TEL:<phone>` for each email and phone, main one first,
+    with its label as CL-0299's spec §4.6 says; `NOTE:<notes>` when present.
   - `CATEGORIES:<tag>,<tag>` when the contact has tags (CL-0302). The CSV export
-    puts them in one `Tags` column, the last one, joined with `, `; a tag never holds a comma.
+    puts them in one `Tags` column, joined with `, `; a tag never holds a comma. After it
+    come as many `Email 2`… and `Phone 2`… columns as the exported contacts need,
+    without labels (CL-0299).
   - **Three custom fields map to standard properties (CL-0075)**, matched by
     name case-insensitively — the same three Google sync maps (DESIGN §8.2):
     - `birthday` → `BDAY:YYYY-MM-DD`, or `BDAY:--MM-DD` with no year — only when
@@ -268,10 +268,9 @@ maintained.
     Each carries `X-LABEL=<name>` as a parameter, so the field name's exact
     spelling survives a round trip; other readers ignore an unknown `X-`
     parameter.
-  - **Every other** custom field — including numbered `Email 2` / `Phone 2`
-    extras (§2.3) — is emitted as `X-CL;X-LABEL=<name>:<value>`, never as an
-    extra `EMAIL`/`TEL`. (This is what makes INV-2 hold: a numbered extra round-trips
-    back to the same custom field, not a second primary value.) The property
+  - **Every other** custom field is emitted as `X-CL;X-LABEL=<name>:<value>`. That
+    includes one named `Email 2` or `Phone 2`, which §2.5's check makes from a value
+    that is not an email or phone: never as an `EMAIL`/`TEL`. The property
     name is the fixed token `X-CL`; the original field name rides in the mandatory
     `X-LABEL` param (de-sanitising on import would be lossy, so the param is
     always emitted). Custom-field names are already constrained to
@@ -303,12 +302,10 @@ POST like any other (§6).
   (`google_sync._upsert_person`, CL-0010, which keys on People-API
   `givenName`/`familyName` — "an org with no personal name"); vCard has no such
   fields, so the predicate is defined here on `N`/`KIND`.
-- **Values.** First `EMAIL` → email; first `TEL` → phone; `NOTE` → notes. A
+- **Values.** Each `EMAIL` → an email and each `TEL` → a phone, the first of each
+  being the main one, with its label as CL-0299's spec §4.6 says; `NOTE` → notes. A
   `tel:` URI (4.0) is read as its number, and its `ext=` becomes a `Phone
   extension` custom field (CL-0151).
-  Additional `EMAIL`/`TEL` → custom fields labelled `Email 2`, `Phone 2`, …
-  (numbered + sanitised per §2.3 — never the raw `TYPE=` param, which may hold
-  characters `valid_field_name` rejects).
 - `CATEGORIES` → tags, from every such line, split at unescaped commas (CL-0302).
 - `BDAY` → custom field `birthday`, stored as `YYYY-MM-DD` or `MM-DD` when the
   value is `YYYY-MM-DD`, `YYYYMMDD`, `--MM-DD` or `--MMDD` (a trailing time is
@@ -366,7 +363,7 @@ renders `merge.html`:
 
 - One row per core field (`name`, `type`, `email`, `phone`, `notes`): the
   distinct non-empty values among the selected contacts as radio options, the
-  first pre-selected.
+  first pre-selected. For email and phone these are the main ones.
 - **Custom fields** unioned by name, compared **case-insensitively** (so
   `Nickname`/`nickname` are one field, never two rows that would collide on
   `idx_cf_unique`). A name whose values differ becomes a radio group; a name
@@ -383,9 +380,11 @@ The route checks the chosen core fields with `validate_core_fields` from
 `routes/contacts.py`, the contact form's own checks (CL-0079). A core or custom
 value over its length cap is accepted when one of the merged contacts already
 holds it, since Google sync stores values without the caps (CL-0159). So is an
-email or phone the form would refuse (CL-0335). An email or phone not chosen
-becomes the next free `Email <n>` / `Phone <n>` field, and so does one in such a
-field of a merged contact. The survivor is a favourite if any of them was
+email or phone the form would refuse (CL-0335). The chosen email and phone are the
+main ones, and every other one of any merged contact follows with its label, unless
+the merged contact has it already (CL-0299). A merge that would pass `MAX_EXTRAS` is
+refused. A custom field still named `Email <n>` or `Phone <n>` is kept under the next
+free such name. The survivor is a favourite if any of them was
 (CL-0336). A
 `survivor_id` or `loser_id` that is not a possible id, or is repeated, refuses
 the whole request with "Invalid merge request." (CL-0161). The page posts back
@@ -394,7 +393,7 @@ nothing is merged and the user is told so (CL-0339).
 `merge_contacts(db, survivor_id, loser_ids, fields, custom_fields)` in
 `models.py`. To satisfy INV-3 (atomic) and INV-4 (validated) without duplicating
 the write path, `update_contact`'s body is refactored into a private
-`_write_contact(db, contact_id, type, name, email, phone, notes,
+`_write_contact(db, contact_id, type, name, emails, phones, notes,
 custom_fields)` helper (validators + `UPDATE` + custom-field replace, **no**
 transaction wrapper). Then:
 
@@ -467,13 +466,13 @@ up in order and must be idempotent (`CREATE TABLE IF NOT EXISTS`) — it is.
 ## 8. Testing (per DESIGN.md §11)
 
 - **`vcard.py` units:** emit → parse → all fields + custom fields round-trip
-  (via `X-CL`/`X-LABEL`, incl. a numbered `Email 2` extra that round-trips as a
-  custom field, not a second `EMAIL`); parse a real-world 3.0 and a 4.0 sample;
-  multi-`TEL`/`EMAIL` → numbered custom fields that pass `valid_field_name`;
+  (via `X-CL`/`X-LABEL`, incl. a custom field named `Email 2`, which is not
+  written as an `EMAIL`); parse a real-world 3.0 and a 4.0 sample;
+  multi-`TEL`/`EMAIL` → as many emails and phones, with their labels;
   value escaping of `,;\`+newline; line-unfolding; a card with no `FN`/`N` is
   skipped; an empty file imports nothing.
 - **CSV import units:** mapping applies; two Name columns join; an extra Email
-  column → `Email 2` custom field; duplicate `Email` headers → `Email`/`Email 2`
+  column → an extra email; duplicate `Email` headers → `Email`/`Email 2`
   labels with no `idx_cf_unique` violation; a header with illegal chars is
   sanitised to a valid label; additive update fills only blank fields and never
   overwrites; a blank mapped email falls through to the name match; a
@@ -508,10 +507,10 @@ up in order and must be idempotent (`CREATE TABLE IF NOT EXISTS`) — it is.
 - **INV-1.** Additive import never overwrites an existing non-empty core field or
   an existing custom-field name.
 - **INV-2.** A vCard produced by export, re-imported into an empty DB, reproduces
-  the same contacts, custom fields and tags. (Lossless because custom-field names are
-  constrained to `valid_field_name`, and every custom field — including numbered
-  extras — round-trips via `X-CL`, or via `BDAY`/`ADR`/`ORG` carrying its name
-  in `X-LABEL`, never as a second `EMAIL`/`TEL`.) The exception is an email or
+  the same contacts, emails, phones and their labels, custom fields and tags. (Lossless
+  because each email and phone is its own `EMAIL` or `TEL` (CL-0299), custom-field names
+  are constrained to `valid_field_name`, and every custom field round-trips via `X-CL`, or
+  via `BDAY`/`ADR`/`ORG` carrying its name in `X-LABEL`.) The exception is an email or
   phone the contact form would refuse or reformat, which a Google sync or an
   import before CL-0147 can have stored: import applies §2.5's check to it.
   A value past §2.5's import limits is cut.
@@ -547,3 +546,4 @@ questions the current gate asks.
 | impl | 2026-12-23 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0304 amendment to §1.1 and §3.1: exports follow the list filters, and one contact downloads alone. No invariant added or withdrawn. |
 | impl | 2026-12-24 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0330 and CL-0332 amendments to §2.5 and §3.1: rows of one file never match each other, the closest of several matches wins, and `Tags` is the last CSV column. No invariant added or withdrawn. |
 | impl | 2026-12-24 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0334, CL-0335 and CL-0336 amendments to §3.1 and §4.3: custom fields keep the user's order, and a merge keeps every numbered email and phone and the star. No invariant added or withdrawn. |
+| impl | 2026-12-24 | 0 | - | - | - | - | - | - | Not a review loop; no reviewer was dispatched. CL-0299 amendment to §2.2, §2.3, §2.5 to §2.7, §3.1, §3.2, §4.2 and §4.3: a second email or phone is an extra with a label, not a custom field. INV-2 now covers them and no longer forbids a second `EMAIL` or `TEL`. |

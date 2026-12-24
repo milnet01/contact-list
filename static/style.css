@@ -779,6 +779,19 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 .search-form select { width: auto; }
 
 /* === Custom Field Rows === */
+/* An email or phone with its label. The boxes share the row, so the width of a lone
+   .form-group input does not hold here. */
+.value-row {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    max-width: 40rem;
+}
+.value-row .input-icon,
+.value-row > input[name*="_value_"] { flex: 2; min-width: 0; }
+.value-row > input[name*="_label"] { flex: 1; min-width: 0; }
+.add-value { margin-top: 0.5rem; }
+
 .custom-field-row {
     display: flex;
     gap: 0.5rem;
@@ -1090,6 +1103,9 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
     .custom-field-row { flex-direction: column; }
     .custom-field-row input,
     .custom-field-row textarea { flex: none; width: 100%; }
+    .value-row { flex-wrap: wrap; }
+    .value-row .input-icon,
+    .value-row > input[name*="_value_"] { flex: 1 0 100%; }
     .detail-header { flex-wrap: wrap; }
     .avatar-lg { --avatar-size: 2.8rem; font-size: 1.1rem; }
     .stats-breakdown { display: none; }

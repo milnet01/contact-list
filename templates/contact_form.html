@@ -16,6 +16,36 @@
 </nav>
 {% endblock %}
 
+{% macro label_input(name, label, of) %}
+<input name="{{ name }}" type="text" list="value-labels" maxlength="50" placeholder="Label"
+       aria-label="Label of this {{ of }}" value="{{ label|show_label }}">
+{%- endmacro %}
+
+{# An extra email or phone: the rows a contact has and, as a <template>, the ones
+   the Add button makes. static/app.js puts the row's number in place of N. #}
+{% macro extra_row(kind, i, value, label) %}
+<div class="value-row">
+    <input name="{{ kind }}_value_{{ i }}" type="{{ 'tel' if kind == 'phone' else 'text' }}"
+           inputmode="{{ 'tel' if kind == 'phone' else 'email' }}"
+           maxlength="{{ 30 if kind == 'phone' else 254 }}"
+           aria-label="Another {{ kind }}" value="{{ value }}">
+    {{ label_input(kind ~ '_label_' ~ i, label, kind) }}
+    <button type="button" class="btn btn-small btn-danger remove-value"
+            aria-label="Remove this {{ kind }}">Remove</button>
+</div>
+{% endmacro %}
+
+{% macro extra_rows(kind, values) %}
+<div class="extra-values">
+    <input type="hidden" name="{{ kind }}_count" value="{{ values[1:]|length }}">
+    <div class="extra-rows">
+        {% for value, label in values[1:] %}{{ extra_row(kind, loop.index0, value, label) }}{% endfor %}
+    </div>
+    <template>{{ extra_row(kind, 'N', '', '') }}</template>
+    <button type="button" class="btn btn-small btn-secondary add-value">+ Add {{ kind }}</button>
+</div>
+{% endmacro %}
+
 {% block content %}
 {{ page_header('Edit Contact' if editing else 'New Contact') }}
 
@@ -53,21 +83,33 @@
 
         <div class="form-group">
             <label for="email">Email</label>
-            <div class="input-icon">
-                {{ icon('mail') }}
-                {# Not type="email": it refuses addresses the app stores, one from Google say. #}
-                <input id="email" name="email" type="text" inputmode="email" maxlength="254"
-                       value="{{ contact.email if contact and contact.email else '' }}">
+            {% set main, main_label = emails[0] if emails else ('', '') %}
+            <div class="value-row">
+                <div class="input-icon">
+                    {{ icon('mail') }}
+                    {# Not type="email": it refuses addresses the app stores, one from Google say. #}
+                    <input id="email" name="email" type="text" inputmode="email" maxlength="254"
+                           value="{{ main }}">
+                </div>
+                {{ label_input('email_label', main_label, 'email') }}
             </div>
+            {{ extra_rows('email', emails) }}
         </div>
 
         <div class="form-group">
             <label for="phone">Phone</label>
-            <div class="input-icon">
-                {{ icon('phone') }}
-                <input id="phone" name="phone" type="tel" maxlength="30"
-                       value="{{ contact.phone if contact and contact.phone else '' }}">
+            {% set main, main_label = phones[0] if phones else ('', '') %}
+            <div class="value-row">
+                <div class="input-icon">
+                    {{ icon('phone') }}
+                    <input id="phone" name="phone" type="tel" maxlength="30" value="{{ main }}">
+                </div>
+                {{ label_input('phone_label', main_label, 'phone') }}
             </div>
+            {{ extra_rows('phone', phones) }}
+            <datalist id="value-labels">
+                {% for word in value_labels %}<option value="{{ word }}"></option>{% endfor %}
+            </datalist>
         </div>
 
         <div class="form-group">

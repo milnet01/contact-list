@@ -531,6 +531,39 @@ startFeature(function () {
 });
 
 // =====================================================================
+// More emails and phones on the contact form (CL-0299)
+// =====================================================================
+startFeature(function () {
+    'use strict';
+    document.querySelectorAll('.extra-values').forEach(function (box) {
+        var count = box.querySelector('input[type="hidden"]');
+        var rows = box.querySelector('.extra-rows');
+        var template = box.querySelector('template');
+        var addBtn = box.querySelector('.add-value');
+
+        // Each new row gets a number not used before. The server skips the gap a
+        // removed row leaves, so nothing is numbered again.
+        addBtn.addEventListener('click', function () {
+            var row = template.content.firstElementChild.cloneNode(true);
+            row.querySelectorAll('input').forEach(function (input) {
+                input.name = input.name.replace(/N$/, count.value);
+            });
+            count.value = Number(count.value) + 1;
+            rows.appendChild(row);
+            row.querySelector('input').focus();
+        });
+
+        rows.addEventListener('click', function (e) {
+            if (!e.target.classList.contains('remove-value')) return;
+            var row = e.target.closest('.value-row');
+            var near = row.nextElementSibling || row.previousElementSibling;
+            row.remove();
+            (near ? near.querySelector('.remove-value') : addBtn).focus();
+        });
+    });
+});
+
+// =====================================================================
 // Dynamic custom field rows (with drag-and-drop) — its OWN block: it
 // returns early on every page without #custom-fields (only the contact
 // form has it), so keep every page-wide feature out of it.

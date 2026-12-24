@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from collections.abc import Sequence, Set
+from collections.abc import Set
 from urllib.parse import urlparse
 
 from flask import (
@@ -35,10 +35,13 @@ from models import (
     MAX_UPCOMING_BIRTHDAYS,
     SORT_COLUMNS,
     ContactFilters,
+    HeldFields,
+    LabelledValues,
     _normalize_tags,
     add_tags,
     clear_contact_photo,
     clear_photo_source,
+    contact_values,
     contact_version,
     create_contact,
     custom_value_over_cap,
@@ -58,6 +61,7 @@ from models import (
     get_edited_at,
     get_letter_counts,
     get_type_counts,
+    held_fields,
     held_values,
     is_favourite,
     list_contacts,
@@ -65,6 +69,9 @@ from models import (
     set_contact_photo,
     set_favourite,
     set_favourites,
+    show_label,
+    store_label,
+    too_many_values,
     unix_lines,
     upcoming_birthdays,
     update_contact,
@@ -163,18 +170,20 @@ class RowIdConverter(IntegerConverter):
 
 
 def validate_core_fields(
-    contact_type: str, name: str, email: str | None, phone: str | None, notes: str | None,
-    stored: Sequence[sqlite3.Row] = (),
+    contact_type: str, name: str, emails: LabelledValues, phones: LabelledValues,
+    notes: str | None, held: HeldFields | None = None,
 ) -> tuple[dict, list[str]]:
-    """Check and normalise the five core contact fields. Returns (fields, errors).
+    """Check and normalise the core contact fields. Returns (fields, errors). The
+    `emails` and `phones` come back in the same order, the phones formatted.
 
     The one copy of these checks: the contact form, the merge screen and both
     imports call it, so none can write a value the form would reject (CL-0079).
-    `stored` is the rows whose own values are not refused for their length or
+    `held` is the models.held_fields whose values are not refused for their length or
     form: the contact's when editing, every contact involved when merging. A sync
     stores what Google holds, such as the phone "*111#" (models.field_over_cap,
     CL-0335).
     """
+    held = held or {}
     errors: list[str] = []
     if notes:
         notes = unix_lines(notes)
@@ -185,40 +194,63 @@ def validate_core_fields(
         errors.append('Name is required.')
     # The model enforces these for every caller (CL-0067); checking here too
     # turns a raw ValueError into a message on the form the user is looking at.
-    for label, cap in fields_over_cap(name, email, phone, notes, stored):
-        errors.append(f'{label} must be {cap} characters or fewer.')
-    if email and not _EMAIL_RE.match(email) and email not in [r['email'] for r in stored]:
-        errors.append('Invalid email address.')
-    if phone and not _PHONE_RE.match(phone) and phone not in [r['phone'] for r in stored]:
-        errors.append('Invalid phone number.')
-    elif phone:
-        phone = phoneutil.format_phone(phone, g.settings['phone_region'])
+    for what, cap in fields_over_cap(name, emails, phones, notes, held):
+        errors.append(f'{what} must be {cap} characters or fewer.')
+    for email, _ in emails:
+        if not _EMAIL_RE.match(email) and email not in held.get('email', ()):
+            errors.append(f'Invalid email address: "{email[:40]}".')
+    formatted = []
+    for phone, label in phones:
+        if _PHONE_RE.match(phone) or phone in held.get('phone', ()):
+            phone = phoneutil.format_phone(phone, g.settings['phone_region'])
+        else:
+            errors.append(f'Invalid phone number: "{phone[:40]}".')
+        formatted.append((phone, label))
 
     fields = {
         'type': contact_type,
         'name': name,
-        'email': email,
-        'phone': phone,
+        'emails': list(emails),
+        'phones': formatted,
         'notes': notes,
     }
     return fields, errors
 
 
+# More rows than a browser may send: Flask refuses a form of more than 1000 fields.
+_MAX_ROWS = 1000
+
+
+def _submitted_values(form: MultiDict[str, str], kind: str) -> list[tuple[str, str]]:
+    """The emails or phones of the form that are not empty, each with its label: the
+    main input, then the rows. A row removed on the page leaves a gap in the numbers."""
+    try:
+        count = min(int(form.get(f'{kind}_count', 0)), _MAX_ROWS)
+    except ValueError:
+        count = 0
+    rows = [(kind, f'{kind}_label'),
+            *((f'{kind}_value_{i}', f'{kind}_label_{i}') for i in range(count))]
+    return [(value, store_label(form.get(label, '')))
+            for name, label in rows if (value := form.get(name, '').strip())]
+
+
 def _validate_form(
-    form: MultiDict[str, str], stored: Sequence[sqlite3.Row] = (), held: Set[str] = frozenset(),
+    form: MultiDict[str, str], contact_id: int | None = None,
 ) -> tuple[dict, list[tuple[str, str]], list[str]]:
     """Parse and validate the contact form. Returns (fields, custom_fields, errors).
-    When editing, `stored` holds the contact's current row (validate_core_fields)
-    and `held` its models.held_values."""
+    `contact_id` is the contact being edited, whose own values are not refused."""
+    db = get_db()
+    ids = [contact_id] if contact_id is not None else []
     fields, errors = validate_core_fields(
         form.get('type', '').strip(),
         form.get('name', '').strip(),
-        form.get('email', '').strip() or None,
-        form.get('phone', '').strip() or None,
+        _submitted_values(form, 'email'),
+        _submitted_values(form, 'phone'),
         form.get('notes', '').strip() or None,
-        stored,
+        held_fields(db, ids),
     )
-    custom_fields, cf_errors = _validate_custom_fields(form, held)
+    errors.extend(too_many_values(db, fields['emails'], fields['phones'], contact_id))
+    custom_fields, cf_errors = _validate_custom_fields(form, held_values(db, ids))
     errors.extend(cf_errors)
     return fields, custom_fields, errors
 
@@ -362,7 +394,7 @@ def new_contact() -> ResponseReturnValue:
     ref = _safe_ref(_get_ref())
     return render_template(
         'contact_form.html', contact=None, custom_fields=[], editing=False,
-        ref=ref, default_type=g.settings['default_type'], tags_str='',
+        emails=[], phones=[], ref=ref, default_type=g.settings['default_type'], tags_str='',
     )
 
 
@@ -451,6 +483,8 @@ def create() -> ResponseReturnValue:
         return render_template(
             'contact_form.html',
             contact=fields,
+            emails=fields['emails'],
+            phones=fields['phones'],
             custom_fields=_submitted_custom_fields(request.form),
             editing=False,
             errors=[*errors, *_photo_again()],
@@ -461,12 +495,12 @@ def create() -> ResponseReturnValue:
     db = get_db()
     # find_duplicates takes no region: it reads the stored setting, the region
     # the stored phone keys were derived under.
-    for warning in find_duplicates(db, fields['name'], fields['phone']):
+    for warning in find_duplicates(db, fields['name'], [p for p, _ in fields['phones']]):
         flash(f'Note: {warning}', 'warning')
 
     contact_id = create_contact(
         db, fields['type'], fields['name'],
-        fields['email'], fields['phone'], fields['notes'],
+        fields['emails'], fields['phones'], fields['notes'],
         custom_fields, _normalize_tags(request.form.get('tags', '')),
     )
     _apply_photo(db, contact_id)
@@ -499,6 +533,8 @@ def detail(contact_id: int) -> ResponseReturnValue:
     photo_ext = get_contact_photo_ext(db, contact_id)
     return render_template(
         'contact_detail.html', contact=contact, custom_fields=cfs,
+        emails=contact_values(db, contact_id, 'email'),
+        phones=contact_values(db, contact_id, 'phone'),
         ref=ref, list_url=list_url, photo_ext=photo_ext,
         edited_at=get_edited_at(db, contact_id),
         is_favourite=is_favourite(db, contact_id),
@@ -517,10 +553,20 @@ def edit(contact_id: int) -> ResponseReturnValue:
     photo_ext = get_contact_photo_ext(db, contact_id)
     return render_template(
         'contact_form.html', contact=contact, custom_fields=cfs, editing=True,
+        emails=contact_values(db, contact_id, 'email'),
+        phones=contact_values(db, contact_id, 'phone'),
         ref=ref, photo_ext=photo_ext,
         tags_str=', '.join(get_contact_tags(db, contact_id)),
         version=contact_version(db, [contact_id]),
     )
+
+
+def _numbered(kind: str, values: LabelledValues) -> dict[str, str]:
+    """{'Email': 'a@example.com (Work)', 'Email 2': ...}, for _changed_meanwhile."""
+    return {
+        kind.capitalize() + (f' {n}' if n > 1 else ''):
+            value + (f' ({show_label(label)})' if label else '')
+        for n, (value, label) in enumerate(values, start=1)}
 
 
 def _changed_meanwhile(
@@ -529,10 +575,14 @@ def _changed_meanwhile(
 ) -> list[str]:
     """The message for a form opened before the contact last changed, naming what
     is stored now and differs from the form (CL-0339)."""
-    now = {key.capitalize(): contact[key] for key in ('type', 'name', 'email', 'phone', 'notes')}
+    core = ('type', 'name', 'notes')
+    now = {key.capitalize(): contact[key] for key in core}
+    form = {key.capitalize(): fields[key] for key in core}
+    for kind in ('email', 'phone'):
+        now |= _numbered(kind, contact_values(db, contact['id'], kind))
+        form |= _numbered(kind, fields[f'{kind}s'])
     now |= {cf['field_name']: cf['field_value'] for cf in get_custom_fields(db, contact['id'])}
     now['Tags'] = ', '.join(get_contact_tags(db, contact['id']))
-    form = {key.capitalize(): value for key, value in fields.items()}
     form |= dict(custom_fields)
     form['Tags'] = ', '.join(sorted(_normalize_tags(request.form.get('tags', '')),
                                     key=str.casefold))
@@ -553,8 +603,7 @@ def update(contact_id: int) -> ResponseReturnValue:
         abort(404)
 
     ref = _safe_ref(_get_ref())
-    fields, custom_fields, errors = _validate_form(
-        request.form, [contact], held_values(db, [contact_id]))
+    fields, custom_fields, errors = _validate_form(request.form, contact_id)
 
     version = contact_version(db, [contact_id])
     opened = request.form.get('version', version)
@@ -565,6 +614,8 @@ def update(contact_id: int) -> ResponseReturnValue:
         return render_template(
             'contact_form.html',
             contact={**fields, 'id': contact_id},
+            emails=fields['emails'],
+            phones=fields['phones'],
             custom_fields=_submitted_custom_fields(request.form),
             editing=True,
             errors=[*errors, *_photo_again()],
@@ -579,7 +630,7 @@ def update(contact_id: int) -> ResponseReturnValue:
 
     update_contact(
         db, contact_id, fields['type'], fields['name'],
-        fields['email'], fields['phone'], fields['notes'],
+        fields['emails'], fields['phones'], fields['notes'],
         custom_fields, _normalize_tags(request.form.get('tags', '')),
     )
     _apply_photo(db, contact_id)

@@ -75,14 +75,17 @@ has been put back (measured with Python's `sqlite3`, 2026-12-23).
 `data` holds what no query needs:
 
 ```json
-{"type": "individual", "name": "Ann", "email": null, "phone": "+27 11 555 0001",
+{"type": "individual", "name": "Ann", "email": null, "email_label": "",
+ "phone": "+27 11 555 0001", "phone_label": "mobile",
+ "extras": [["phone", "work", "+27 11 555 0002", 1]],
  "notes": null, "etag": "...", "created_at": "...", "updated_at": "...",
  "edited_at": "...", "favourite": true, "photo_source": "https://...",
  "custom_fields": [["birthday", "1980-02-01"]], "tags": ["Family"]}
 ```
 
-A key a later version adds may be missing from an older row. Restore then uses that
-column's default.
+Each of `extras` is the kind, label, value and `at_google` of a `contact_extras` row
+(CL-0299), in order. A key a later version adds may be missing from an older row. Restore
+then uses that column's default, or no extras.
 
 ### 4.2 What is kept
 
@@ -91,6 +94,7 @@ column's default.
 | `contacts`, `custom_fields`, `contact_favourites`, `contact_edits` | Put back as they were. `created_at`, `updated_at` and `edited_at` keep their old values. |
 | `tags`, `contact_tags` | Kept by name. A tag nobody else uses is removed as today, and made again on restore. |
 | `contact_photos`, `contact_photo_sources` | Put back when the photo file is still on disk; otherwise the contact returns without a photo. |
+| `contact_extras` | Put back through `write_values`, which works out `match_key` again; `at_google` is kept (CL-0299). |
 | `contact_lookup` | Derived; written by `sync_lookup`. |
 | `creates_sent` | Put back while the contact is still unlinked (§4.5). |
 | `sync_pending`, `sync_no_time` | Not kept. Restore sets its own mark (§4.5). |

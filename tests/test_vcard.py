@@ -22,7 +22,7 @@ def _one(text):
 class TestEmit:
     def test_individual_has_fn_and_n(self):
         out = _emit([{'type': 'individual', 'name': 'Alice Smith',
-                           'email': 'a@b.com', 'phone': '555-1', 'notes': None,
+                           'emails': [('a@b.com', '')], 'phones': [('555-1', '')], 'notes': None,
                            'custom_fields': []}])
         assert 'BEGIN:VCARD' in out and 'END:VCARD' in out
         assert 'VERSION:3.0' in out
@@ -34,7 +34,7 @@ class TestEmit:
 
     def test_company_has_org(self):
         out = _emit([{'type': 'company', 'name': 'Acme Inc',
-                           'email': None, 'phone': None, 'notes': None,
+                           'emails': [], 'phones': [], 'notes': None,
                            'custom_fields': []}])
         assert 'ORG:Acme Inc' in out
         # RFC 2426 requires N in 3.0; a company's is all-empty so it re-imports
@@ -43,24 +43,24 @@ class TestEmit:
 
     def test_n_splits_at_the_last_word(self):
         def n_line(name: str) -> str:
-            out = _emit([{'type': 'individual', 'name': name, 'email': None,
-                               'phone': None, 'notes': None, 'custom_fields': []}])
+            out = _emit([{'type': 'individual', 'name': name, 'emails': [],
+                               'phones': [], 'notes': None, 'custom_fields': []}])
             return next(ln for ln in out.splitlines() if ln.startswith('N:'))
         assert n_line('Mary Ann  Lee') == 'N:Lee;Mary Ann;;;'
         assert n_line('Cher') == 'N:;Cher;;;'
         assert n_line('Jo, Jr; Smith') == 'N:Smith;Jo\\, Jr\\;;;;'
 
     def test_split_name_round_trips_as_an_individual(self):
-        out = _emit([{'type': 'individual', 'name': 'Cher', 'email': None,
-                           'phone': None, 'notes': None,
+        out = _emit([{'type': 'individual', 'name': 'Cher', 'emails': [],
+                           'phones': [], 'notes': None,
                            'custom_fields': [('organization', 'Acme')]}])
         card = vcard.parse(out)[0]
         assert card['name'] == 'Cher'
         assert card['type'] == 'individual'
 
     def test_custom_field_as_x_cl(self):
-        out = _emit([{'type': 'individual', 'name': 'Bob', 'email': None,
-                           'phone': None, 'notes': None,
+        out = _emit([{'type': 'individual', 'name': 'Bob', 'emails': [],
+                           'phones': [], 'notes': None,
                            'custom_fields': [('Work Email', 'w@co.com')]}])
         assert 'X-CL;X-LABEL=Work Email:w@co.com' in out
 
@@ -68,30 +68,29 @@ class TestEmit:
 class TestRoundTrip:
     def test_full_contact_roundtrips(self):
         original = {'type': 'individual', 'name': 'Carol Jones',
-                    'email': 'c@x.com', 'phone': '555-9',
+                    'emails': [('c@x.com', '')], 'phones': [('555-9', '')],
                     'notes': 'a note',
                     'custom_fields': [('Nickname', 'CJ'), ('City', 'Cape Town')]}
         card = _one(_emit([original]))
         assert card['name'] == 'Carol Jones'
         assert card['type'] == 'individual'
-        assert card['email'] == 'c@x.com'
-        assert card['phone'] == '555-9'
+        assert card['emails'] == [('c@x.com', '')]
+        assert card['phones'] == [('555-9', '')]
         assert card['notes'] == 'a note'
         assert set(card['custom_fields']) == {('Nickname', 'CJ'), ('City', 'Cape Town')}
 
-    def test_numbered_extra_roundtrips_as_custom_field(self):
-        # A second email stored as an 'Email 2' custom field must come back as a
-        # custom field, not a second primary EMAIL (INV-2).
-        original = {'type': 'individual', 'name': 'Dave', 'email': 'd1@x.com',
-                    'phone': None, 'notes': None,
-                    'custom_fields': [('Email 2', 'd2@x.com')]}
+    def test_a_field_named_email_2_stays_a_custom_field(self):
+        # One can hold what is not an email, so it is not written as an EMAIL.
+        original = {'type': 'individual', 'name': 'Dave', 'emails': [('d1@x.com', '')],
+                    'phones': [], 'notes': None,
+                    'custom_fields': [('Email 2', 'ask Bob')]}
         card = _one(_emit([original]))
-        assert card['email'] == 'd1@x.com'
-        assert ('Email 2', 'd2@x.com') in card['custom_fields']
+        assert card['emails'] == [('d1@x.com', '')]
+        assert card['custom_fields'] == [('Email 2', 'ask Bob')]
 
     def test_special_chars_escape_roundtrip(self):
         original = {'type': 'individual', 'name': 'Semi; Colon',
-                    'email': None, 'phone': None,
+                    'emails': [], 'phones': [],
                     'notes': 'Hello, world; two\nlines',
                     'custom_fields': []}
         card = _one(_emit([original]))
@@ -100,18 +99,29 @@ class TestRoundTrip:
 
 
 class TestParse:
-    def test_multiple_emails_extra_becomes_custom_field(self):
+    def test_every_email_and_phone_is_read_in_order(self):
         text = (
             'BEGIN:VCARD\nVERSION:3.0\nFN:Multi\n'
             'EMAIL:first@x.com\nEMAIL;TYPE=work:second@x.com\n'
             'TEL:555-1\nTEL:555-2\nEND:VCARD\n'
         )
         card = _one(text)
-        assert card['email'] == 'first@x.com'
-        assert card['phone'] == '555-1'
-        cf = dict(card['custom_fields'])
-        assert cf.get('Email 2') == 'second@x.com'
-        assert cf.get('Phone 2') == '555-2'
+        assert card['emails'] == [('first@x.com', ''), ('second@x.com', 'work')]
+        assert card['phones'] == [('555-1', ''), ('555-2', '')]
+        assert card['custom_fields'] == []
+
+    @pytest.mark.parametrize('line, label', [
+        ('TEL;type=CELL;type=VOICE;type=pref:555-1', 'mobile'),
+        ('TEL;TYPE="fax,home":555-1', 'homeFax'),
+        ('TEL;WORK;FAX:555-1', 'workFax'),
+        ('TEL;TYPE=VOICE,PREF:555-1', ''),
+        ('item1.TEL;TYPE=WORK:555-1\nitem1.X-ABLabel:Holiday house', 'Holiday house'),
+        ('item1.X-ABLabel:_$!<HomeFAX>!$_\nitem1.TEL:555-1', 'homeFax'),
+        ('item1.TEL;TYPE=WORK:555-1\nitem2.X-ABLabel:Not this one', 'work'),
+    ])
+    def test_a_label_is_read(self, line, label):
+        card = _one(f'BEGIN:VCARD\nVERSION:3.0\nFN:Multi\n{line}\nEND:VCARD\n')
+        assert card['phones'] == [('555-1', label)]
 
     def test_tel_uri_becomes_a_plain_number(self):
         # CL-0151: vCard 4.0 writes a phone as a tel: URI.
@@ -119,9 +129,8 @@ class TestParse:
             'BEGIN:VCARD\nVERSION:4.0\nFN:Tess\n'
             'TEL;VALUE=uri:tel:+1-555-555-5555;ext=12\n'
             'TEL;VALUE=uri:TEL:+27821234567\nEND:VCARD\n')
-        assert card['phone'] == '+1-555-555-5555'
-        fields = dict(card['custom_fields'])
-        assert fields == {'Phone extension': '12', 'Phone 2': '+27821234567'}
+        assert card['phones'] == [('+1-555-555-5555', ''), ('+27821234567', '')]
+        assert card['custom_fields'] == [('Phone extension', '12')]
 
     def test_card_with_no_name_is_skipped(self):
         text = 'BEGIN:VCARD\nVERSION:3.0\nEMAIL:x@y.com\nEND:VCARD\n'
@@ -148,8 +157,8 @@ class TestParse:
         cards = vcard.parse(
             'BEGIN:VCARD\nVERSION:3.0\nFN:Zara\nEMAIL:z@x.com\nNOTE:hers\nEND:VCARD\n'
             'BEGIN:VCARD\nVERSION:3.0\nFN:Yusuf\nTEL:555-2\nEND:VCARD\n')
-        assert [(c['name'], c['email'], c['phone'], c['notes']) for c in cards] == [
-            ('Zara', 'z@x.com', None, 'hers'), ('Yusuf', None, '555-2', None)]
+        assert [(c['name'], c['emails'], c['phones'], c['notes']) for c in cards] == [
+            ('Zara', [('z@x.com', '')], [], 'hers'), ('Yusuf', [], [('555-2', '')], None)]
 
     def test_empty_file_yields_nothing(self):
         assert vcard.parse('') == []
@@ -168,7 +177,7 @@ class TestCRLFNotesRoundTrip:
     # splice fabricated cards into the exported document (INV-2 of
     # docs/specs/2026-07-01-import-export-merge-design.md).
     def test_crlf_notes_survive_roundtrip(self):
-        original = {'type': 'individual', 'name': 'Rick', 'email': None, 'phone': None,
+        original = {'type': 'individual', 'name': 'Rick', 'emails': [], 'phones': [],
                     'notes': 'line one\r\nline two\r\nline three', 'custom_fields': []}
         card = _one(_emit([original]))
         assert card['notes'].split('\n') == ['line one', 'line two', 'line three']
@@ -178,7 +187,7 @@ class TestCRLFNotesRoundTrip:
         # a line terminator once folded to \n and escaped -- before the fix this
         # produced two cards, the second named "Fake Person".
         original = {
-            'type': 'individual', 'name': 'Evil', 'email': None, 'phone': None,
+            'type': 'individual', 'name': 'Evil', 'emails': [], 'phones': [],
             'notes': 'x\rEND:VCARD\rBEGIN:VCARD\rVERSION:3.0\rFN:Fake Person\rEND:VCARD',
             'custom_fields': [],
         }
@@ -199,14 +208,14 @@ class TestGroupPrefix:
             'item2.TEL:+15551234\nEND:VCARD\n'
         )
         card = _one(text)
-        assert card['email'] == 'ann@work.com'
-        assert card['phone'] == '+15551234'
+        assert card['emails'] == [('ann@work.com', '')]
+        assert card['phones'] == [('+15551234', '')]
 
 
 # --- CL-0075: standard properties, folding, quoted-printable ---------------
 
 def _card(**kw):
-    base = {'type': 'individual', 'name': 'Pat Lee', 'email': None, 'phone': None,
+    base = {'type': 'individual', 'name': 'Pat Lee', 'emails': [], 'phones': [],
             'notes': None, 'custom_fields': []}
     base.update(kw)
     return base

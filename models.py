@@ -8,7 +8,7 @@ import operator
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Callable, Iterable, Iterator, Sequence, Set
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
 from contextlib import contextmanager
 from typing import TypedDict
 
@@ -21,6 +21,7 @@ from settings import get_settings, stored_region
 #   import-merge   2026-07-01-import-export-merge-design.md
 #   tags           2026-07-03-tags-labels-design.md
 #   favourites     2026-07-03-favourite-contacts-design.md
+#   several values CL-0299-several-phones-emails.md
 
 # The custom fields that vCard and Google also have. Both write them there, and a
 # pull from Google replaces them.
@@ -52,6 +53,9 @@ MAX_EMAIL_LEN = 254
 MAX_PHONE_LEN = 30
 MAX_NOTES_LEN = 2000
 MAX_CF_VALUE_LEN = 500
+# CL-0299: how many emails, and how many phones, a contact has beside its main one.
+MAX_EXTRAS = 20
+MAX_LABEL_LEN = 50
 # What an import accepts for notes and custom values. A Google sync stores longer
 # ones than the form allows, and a file this app exported must import whole
 # (CL-0331).
@@ -75,6 +79,35 @@ MAX_BULK_CONTACTS = 10_000
 def _escape_like(term: str) -> str:
     """Escape special LIKE characters."""
     return term.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+
+
+# The label of an email or phone (CL-0299): how Google writes it, which is how it is
+# stored, and the word shown for it. Any other label is the user's own text.
+LABELS: dict[str, str] = {
+    'mobile': 'Mobile',
+    'home': 'Home',
+    'work': 'Work',
+    'main': 'Main',
+    'homeFax': 'Home fax',
+    'workFax': 'Work fax',
+    'pager': 'Pager',
+    'other': 'Other',
+}
+_STORED_LABELS = {text.lower(): label for label, word in LABELS.items() for text in (label, word)}
+
+# A contact's emails, or its phones, as (value, label) pairs with the main one first.
+LabelledValues = Sequence[tuple[str, str]]
+
+
+def store_label(text: str) -> str:
+    """A label as it is stored: a word of LABELS, typed in any case, becomes
+    Google's spelling of it. Control characters go; other text stays as typed."""
+    text = ''.join(c for c in text if unicodedata.category(c) != 'Cc').strip()
+    return _STORED_LABELS.get(text.lower(), text)
+
+
+def show_label(label: str) -> str:
+    return LABELS.get(label, label)
 
 
 # CL-0066: the derived keys stored in contact_lookup. The letter and the phone
@@ -121,6 +154,38 @@ def _phone_key(phone: str | None, region: str) -> str | None:
     if not phone:
         return None
     return phoneutil.normalize_e164(phone, region) or phone
+
+
+def value_key(kind: str, value: str, region: str) -> str:
+    """What tells one of a contact's emails or phones from another, however it was
+    typed. `kind` is 'email' or 'phone' (contact_extras.kind)."""
+    return (_phone_key(value, region) or '') if kind == 'phone' else value.lower()
+
+
+def _distinct_values(
+    kind: str, values: LabelledValues, region: str,
+) -> list[tuple[str, str]]:
+    """`values` without the empty ones and the repeats. A label is taken from a
+    repeat when the first one has none."""
+    kept: dict[str, tuple[str, str]] = {}
+    for value, label in values:
+        if not value or not value.strip():
+            continue
+        key = value_key(kind, value, region)
+        first = kept.setdefault(key, (value, label))
+        if not first[1]:
+            kept[key] = (first[0], label)
+    return list(kept.values())
+
+
+def split_main(
+    kind: str, values: LabelledValues, region: str,
+) -> tuple[tuple[str | None, str], list[tuple[str, str]]]:
+    """(the main email or phone, the extras) of `values`. Everything that writes them
+    goes through here, so a contact never has an extra without a main one, nor the
+    same one twice (several values spec INV-1)."""
+    kept = _distinct_values(kind, values, region)
+    return (kept[0], kept[1:]) if kept else ((None, ''), [])
 
 
 def sync_lookup(
@@ -176,6 +241,33 @@ def backfill_lookup(db: sqlite3.Connection) -> int:
     return len(rows)
 
 
+def backfill_extra_keys(db: sqlite3.Connection) -> None:
+    """Give each extra email and phone its key, dropping one that repeats another
+    value of the contact.
+
+    Run at startup, after the migrations. Covers the ones migration 021 moved out of
+    the custom fields: SQL cannot work out a phone's key."""
+    unkeyed = ('SELECT id, contact_id, kind, value FROM contact_extras '
+               'WHERE match_key IS NULL ORDER BY contact_id, kind, position')
+    if not db.execute(unkeyed).fetchone():
+        return
+    with db:
+        db.execute('BEGIN IMMEDIATE')   # another copy may be starting (CL-0167)
+        region = stored_region(db)
+        for row in db.execute(unkeyed).fetchall():
+            key = value_key(row['kind'], row['value'], region)
+            main = db.execute(
+                f'SELECT {row["kind"]} FROM contacts WHERE id = ?', [row['contact_id']]
+            ).fetchone()[0] or ''
+            if key == value_key(row['kind'], main, region) or db.execute(
+                    'SELECT 1 FROM contact_extras WHERE contact_id = ? AND kind = ? '
+                    'AND match_key = ?', [row['contact_id'], row['kind'], key]).fetchone():
+                db.execute('DELETE FROM contact_extras WHERE id = ?', [row['id']])
+            else:
+                db.execute('UPDATE contact_extras SET match_key = ? WHERE id = ?',
+                           [key, row['id']])
+
+
 def rebuild_phone_keys(db: sqlite3.Connection, region: str) -> None:
     """Recompute every stored phone key under ``region``.
 
@@ -192,6 +284,9 @@ def rebuild_phone_keys(db: sqlite3.Connection, region: str) -> None:
         'UPDATE contact_lookup SET phone_key = ? WHERE contact_id = ?',
         [(_phone_key(r['phone'], region), r['id']) for r in rows],
     )
+    extras = db.execute("SELECT id, value FROM contact_extras WHERE kind = 'phone'").fetchall()
+    db.executemany('UPDATE contact_extras SET match_key = ? WHERE id = ?',
+                   [(value_key('phone', r['value'], region), r['id']) for r in extras])
 
 
 def _build_contact_query(
@@ -224,8 +319,8 @@ def _build_contact_query(
         term = f'%{escaped}%'
         # Search the core columns plus notes, and fall through to custom field
         # values via a subquery (CL-0025). We match field *values*, not field
-        # *names* — merges create fields literally named "Phone 2"/"Email 2",
-        # so matching names would make "phone" hit every merged contact.
+        # *names* — an import can keep fields literally named "Phone 2"/"Email 2",
+        # so matching names would make "phone" hit every such contact.
         # The name is compared through its key, so an accented letter matches in
         # either case (CL-0156). A whole phone number is also compared through
         # its key, so spacing does not matter (CL-0154); a NULL one matches
@@ -235,10 +330,12 @@ def _build_contact_query(
             "WHERE name_key LIKE ? ESCAPE '\\' OR phone_key = ?) "
             "OR email LIKE ? ESCAPE '\\' OR phone LIKE ? ESCAPE '\\' OR notes LIKE ? ESCAPE '\\' "
             "OR id IN (SELECT contact_id FROM custom_fields "
-            "WHERE field_value LIKE ? ESCAPE '\\'))"
+            "WHERE field_value LIKE ? ESCAPE '\\') "
+            "OR id IN (SELECT contact_id FROM contact_extras "
+            "WHERE value LIKE ? ESCAPE '\\' OR (kind = 'phone' AND match_key = ?)))"
         )
         name_term = f'%{_escape_like(fold_key(search))}%'
-        params.extend([name_term, phone_key, term, term, term, term])
+        params.extend([name_term, phone_key, term, term, term, term, term, phone_key])
 
     if contact_type in VALID_CONTACT_TYPES:
         conditions.append('type = ?')
@@ -374,11 +471,19 @@ _TAGS_COLUMN = (
 )
 
 
+# Its extra emails and phones, main ones left out, as JSON [kind, label, value] lists.
+_EXTRAS_COLUMN = (
+    '(SELECT json_group_array(json_array(kind, label, value)) FROM ('
+    'SELECT e.kind, e.label, e.value FROM contact_extras e WHERE e.contact_id = c.id '
+    'ORDER BY e.kind, e.position)) AS extras'
+)
+
+
 def export_contacts(
     db: sqlite3.Connection, filters: ContactFilters | None = None
 ) -> sqlite3.Cursor:
-    """Return a cursor over the core fields and tags of every contact the filters
-    match, for the CSV export.
+    """Return a cursor over the core fields, extras and tags of every contact the
+    filters match, for the CSV export.
 
     A cursor rather than a list, so the export streams rows instead of holding
     the whole table (DESIGN.md §7.2, CL-0067).
@@ -386,10 +491,22 @@ def export_contacts(
     matching, params = _filtered_query(db, filters or {})
     return db.execute(
         'SELECT c.id, c.type, c.name, c.email, c.phone, c.notes, c.created_at, '
-        'c.updated_at, ' + _TAGS_COLUMN + ' FROM contacts c '
+        'c.updated_at, ' + _EXTRAS_COLUMN + ', ' + _TAGS_COLUMN + ' FROM contacts c '
         'WHERE c.id IN (SELECT id FROM (' + matching + ')) '
         'ORDER BY c.name COLLATE NOCASE', params,
     )
+
+
+def most_extras(db: sqlite3.Connection, filters: ContactFilters) -> dict[str, int]:
+    """The most extra emails, and the most extra phones, of any contact the filters
+    match: the columns the CSV export needs for them."""
+    matching, params = _filtered_query(db, filters)
+    most = {'email': 0, 'phone': 0}
+    most |= {row['kind']: row['most'] for row in db.execute(
+        'SELECT kind, MAX(held) AS most FROM (SELECT kind, COUNT(*) AS held FROM contact_extras '
+        'WHERE contact_id IN (SELECT id FROM (' + matching + ')) GROUP BY contact_id, kind) '
+        'GROUP BY kind', params)}
+    return most
 
 
 def export_contacts_with_fields(
@@ -409,8 +526,8 @@ def export_contacts_with_fields(
         only = f'AND c.id IN ({",".join("?" * len(contact_ids))}) '
         params = [*params, *contact_ids]
     rows = db.execute(
-        'SELECT c.id, c.type, c.name, c.email, c.phone, c.notes, '
-        'cf.field_name, cf.field_value, ' + _TAGS_COLUMN +
+        'SELECT c.id, c.type, c.name, c.email, c.email_label, c.phone, c.phone_label, '
+        'c.notes, cf.field_name, cf.field_value, ' + _EXTRAS_COLUMN + ', ' + _TAGS_COLUMN +
         ' FROM contacts c LEFT JOIN custom_fields cf ON cf.contact_id = c.id '
         'WHERE c.id IN (SELECT id FROM (' + matching + ')) ' + only +
         'ORDER BY c.name COLLATE NOCASE, c.id, cf.id', params,
@@ -418,9 +535,13 @@ def export_contacts_with_fields(
     for _, group in itertools.groupby(rows, key=operator.itemgetter('id')):
         contact_rows = list(group)  # one contact's rows, not the table
         head = contact_rows[0]
+        values = {kind: [(head[kind], head[f'{kind}_label'])] if head[kind] else []
+                  for kind in ('email', 'phone')}
+        for kind, label, value in json.loads(head['extras']):
+            values[kind].append((value, label))
         yield {
-            'type': head['type'], 'name': head['name'], 'email': head['email'],
-            'phone': head['phone'], 'notes': head['notes'],
+            'type': head['type'], 'name': head['name'], 'emails': values['email'],
+            'phones': values['phone'], 'notes': head['notes'],
             'custom_fields': [
                 (r['field_name'], r['field_value'])
                 for r in contact_rows if r['field_name'] is not None
@@ -432,10 +553,11 @@ def export_contacts_with_fields(
 def find_duplicates(
     db: sqlite3.Connection,
     name: str,
-    phone: str | None = None,
+    phones: Iterable[str] = (),
     exclude_id: int | None = None,
 ) -> list[str]:
-    """Find duplicate contacts by name or phone. Returns list of warning messages.
+    """Find duplicate contacts by name or by any of `phones`. Returns list of warning
+    messages.
 
     CL-0066: the phone region is read from settings rather than passed in. The
     stored phone keys are derived under that region, so a caller supplying a
@@ -453,29 +575,53 @@ def find_duplicates(
     if rows:
         warnings.append(f'A contact named "{name}" already exists.')
 
-    if phone:
+    region = stored_region(db)
+    for phone in phones:
         # Compare on the normalized E.164 form so the same number typed
         # differently ('+1 202-555-0123' vs '2025550123') is still caught
         # (CL-0013). That form is stored per contact (CL-0066), so this is a
         # single indexed lookup. An unparseable number keys on its raw string
         # (_phone_key) and matches only an identical raw string.
-        target = _phone_key(phone, stored_region(db))
+        target = value_key('phone', phone, region)
         rows = db.execute(
-            f'SELECT c.name FROM contact_lookup l '
-            f'JOIN contacts c ON c.id = l.contact_id '
-            f'WHERE l.phone_key = ? {id_filter} LIMIT 1',
-            [target, *base_params],
+            'SELECT c.name FROM (SELECT contact_id FROM contact_lookup WHERE phone_key = ? '
+            "UNION SELECT contact_id FROM contact_extras WHERE kind = 'phone' AND match_key = ?) l "
+            f'JOIN contacts c ON c.id = l.contact_id WHERE 1 {id_filter} LIMIT 1',
+            [target, target, *base_params],
         ).fetchall()
         if rows:
-            warnings.append(f'Phone number already used by "{rows[0]["name"]}".')
+            warnings.append(f'Phone number {phone} already used by "{rows[0]["name"]}".')
 
     return warnings
 
 
 # The columns each duplicate group row carries; templates/duplicates.html reads
-# these. Unqualified so the name and phone queries' JOIN (contact_lookup has none
-# of them) and the single-table query share one list.
+# these. Unqualified: contact_lookup, which the name query joins, has none of them.
 _DUPLICATE_COLUMNS = 'id, type, name, email, phone'
+
+
+def _shared_values(
+    db: sqlite3.Connection, kind: str, main_keys: str, limit: int,
+) -> list[list[sqlite3.Row]]:
+    """The groups of contacts that share an email or a phone, as a main one or an
+    extra. `main_keys` selects the contact_id and key of each main one."""
+    # UNION, so that a contact is in a group once.
+    held = (f'({main_keys} UNION SELECT contact_id, match_key FROM contact_extras '
+            'WHERE kind = ? AND match_key IS NOT NULL)')
+    keys = db.execute(
+        f'SELECT key FROM {held} GROUP BY key HAVING COUNT(*) > 1 LIMIT ?', [kind, limit],
+    ).fetchall()
+    return [
+        db.execute(
+            f'SELECT {_DUPLICATE_COLUMNS}, COALESCE((SELECT value FROM contact_extras e '
+            'WHERE e.contact_id = contacts.id AND e.kind = ? AND e.match_key = ?), '
+            f'{kind}) AS matched FROM contacts '
+            f'WHERE id IN (SELECT contact_id FROM {held} WHERE key = ?) '
+            'ORDER BY name COLLATE NOCASE LIMIT ?',
+            [kind, row['key'], kind, row['key'], MAX_DUPLICATE_GROUP_SIZE + 1],
+        ).fetchall()
+        for row in keys
+    ]
 
 
 def find_all_duplicates(
@@ -485,7 +631,8 @@ def find_all_duplicates(
     """Scan all contacts for duplicates by name, email, and phone.
 
     Returns a dict with keys 'name', 'email', 'phone'.  Each value is a list
-    of groups, where each group is a list of Row objects sharing the same value.
+    of groups, where each group is a list of Row objects sharing the same value. An
+    email or phone row also has `matched`, the value it shares, which may be an extra.
 
     ``limit`` caps the number of groups per category (CL-0066) -- the scan used
     to return every match, so a large address book rendered an unbounded page.
@@ -495,7 +642,6 @@ def find_all_duplicates(
     """
     limit = max(1, limit)
     result: dict[str, list[list[sqlite3.Row]]] = {'name': [], 'email': [], 'phone': []}
-    cols = _DUPLICATE_COLUMNS
 
     # Duplicate names, by the same key as find_duplicates (CL-0156)
     name_groups = db.execute(
@@ -505,7 +651,7 @@ def find_all_duplicates(
     ).fetchall()
     for row in name_groups:
         contacts = db.execute(
-            f'SELECT {cols} FROM contacts '
+            f'SELECT {_DUPLICATE_COLUMNS} FROM contacts '
             'JOIN contact_lookup l ON l.contact_id = contacts.id '
             'WHERE l.name_key = ? ORDER BY name COLLATE NOCASE LIMIT ?',
             [row['name_key'], MAX_DUPLICATE_GROUP_SIZE + 1],
@@ -513,19 +659,9 @@ def find_all_duplicates(
         result['name'].append(contacts)
 
     # Duplicate emails (case-insensitive, skip NULLs)
-    email_groups = db.execute(
-        "SELECT LOWER(email) AS norm_email "
-        "FROM contacts WHERE email IS NOT NULL AND email != '' "
-        "GROUP BY norm_email HAVING COUNT(*) > 1 LIMIT ?",
-        [limit],
-    ).fetchall()
-    for row in email_groups:
-        contacts = db.execute(
-            f"SELECT {cols} FROM contacts "
-            "WHERE LOWER(email) = ? ORDER BY name COLLATE NOCASE LIMIT ?",
-            [row['norm_email'], MAX_DUPLICATE_GROUP_SIZE + 1],
-        ).fetchall()
-        result['email'].append(contacts)
+    result['email'] = _shared_values(
+        db, 'email', "SELECT id AS contact_id, LOWER(email) AS key FROM contacts "
+        "WHERE email IS NOT NULL AND email != ''", limit)
 
     # Duplicate phones: bucket by the normalized E.164 form so the same number
     # typed differently ('+27 11 555 0001' vs '0115550001') groups together,
@@ -534,19 +670,9 @@ def find_all_duplicates(
     # BY over an index instead of a full scan re-parsing every phone in Python.
     # _phone_key stores NULL for an absent or empty phone, which this skips, and
     # keys an unparseable number on its raw string.
-    phone_groups = db.execute(
-        'SELECT phone_key FROM contact_lookup WHERE phone_key IS NOT NULL '
-        'GROUP BY phone_key HAVING COUNT(*) > 1 LIMIT ?',
-        [limit],
-    ).fetchall()
-    for row in phone_groups:
-        contacts = db.execute(
-            f'SELECT {cols} FROM contacts '
-            'JOIN contact_lookup l ON l.contact_id = contacts.id '
-            'WHERE l.phone_key = ? ORDER BY name COLLATE NOCASE LIMIT ?',
-            [row['phone_key'], MAX_DUPLICATE_GROUP_SIZE + 1],
-        ).fetchall()
-        result['phone'].append(contacts)
+    result['phone'] = _shared_values(
+        db, 'phone', 'SELECT contact_id, phone_key AS key FROM contact_lookup '
+        'WHERE phone_key IS NOT NULL', limit)
 
     return result
 
@@ -580,7 +706,8 @@ def contact_version(db: sqlite3.Connection, contact_ids: Sequence[int]) -> str:
     change they never showed (CL-0339). updated_at will not do: a sync moves it
     even when nothing changed."""
     shown = [
-        [*(contact[key] for key in ('type', 'name', 'email', 'phone', 'notes')),
+        [*(contact[key] for key in ('type', 'name', 'notes')),
+         contact_values(db, contact_id, 'email'), contact_values(db, contact_id, 'phone'),
          [(cf['field_name'], cf['field_value']) for cf in get_custom_fields(db, contact_id)],
          sorted(get_contact_tags(db, contact_id))]
         for contact_id in sorted(contact_ids) if (contact := get_contact(db, contact_id))
@@ -595,6 +722,22 @@ def get_custom_fields(db: sqlite3.Connection, contact_id: int) -> list[sqlite3.R
         'SELECT * FROM custom_fields WHERE contact_id = ? ORDER BY id',
         [contact_id],
     ).fetchall()
+
+
+def get_extras(db: sqlite3.Connection, contact_id: int) -> list[sqlite3.Row]:
+    """The contact's emails and phones after its main ones, by kind and position."""
+    return db.execute(
+        'SELECT * FROM contact_extras WHERE contact_id = ? ORDER BY kind, position',
+        [contact_id],
+    ).fetchall()
+
+
+def contact_values(db: sqlite3.Connection, contact_id: int, kind: str) -> list[tuple[str, str]]:
+    """Every email, or every phone, of a contact as (value, label), main first."""
+    contact = get_contact(db, contact_id)
+    main = [(contact[kind], contact[f'{kind}_label'])] if contact and contact[kind] else []
+    return main + [(row['value'], row['label'])
+                   for row in get_extras(db, contact_id) if row['kind'] == kind]
 
 
 def _mark_edited(db: sqlite3.Connection, contact_id: int) -> None:
@@ -1246,15 +1389,38 @@ FIELD_CAPS: dict[str, int] = {
     'email': MAX_EMAIL_LEN,
     'phone': MAX_PHONE_LEN,
     'notes': MAX_NOTES_LEN,
+    'label': MAX_LABEL_LEN,
 }
 
+# What contacts already hold, by FIELD_CAPS key: see held_fields.
+HeldFields = Mapping[str, Set[str]]
+_NOTHING_HELD: HeldFields = {}
 
-def field_over_cap(
-    key: str, value: str | None, stored: Sequence[sqlite3.Row] = (),
-) -> bool:
-    """True when `value` is longer than FIELD_CAPS[key] and is not a value
-    already held by one of the `stored` rows: the contact's own when editing,
-    every contact involved when merging (CL-0159), none for a new contact.
+
+def held_fields(db: sqlite3.Connection, contact_ids: Sequence[int]) -> dict[str, set[str]]:
+    """The names, emails, phones, notes and labels these contacts hold, extras
+    included, without their outer spaces and with single line breaks."""
+    marks = ','.join('?' * len(contact_ids))
+    contacts = db.execute(
+        'SELECT name, email, phone, notes, email_label, phone_label '
+        f'FROM contacts WHERE id IN ({marks})', [*contact_ids]).fetchall()
+    extras = db.execute(
+        f'SELECT kind, value, label FROM contact_extras WHERE contact_id IN ({marks})',
+        [*contact_ids]).fetchall()
+    held = [(key, row[key]) for row in contacts for key in ('name', 'email', 'phone', 'notes')]
+    held += [('label', row[f'{kind}_label']) for row in contacts for kind in ('email', 'phone')]
+    held += [pair for row in extras
+             for pair in ((row['kind'], row['value']), ('label', row['label']))]
+    fields: dict[str, set[str]] = {key: set() for key in FIELD_CAPS}
+    for key, value in held:
+        fields[key].add(unix_lines(value or '').strip())
+    return fields
+
+
+def field_over_cap(key: str, value: str | None, held: HeldFields = _NOTHING_HELD) -> bool:
+    """True when `value` is longer than FIELD_CAPS[key] and is not in `held`: the
+    contact's own values when editing, those of every contact involved when merging
+    (CL-0159), none for a new contact.
 
     google_sync._upsert_person writes contacts without these caps, so a
     Google-pulled name or note can exceed them. Such a value, left as it is,
@@ -1264,25 +1430,19 @@ def field_over_cap(
     """
     if not value or len(value) <= FIELD_CAPS[key]:
         return False
-
-    def norm(s: str) -> str:
-        return unix_lines(s).strip()
-
-    return all(norm(value) != norm(row[key] or '') for row in stored)
+    return unix_lines(value).strip() not in held.get(key, ())
 
 
 def held_values(db: sqlite3.Connection, contact_ids: Sequence[int]) -> set[str]:
     """What these contacts already hold that may be saved as a custom value
-    whatever its length: their custom values, and the emails and phones a merge
-    keeps as custom fields. For custom_value_over_cap."""
+    whatever its length: their custom values, emails and phones, any of which a merge
+    or an import may keep as a custom field. For custom_value_over_cap."""
     marks = ','.join('?' * len(contact_ids))
     rows = db.execute(
-        f'SELECT field_value AS value FROM custom_fields WHERE contact_id IN ({marks}) '
-        f'UNION SELECT email FROM contacts WHERE id IN ({marks}) '
-        f'UNION SELECT phone FROM contacts WHERE id IN ({marks})',
-        [*contact_ids] * 3,
-    )
-    return {unix_lines(row['value']).strip() for row in rows if row['value']}
+        f'SELECT field_value FROM custom_fields WHERE contact_id IN ({marks})', [*contact_ids])
+    fields = held_fields(db, contact_ids)
+    return ({unix_lines(row['field_value']).strip() for row in rows}
+            | fields['email'] | fields['phone'])
 
 
 def custom_value_over_cap(value: str, held: Set[str] = frozenset()) -> bool:
@@ -1294,38 +1454,67 @@ def custom_value_over_cap(value: str, held: Set[str] = frozenset()) -> bool:
 
 def fields_over_cap(
     name: str,
-    email: str | None,
-    phone: str | None,
+    emails: LabelledValues,
+    phones: LabelledValues,
     notes: str | None,
-    stored: Sequence[sqlite3.Row] = (),
+    held: HeldFields = _NOTHING_HELD,
 ) -> list[tuple[str, int]]:
-    """(label, cap) of each core field that field_over_cap refuses. The contact
+    """(what it is, cap) of each core field that field_over_cap refuses. An email or
+    phone is named by its first characters, as there may be several. The contact
     form and the model both ask here, and word the answer their own way."""
-    return [
-        (label, FIELD_CAPS[key]) for key, label, value in (
-            ('name', 'Name', name),
-            ('email', 'Email', email),
-            ('phone', 'Phone', phone),
-            ('notes', 'Notes', notes),
-        ) if field_over_cap(key, value, stored)
-    ]
+    fields: list[tuple[str, str, str | None]] = [('name', 'Name', name)]
+    for kind, values in (('email', emails), ('phone', phones)):
+        for value, label in values:
+            fields += [(kind, f'{kind.capitalize()} "{value[:20]}…"', value),
+                       ('label', f'The label of "{value[:40]}"', label)]
+    fields.append(('notes', 'Notes', notes))
+    return [(what, FIELD_CAPS[key]) for key, what, value in fields
+            if field_over_cap(key, value, held)]
 
 
 def _validate_field_lengths(
     name: str,
-    email: str | None,
-    phone: str | None,
+    emails: LabelledValues,
+    phones: LabelledValues,
     notes: str | None,
-    stored: Sequence[sqlite3.Row] = (),
+    held: HeldFields = _NOTHING_HELD,
 ) -> None:
     """Bound the core contact fields, for every caller of this module including
-    the importers; `stored` is passed when editing or merging (field_over_cap).
+    the importers; `held` is passed when editing or merging (field_over_cap).
 
     Paired with _validate_contact_type at each write site, so the import paths
     get the same limits the contact form does (CL-0067).
     """
-    for label, cap in fields_over_cap(name, email, phone, notes, stored):
-        raise ValueError(f'{label} exceeds {cap} characters')
+    for what, cap in fields_over_cap(name, emails, phones, notes, held):
+        raise ValueError(f'{what} exceeds {cap} characters')
+
+
+def too_many_values(
+    db: sqlite3.Connection, emails: LabelledValues, phones: LabelledValues,
+    contact_id: int | None = None,
+) -> list[str]:
+    """A message for each kind with more than MAX_EXTRAS beside the main one. A
+    contact that Google took past the limit may keep what it has (CL-0299), so
+    values it already holds are not refused."""
+    region = stored_region(db)
+    messages = []
+    for kind, values in (('email', emails), ('phone', phones)):
+        keys = {value_key(kind, value, region)
+                for value, _ in _distinct_values(kind, values, region)}
+        held = {value_key(kind, value, region) for value, _ in
+                (contact_values(db, contact_id, kind) if contact_id is not None else ())}
+        if len(keys) > MAX_EXTRAS + 1 and not keys <= held:
+            messages.append(f'A contact can have at most {MAX_EXTRAS + 1} {kind}s, '
+                            f'and this one would have {len(keys)}.')
+    return messages
+
+
+def _validate_value_counts(
+    db: sqlite3.Connection, emails: LabelledValues, phones: LabelledValues,
+    contact_id: int | None = None,
+) -> None:
+    for message in too_many_values(db, emails, phones, contact_id):
+        raise ValueError(message)
 
 
 def classify_contact_type(org: str | None, has_personal_name: bool) -> str:
@@ -1354,8 +1543,42 @@ def insert_custom_fields(
     )
 
 
-# The core fields (type, name, email, phone, notes) are written in these places,
-# and a new core field must reach every one or those contacts silently lose it:
+def write_values(
+    db: sqlite3.Connection, contact_id: int, emails: LabelledValues, phones: LabelledValues,
+) -> None:
+    """Replace every email and phone of a contact, main and extra (split_main). An
+    extra keeps its at_google mark. A main one has none and counts as held by Google
+    once the contact is linked, so it gets the mark on becoming an extra. Runs inside
+    the caller's transaction; the caller runs sync_lookup after it."""
+    region = stored_region(db)
+    contact = db.execute(
+        'SELECT email, phone, google_id FROM contacts WHERE id = ?', [contact_id]).fetchone()
+    at_google = {(row['kind'], row['match_key'])
+                 for row in get_extras(db, contact_id) if row['at_google']}
+    db.execute('DELETE FROM contact_extras WHERE contact_id = ?', [contact_id])
+    for kind, values in (('email', emails), ('phone', phones)):
+        if contact['google_id'] and contact[kind]:
+            at_google.add((kind, value_key(kind, contact[kind], region)))
+        main, extras = split_main(kind, values, region)
+        db.execute(f'UPDATE contacts SET {kind} = ?, {kind}_label = ? WHERE id = ?',
+                   [*main, contact_id])
+        keyed = [(value_key(kind, value, region), value, label) for value, label in extras]
+        db.executemany(
+            'INSERT INTO contact_extras '
+            '(contact_id, kind, position, label, value, match_key, at_google) '
+            'VALUES (?, ?, ?, ?, ?, ?, ?)',
+            [(contact_id, kind, position, label, value, key, (kind, key) in at_google)
+             for position, (key, value, label) in enumerate(keyed, start=1)])
+
+
+def _main_phone(db: sqlite3.Connection, contact_id: int) -> str | None:
+    """For sync_lookup, once write_values has chosen it."""
+    return db.execute('SELECT phone FROM contacts WHERE id = ?', [contact_id]).fetchone()['phone']
+
+
+# The core fields (type, name, notes, and the emails and phones, which write_values
+# writes) are written in these places, and a new core field must reach every one or
+# those contacts silently lose it:
 # create_contact (INSERT), _write_contact (UPDATE; behind update_contact and
 # merge_contacts), _insert_imported and _fill_existing (import_contact's INSERT
 # and additive UPDATE), and google_sync._upsert_person (its own UPDATE and
@@ -1366,14 +1589,15 @@ def create_contact(
     db: sqlite3.Connection,
     contact_type: str,
     name: str,
-    email: str | None = None,
-    phone: str | None = None,
+    emails: LabelledValues = (),
+    phones: LabelledValues = (),
     notes: str | None = None,
     custom_fields: list[tuple[str, str]] | None = None,
     tags: list[str] | None = None,
 ) -> int:
     _validate_contact_type(contact_type)
-    _validate_field_lengths(name, email, phone, notes)
+    _validate_field_lengths(name, emails, phones, notes)
+    _validate_value_counts(db, emails, phones)
     _validate_custom_field_names(custom_fields)
 
     # `with db` commits on success and rolls back on any error, so a failed
@@ -1381,38 +1605,46 @@ def create_contact(
     # connection for a later commit() to flush.
     with db:
         cursor = db.execute(
-            'INSERT INTO contacts (type, name, email, phone, notes) VALUES (?, ?, ?, ?, ?)',
-            [contact_type, name, email, phone, notes],
+            'INSERT INTO contacts (type, name, notes) VALUES (?, ?, ?)',
+            [contact_type, name, notes],
         )
         contact_id = cursor.lastrowid
         if contact_id is None:  # an INSERT always sets it; an assert vanishes under -O
             raise RuntimeError('INSERT into contacts returned no row id')
+        write_values(db, contact_id, emails, phones)
         if custom_fields:
             insert_custom_fields(db, contact_id, custom_fields)
         # create_contact has its own INSERT path (not via _write_contact), so it
         # makes its own tag write inside this transaction (CL-0037).
         set_contact_tags(db, contact_id, tags or [])
-        sync_lookup(db, contact_id, name, phone)  # CL-0066
+        sync_lookup(db, contact_id, name, _main_phone(db, contact_id))  # CL-0066
         _mark_edited(db, contact_id)
     return contact_id
 
 
 def _keep_replaced_values(
-    db: sqlite3.Connection, contact_id: int, new: dict[str, str | None]
+    db: sqlite3.Connection, contact_id: int, emails: LabelledValues, phones: LabelledValues,
+    notes: str | None,
 ) -> None:
     """Record each value of a contact at Google that this edit replaces or removes
     (CL-0328). Runs before the edit, inside its transaction. A contact being sent
-    to Google for the first time counts: it is linked when the answer comes."""
+    to Google for the first time counts: it is linked when the answer comes. The
+    same number typed another way is not replaced: a sync matches it by its key."""
     old = db.execute(
-        'SELECT email, phone, notes FROM contacts WHERE id = :id AND (google_id IS NOT NULL '
+        'SELECT notes FROM contacts WHERE id = :id AND (google_id IS NOT NULL '
         'OR EXISTS (SELECT 1 FROM creates_sent WHERE contact_id = :id))',
         {'id': contact_id}).fetchone()
     if old is None:
         return
+    region = stored_region(db)
+    gone = [('notes', old['notes'])] if old['notes'] and old['notes'] != notes else []
+    for kind, values in (('email', emails), ('phone', phones)):
+        kept = {value_key(kind, value, region) for value, _ in values if value}
+        gone += [(kind, value) for value, _ in contact_values(db, contact_id, kind)
+                 if value_key(kind, value, region) not in kept]
     db.executemany(
         'INSERT OR IGNORE INTO replaced_values (contact_id, field, value) VALUES (?, ?, ?)',
-        [(contact_id, field, old[field]) for field, value in new.items()
-         if old[field] and old[field] != value])
+        [(contact_id, field, value) for field, value in gone])
 
 
 def get_replaced_values(db: sqlite3.Connection, contact_id: int) -> list[tuple[str, str]]:
@@ -1431,14 +1663,14 @@ def _write_contact(
     contact_id: int,
     contact_type: str,
     name: str,
-    email: str | None = None,
-    phone: str | None = None,
+    emails: LabelledValues = (),
+    phones: LabelledValues = (),
     notes: str | None = None,
     custom_fields: list[tuple[str, str]] | None = None,
     tags: list[str] | None = None,
     merged_ids: Sequence[int] = (),
 ) -> None:
-    """Validate, UPDATE a contact, and replace its custom fields + tags — WITHOUT a
+    """Validate, UPDATE a contact, and replace its emails, phones, custom fields + tags — WITHOUT a
     transaction of its own, so a caller can compose it into a larger atomic
     block. `update_contact` wraps this in `with db:`; `merge_contacts` runs it
     alongside the loser deletes in one transaction. Validating here means every
@@ -1446,26 +1678,24 @@ def _write_contact(
     contact, or by one of `merged_ids` when merging, may be over its cap."""
     _validate_contact_type(contact_type)
     ids = [contact_id, *merged_ids]
-    stored = db.execute(
-        'SELECT name, email, phone, notes FROM contacts '
-        f'WHERE id IN ({",".join("?" * len(ids))})', ids,
-    ).fetchall()
-    _validate_field_lengths(name, email, phone, notes, stored)
+    _validate_field_lengths(name, emails, phones, notes, held_fields(db, ids))
+    _validate_value_counts(db, emails, phones, contact_id)
     _validate_custom_field_names(custom_fields, held_values(db, ids))
-    _keep_replaced_values(db, contact_id, {'email': email, 'phone': phone, 'notes': notes})
+    _keep_replaced_values(db, contact_id, emails, phones, notes)
 
     db.execute(
         """UPDATE contacts
-           SET type=?, name=?, email=?, phone=?, notes=?,
+           SET type=?, name=?, notes=?,
                updated_at=strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
            WHERE id=?""",
-        [contact_type, name, email, phone, notes, contact_id],
+        [contact_type, name, notes, contact_id],
     )
+    write_values(db, contact_id, emails, phones)
     db.execute('DELETE FROM custom_fields WHERE contact_id = ?', [contact_id])
     if custom_fields:
         insert_custom_fields(db, contact_id, custom_fields)
     set_contact_tags(db, contact_id, tags or [])  # CL-0037
-    sync_lookup(db, contact_id, name, phone)  # CL-0066
+    sync_lookup(db, contact_id, name, _main_phone(db, contact_id))  # CL-0066
     # _write_contact backs update_contact AND merge_contacts (survivor); both are
     # genuine user edits, so mark the row edited (CL-0033). create_contact and
     # import_contact INSERT directly (not via here), so they mark separately.
@@ -1477,8 +1707,8 @@ def update_contact(
     contact_id: int,
     contact_type: str,
     name: str,
-    email: str | None = None,
-    phone: str | None = None,
+    emails: LabelledValues = (),
+    phones: LabelledValues = (),
     notes: str | None = None,
     custom_fields: list[tuple[str, str]] | None = None,
     tags: list[str] | None = None,
@@ -1488,7 +1718,7 @@ def update_contact(
     # update can't silently wipe a contact's existing custom fields.
     with db:
         _write_contact(
-            db, contact_id, contact_type, name, email, phone, notes,
+            db, contact_id, contact_type, name, emails, phones, notes,
             custom_fields, tags,
         )
 
@@ -1525,7 +1755,8 @@ TRASH_DAYS = 30
 # The contacts columns kept under their own names in a trash row's `data`. A new
 # column, or a new table with a row per contact, must be kept here too:
 # tests/test_trash.py fails until it is.
-_TRASHED_COLUMNS = ('type', 'name', 'email', 'phone', 'notes', 'etag', 'created_at', 'updated_at')
+_TRASHED_COLUMNS = ('type', 'name', 'email', 'email_label', 'phone', 'phone_label', 'notes',
+                    'etag', 'created_at', 'updated_at')
 
 
 def trash_contacts(db: sqlite3.Connection, contact_ids: Iterable[int], reason: str) -> int:
@@ -1552,6 +1783,8 @@ def trash_contacts(db: sqlite3.Connection, contact_ids: Iterable[int], reason: s
             'custom_fields': [(f['field_name'], f['field_value'])
                               for f in get_custom_fields(db, contact_id)],
             'tags': get_contact_tags(db, contact_id),
+            'extras': [(e['kind'], e['label'], e['value'], e['at_google'])
+                       for e in get_extras(db, contact_id)],
         }
         db.execute(
             'INSERT INTO trash (contact_id, google_id, reason, sent_identity, sent_at, '
@@ -1615,9 +1848,18 @@ def _insert_trashed(
         f'INSERT INTO contacts (id, google_id, {", ".join(columns)}) '
         f'VALUES (?, ?{", ?" * len(columns)})',
         [contact_id, row['google_id'], *(data[column] for column in columns)])
+    extras = data.get('extras', [])
+    emails, phones = (
+        contact_values(db, contact_id, kind)
+        + [(value, label) for of, label, value, _ in extras if of == kind]
+        for kind in ('email', 'phone'))
+    write_values(db, contact_id, emails, phones)
+    db.executemany(
+        'UPDATE contact_extras SET at_google = ? WHERE contact_id = ? AND kind = ? AND value = ?',
+        [(at_google, contact_id, kind, value) for kind, _, value, at_google in extras])
     insert_custom_fields(db, contact_id, [(n, v) for n, v in data.get('custom_fields', [])])
     _link_tags(db, contact_id, data.get('tags', []))
-    sync_lookup(db, contact_id, data['name'], data.get('phone'))
+    sync_lookup(db, contact_id, data['name'], _main_phone(db, contact_id))
     if data.get('favourite'):
         db.execute('INSERT INTO contact_favourites (contact_id) VALUES (?)', [contact_id])
     if data.get('edited_at'):
@@ -1717,10 +1959,12 @@ def import_contact(
     import row. `last_id` is the newest contact it may match: one added by the
     same import is another person (CL-0330). Matches an existing contact by email
     (case-insensitive), or by name when the row has no email; on a match, fills
-    only a blank phone or notes and adds only not-yet-present custom-field names — never overwrites
+    only a blank label or notes and adds only the emails, phones and custom-field names it
+    lacks — never overwrites
     (import-merge spec INV-1). Returns (contact_id, 'created' | 'updated', dropped), where dropped
-    counts the new custom fields past MAX_CUSTOM_FIELDS. Takes a parsed dict
-    because the importer builds fields dynamically from the column mapping.
+    counts the new custom fields past MAX_CUSTOM_FIELDS and the new emails and phones past
+    MAX_EXTRAS. Takes a parsed dict because the importer builds fields dynamically from
+    the column mapping; its `emails` and `phones` are LabelledValues.
 
     Runs inside the caller's import_transaction. Without one it still saves the
     row, but takes no lock before the lookup (CL-0149). A refused row
@@ -1728,12 +1972,15 @@ def import_contact(
     contact_type = (fields.get('type') or '').strip() or 'individual'
     _validate_contact_type(contact_type)
     name = re.sub(r'\s*\n\s*', ' ', unix_lines(fields.get('name') or '').strip())
-    email = (fields.get('email') or '').strip() or None
-    phone = (fields.get('phone') or '').strip() or None
+    region = stored_region(db)
+    emails, phones = (
+        _distinct_values(kind, [(v.strip(), label) for v, label in fields.get(f'{kind}s') or ()],
+                         region)
+        for kind in ('email', 'phone'))
     # The CSV preview form re-posts the file, which turns line breaks into CRLF.
     notes = unix_lines(fields.get('notes') or '').strip() or None
     custom_fields = [(fn, unix_lines(fv)) for fn, fv in custom_fields or []]
-    _validate_field_lengths(name, email, phone, None)
+    _validate_field_lengths(name, emails, phones, None)
     if notes and len(notes) > MAX_IMPORTED_LEN:
         raise ValueError(f'Notes exceeds {MAX_IMPORTED_LEN} characters')
 
@@ -1742,15 +1989,20 @@ def import_contact(
     # (CL-0291).
     db.execute('SAVEPOINT import_row')
     try:
-        match_id = _find_import_match(db, email, name, phone, last_id)
+        match_id = _find_import_match(
+            db, emails[0][0] if emails else None, name, phones[0][0] if phones else None, last_id)
         if match_id is None:
             kept = custom_fields[:MAX_CUSTOM_FIELDS]
             _validate_custom_field_names(kept, _importable(kept))
-            contact_id = _insert_imported(db, contact_type, name, email, phone, notes, kept)
-            action, dropped = 'created', len(custom_fields) - len(kept)
+            room = MAX_EXTRAS + 1
+            contact_id = _insert_imported(
+                db, contact_type, name, emails[:room], phones[:room], notes, kept)
+            action = 'created'
+            dropped = (len(custom_fields) - len(kept)
+                       + len(emails[room:]) + len(phones[room:]))
         else:
             contact_id, action = match_id, 'updated'
-            dropped = _fill_existing(db, match_id, phone, notes, custom_fields)
+            dropped = _fill_existing(db, match_id, emails, phones, notes, custom_fields)
     except ValueError:
         db.execute('ROLLBACK TO import_row')
         db.execute('RELEASE import_row')
@@ -1768,13 +2020,15 @@ def _find_import_match(
     db: sqlite3.Connection, email: str | None, name: str,
     phone: str | None = None, last_id: int | None = None,
 ) -> int | None:
-    """The id import_contact merges into: a contact with this email
+    """The id import_contact merges into: a contact with this email, main or extra
     (case-insensitive) or, for a row with no email, one with this name; else
     None. Of several, one that also has this name, then this phone, then the
     lowest id. A row whose email matches nobody is a new person even when the
     name is taken (CL-0145)."""
     if email:
-        same = "c.email != '' AND LOWER(c.email) = LOWER(:email)"
+        same = ("(c.email != '' AND LOWER(c.email) = LOWER(:email) OR c.id IN "
+                "(SELECT contact_id FROM contact_extras "
+                "WHERE kind = 'email' AND match_key = :email_key))")
     elif name:
         same = 'l.name_key = :name_key'
     else:
@@ -1783,7 +2037,8 @@ def _find_import_match(
         'SELECT c.id FROM contacts c LEFT JOIN contact_lookup l ON l.contact_id = c.id '
         f'WHERE {same} AND (:last_id IS NULL OR c.id <= :last_id) '
         'ORDER BY l.name_key IS :name_key DESC, c.phone IS :phone DESC, c.id LIMIT 1',
-        {'email': email, 'name_key': fold_key(name), 'phone': phone, 'last_id': last_id},
+        {'email': email, 'email_key': (email or '').lower(), 'name_key': fold_key(name),
+         'phone': phone, 'last_id': last_id},
     ).fetchone()
     return row['id'] if row else None
 
@@ -1797,49 +2052,61 @@ def _insert_imported(
     db: sqlite3.Connection,
     contact_type: str,
     name: str,
-    email: str | None,
-    phone: str | None,
+    emails: LabelledValues,
+    phones: LabelledValues,
     notes: str | None,
     custom_fields: list[tuple[str, str]],
 ) -> int:
     """INSERT a new contact from an import row. Runs inside the caller's
     import_transaction. Writes no tags: add_imported_tags does."""
     cursor = db.execute(
-        'INSERT INTO contacts (type, name, email, phone, notes) VALUES (?, ?, ?, ?, ?)',
-        [contact_type, name, email, phone, notes],
+        'INSERT INTO contacts (type, name, notes) VALUES (?, ?, ?)',
+        [contact_type, name, notes],
     )
     new_id = cursor.lastrowid
     if new_id is None:  # as in create_contact
         raise RuntimeError('INSERT into contacts returned no row id')
+    write_values(db, new_id, emails, phones)
     if custom_fields:
         insert_custom_fields(db, new_id, custom_fields)
-    sync_lookup(db, new_id, name, phone)  # CL-0066
+    sync_lookup(db, new_id, name, _main_phone(db, new_id))  # CL-0066
     _mark_edited(db, new_id)
     return new_id
+
+
+def _with_room(
+    kind: str, own: LabelledValues, new: LabelledValues, region: str,
+) -> tuple[list[tuple[str, str]], int]:
+    """A contact's own emails or phones, then the new ones it lacks while there is
+    room (MAX_EXTRAS), and how many had none. An own value with no label takes the
+    new one's."""
+    values = _distinct_values(kind, [*own, *new], region)
+    room = max(MAX_EXTRAS + 1, len(own))    # Google may have taken it past the limit
+    return values[:room], len(values[room:])
 
 
 def _fill_existing(
     db: sqlite3.Connection,
     match_id: int,
-    phone: str | None,
+    emails: LabelledValues,
+    phones: LabelledValues,
     notes: str | None,
     custom_fields: list[tuple[str, str]],
 ) -> int:
-    """Additively update the matched contact: fill phone and notes only when the
-    existing value is blank (never overwrite), add only custom-field names it
-    lacks, up to MAX_CUSTOM_FIELDS. Returns how many fields had no room. The
-    email is never filled: a row with one matched on it. Runs inside
-    the caller's import_transaction."""
+    """Additively update the matched contact: fill notes only when the existing value
+    is blank (never overwrite), and add only the emails and phones (_with_room) and
+    the custom-field names it lacks, up to MAX_CUSTOM_FIELDS. Returns how many had
+    no room. Runs inside the caller's import_transaction."""
     existing = db.execute(
-        'SELECT name, phone, notes FROM contacts WHERE id = ?', [match_id]
+        'SELECT name, notes FROM contacts WHERE id = ?', [match_id]
     ).fetchone()
-
-    def _fill(new: str | None, old: str | None) -> str | None:
-        return new if (new and not (old or '').strip()) else old
-
-    new_phone = _fill(phone, existing['phone'])
-    new_notes = _fill(notes, existing['notes'])
-    core_changed = (new_phone, new_notes) != (existing['phone'], existing['notes'])
+    new_notes = notes if notes and not (existing['notes'] or '').strip() else existing['notes']
+    region = stored_region(db)
+    own_emails, own_phones = (contact_values(db, match_id, kind) for kind in ('email', 'phone'))
+    all_emails, lost_emails = _with_room('email', own_emails, emails, region)
+    all_phones, lost_phones = _with_room('phone', own_phones, phones, region)
+    core_changed = ((all_emails, all_phones, new_notes)
+                    != (own_emails, own_phones, existing['notes']))
     # Add only custom-field names the contact doesn't already have
     # (case-insensitive, matching idx_cf_unique).
     existing_names = {
@@ -1853,13 +2120,14 @@ def _fill_existing(
     to_add = missing[:max(0, MAX_CUSTOM_FIELDS - len(existing_names))]
     if core_changed or to_add:
         db.execute(
-            "UPDATE contacts SET phone=?, notes=?, "
+            "UPDATE contacts SET notes=?, "
             "updated_at=strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id=?",
-            [new_phone, new_notes, match_id],
+            [new_notes, match_id],
         )
+        write_values(db, match_id, all_emails, all_phones)
         # CL-0066: this path never changes the name, but it can fill a blank
         # phone, which re-keys the contact for duplicate detection.
-        sync_lookup(db, match_id, existing['name'], new_phone)
+        sync_lookup(db, match_id, existing['name'], _main_phone(db, match_id))
     _validate_custom_field_names(to_add, _importable(to_add))
     if to_add:
         insert_custom_fields(db, match_id, to_add)
@@ -1867,7 +2135,7 @@ def _fill_existing(
     # match must not move edited_at (CL-0033).
     if core_changed or to_add:
         _mark_edited(db, match_id)
-    return len(missing) - len(to_add)
+    return len(missing) - len(to_add) + lost_emails + lost_phones
 
 
 def merge_contacts(
@@ -1879,8 +2147,8 @@ def merge_contacts(
     tags: list[str] | None = None,
 ) -> None:
     """Merge `loser_ids` into `survivor_id`: overwrite the survivor with the
-    chosen `fields` + `custom_fields` + `tags`, then move the losers to the trash.
-    One `with db:` block makes it
+    chosen `fields` (whose `emails` and `phones` are LabelledValues) + `custom_fields`
+    + `tags`, then move the losers to the trash. One `with db:` block makes it
     atomic (import-merge spec INV-3); `_write_contact` carries the validation (its INV-4)."""
     losers = list(dict.fromkeys(loser_ids))  # de-dupe, preserve order
     if not losers:
@@ -1903,7 +2171,7 @@ def merge_contacts(
 
         _write_contact(
             db, survivor_id, fields['type'], fields['name'],
-            fields.get('email'), fields.get('phone'), fields.get('notes'),
+            fields.get('emails') or (), fields.get('phones') or (), fields.get('notes'),
             custom_fields, tags, merged_ids=losers,
         )
         # The merged contact is a favourite if any of them was (CL-0336).

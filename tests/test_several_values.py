@@ -1,0 +1,540 @@
+"""Several emails and phones per contact, each with a label (CL-0299). A test of an
+invariant of docs/specs/CL-0299-several-phones-emails.md is named by its id."""
+
+from __future__ import annotations
+
+import csv
+import html
+import io
+import json
+import sqlite3
+import time
+
+import pytest
+
+import db as db_module
+import models
+import vcard
+from settings import stored_region, update_settings
+
+MIGRATION = '021_several_phones.sql'
+# One number and one address, each written two ways.
+PHONE, PHONE_AGAIN = '+27 82 123 4567', '082-123-4567'
+EMAIL, EMAIL_AGAIN = 'ann@example.com', 'Ann@Example.com'
+OTHER_PHONE = '+27 82 000 0002'
+
+
+def _post(client, url: str, follow: bool = False, **fields):
+    client.get('/contacts/new')
+    with client.session_transaction() as session:
+        token = session['_csrf_token']
+    return client.post(url, data={'_csrf_token': token, **fields}, follow_redirects=follow,
+                       content_type='multipart/form-data')
+
+
+def _rows(kind: str, *pairs: tuple[str, str]) -> dict[str, str]:
+    """The form fields of extra rows."""
+    fields = {f'{kind}_count': str(len(pairs))}
+    for i, (value, label) in enumerate(pairs):
+        fields |= {f'{kind}_value_{i}': value, f'{kind}_label_{i}': label}
+    return fields
+
+
+def _phones(db, contact_id: int = 1) -> list[tuple[str, str]]:
+    return models.contact_values(db, contact_id, 'phone')
+
+
+def _emails(db, contact_id: int = 1) -> list[tuple[str, str]]:
+    return models.contact_values(db, contact_id, 'email')
+
+
+def _marks(db, contact_id: int = 1) -> dict[str, int]:
+    return {r['value']: r['at_google'] for r in models.get_extras(db, contact_id)}
+
+
+def _link(db, contact_id: int = 1) -> None:
+    models.link_google_contact(db, contact_id, f'people/{contact_id}', 'e')
+    db.commit()
+
+
+# --- INV-1 ---------------------------------------------------------------------
+
+
+def _assert_inv_1(db) -> None:
+    """A main value beside every extra, no key twice, and each stored key right."""
+    region = stored_region(db)
+    ids = [r['id'] for r in db.execute('SELECT id FROM contacts')]
+    assert ids
+    for contact_id in ids:
+        contact = models.get_contact(db, contact_id)
+        for kind in ('email', 'phone'):
+            extras = [r for r in models.get_extras(db, contact_id) if r['kind'] == kind]
+            assert contact[kind] or not extras
+            keys = [models.value_key(kind, v, region)
+                    for v, _ in models.contact_values(db, contact_id, kind)]
+            assert len(set(keys)) == len(keys), keys
+            assert [r['match_key'] for r in extras] == keys[1:]
+
+
+@pytest.mark.parametrize('editing', [False, True])
+def test_inv_1_form_save(client, db, editing):
+    if editing:
+        models.create_contact(db, 'individual', 'Ann', [('old@example.com', '')], [('111', '')])
+    resp = _post(client, '/contacts/1' if editing else '/contacts', type='individual', name='Ann',
+                 email='', phone='',
+                 **_rows('email', (EMAIL, 'work'), ('', 'Home'), (EMAIL_AGAIN, '')),
+                 **_rows('phone', (PHONE, 'Mobile'), (PHONE_AGAIN, ''), (OTHER_PHONE, 'Holiday')))
+    assert resp.status_code == 302
+    _assert_inv_1(db)
+    assert _emails(db) == [(EMAIL, 'work')]
+    assert _phones(db) == [(PHONE, 'mobile'), (OTHER_PHONE, 'Holiday')]
+
+
+@pytest.mark.parametrize('into', ['a new contact', 'a match with no phone', 'a match with one'])
+@pytest.mark.parametrize('kind', ['csv', 'vcf'])
+def test_inv_1_import(client, db, kind, into):
+    if into != 'a new contact':
+        models.create_contact(db, 'individual', 'Ann', [(EMAIL, '')],
+                              [(PHONE, '')] if into == 'a match with one' else [])
+    if kind == 'csv':
+        text = (f'Name,Email,Email 2,Phone,Phone 2,Phone 3,Phone 4\n'
+                f'Ann,,{EMAIL},,{PHONE_AGAIN},{PHONE},{OTHER_PHONE}\n')
+        targets = ('name', 'email', 'email', 'phone', 'phone', 'phone', 'phone')
+        resp = _post(client, '/contacts/import/apply', csv_text=text, default_type='individual',
+                     **{f'map_{i}': t for i, t in enumerate(targets)})
+    else:
+        text = (f'BEGIN:VCARD\nVERSION:3.0\nFN:Ann\nEMAIL:\nEMAIL:{EMAIL_AGAIN}\nEMAIL:{EMAIL}\n'
+                f'TEL:\nTEL:{PHONE}\nTEL:{PHONE_AGAIN}\nTEL:{OTHER_PHONE}\nEND:VCARD\n')
+        resp = _post(client, '/contacts/import', file=(io.BytesIO(text.encode()), 'c.vcf'))
+    assert resp.status_code == 200
+    _assert_inv_1(db)
+    assert models.list_contacts(db)[1] == 1
+    assert len(_emails(db)) == 1
+    assert _phones(db) == [(PHONE, ''), (OTHER_PHONE, '')]
+
+
+def test_inv_1_merge(client, db):
+    models.create_contact(db, 'individual', 'Ann')
+    models.create_contact(db, 'individual', 'Ann', [(EMAIL, '')], [(PHONE, ''), (OTHER_PHONE, '')])
+    models.create_contact(db, 'individual', 'Ann', [(EMAIL_AGAIN, '')], [(PHONE_AGAIN, 'work')])
+    _post(client, '/contacts/merge/apply', survivor_id='1', loser_id=['2', '3'],
+          field_type='individual', field_name='Ann', field_email='', field_phone='', cf_count='0')
+    assert models.list_contacts(db)[1] == 1
+    _assert_inv_1(db)
+    assert _emails(db) == [(EMAIL, '')]
+    assert _phones(db) == [(PHONE, 'work'), (OTHER_PHONE, '')]
+
+
+def test_inv_1_restore(db):
+    models.create_contact(db, 'individual', 'Ann', [], [(PHONE, ''), (OTHER_PHONE, 'work')])
+    models.delete_contact(db, 1)
+    data = json.loads(db.execute('SELECT data FROM trash').fetchone()['data'])
+    data |= {'phone': None, 'extras': [['phone', '', PHONE, 1], ['phone', '', PHONE_AGAIN, 0],
+                                       *data['extras']]}
+    db.execute('UPDATE trash SET data = ?', [json.dumps(data)])
+    db.commit()
+    models.restore_contacts(db, [1], lambda i, ext: False)
+    _assert_inv_1(db)
+    assert _phones(db) == [(PHONE, ''), (OTHER_PHONE, 'work')]
+    assert db.execute('SELECT phone_key FROM contact_lookup').fetchone()[0] == '+27821234567'
+
+
+# --- INV-6 and the first start -------------------------------------------------
+
+
+@pytest.fixture()
+def old_db(tmp_path, monkeypatch):
+    """A database from before migration 021, not yet brought up to date."""
+    db = sqlite3.connect(tmp_path / 'old.db')
+    db.row_factory = sqlite3.Row
+    files = db_module._migration_files()
+    with monkeypatch.context() as patch:
+        patch.setattr(db_module, '_migration_files',
+                      lambda: [f for f in files if f < MIGRATION])
+        db_module.migrate(db)
+    yield db
+    db.close()
+
+
+def _old_contact(db, name: str, email: str | None, phone: str | None,
+                 fields: list[tuple[str, str]]) -> int:
+    with db:
+        contact_id = db.execute(
+            "INSERT INTO contacts (type, name, email, phone) VALUES ('individual', ?, ?, ?)",
+            [name, email, phone]).lastrowid
+        models.insert_custom_fields(db, contact_id, fields)
+    return contact_id
+
+
+def _fields(db, contact_id: int) -> list[tuple[str, str]]:
+    return [(r['field_name'], r['field_value']) for r in models.get_custom_fields(db, contact_id)]
+
+
+def test_inv_6_the_migration_keeps_every_value(old_db):
+    stay = [('Phone extension', '12'), ('Phone 3', 'call me'), ('Phone', '1'), ('Phones 2', '1'),
+            ('Phone 4b', '1'), ('Phone 6', '()'), ('Email 3', 'two words@example.com'),
+            ('Email 4', 'a@b@example.com'), ('Email 5', '@example.com'), ('Email 7', 'a@b\nc'),
+            ('Nick', PHONE)]
+    ann = _old_contact(old_db, 'Ann', EMAIL, PHONE, [
+        ('phone 10', '+27 (0)82 000.0010'), ('Phone 2', OTHER_PHONE),
+        ('EMAIL 2', 'ann@example.org'), *stay])
+    ben = _old_contact(old_db, 'Ben', None, None, [('Phone 2', PHONE), ('Email 2', EMAIL)])
+    old_db.execute(
+        "INSERT INTO sync_state (id, sync_token, last_synced_at) VALUES (1, 'T', 'then')")
+    old_db.commit()
+    db_module.migrate(old_db)
+    assert [tuple(r)[2:] for r in models.get_extras(old_db, ann)] == [
+        ('email', 1, '', 'ann@example.org', None, 0),
+        ('phone', 1, '', OTHER_PHONE, None, 0),
+        ('phone', 2, '', '+27 (0)82 000.0010', None, 0)]
+    assert _fields(old_db, ann) == stay
+    assert _fields(old_db, ben) == [('Phone 2', PHONE), ('Email 2', EMAIL)]
+    assert models.get_extras(old_db, ben) == []
+    assert tuple(old_db.execute(
+        'SELECT sync_token, last_synced_at FROM sync_state').fetchone()) == (None, 'then')
+
+
+def test_inv_1_first_start_after_the_upgrade(old_db):
+    """A moved number that repeats another goes, and each other one gets its key."""
+    _old_contact(old_db, 'Ann', EMAIL, PHONE, [
+        ('Phone 2', PHONE_AGAIN), ('Phone 3', OTHER_PHONE), ('Phone 4', '0820000002'),
+        ('Email 2', EMAIL_AGAIN)])
+    _old_contact(old_db, 'Ben', None, None, [('Phone 2', PHONE)])
+    old_db.execute("INSERT INTO settings (key, value) VALUES ('phone_region', 'ZA')")
+    old_db.commit()
+    db_module.migrate(old_db)
+    models.backfill_extra_keys(old_db)
+    _assert_inv_1(old_db)
+    assert _phones(old_db) == [(PHONE, ''), (OTHER_PHONE, '')]
+    assert _emails(old_db) == [(EMAIL, '')]
+
+
+def test_a_start_fills_the_keys(app, db):
+    from app import create_app
+    models.create_contact(db, 'individual', 'Ann', [], [(PHONE, ''), (OTHER_PHONE, '')])
+    db.execute('UPDATE contact_extras SET match_key = NULL')
+    db.commit()
+    create_app({**app.config})
+    _assert_inv_1(db)
+
+
+# --- INV-7 ---------------------------------------------------------------------
+
+
+def test_inv_7_a_vcard_gives_back_values_order_and_labels(client, db):
+    labels = [*models.LABELS, 'Zoë: a;b,c "d" \\e', '']
+    emails = [(f'a{i}@example.com', label) for i, label in enumerate(labels)]
+    phones = [(f'+27 82 000 {i:04}', label) for i, label in enumerate(reversed(labels))]
+    models.create_contact(db, 'individual', 'Ann', emails, phones)
+    text = client.get('/contacts/export/vcard').get_data()
+    with db:
+        db.execute('DELETE FROM contacts')
+    _post(client, '/contacts/import', file=(io.BytesIO(text), 'c.vcf'))
+    new_id = models.list_contacts(db)[0][0]['id']
+    assert (_emails(db, new_id), _phones(db, new_id)) == (emails, phones)
+
+
+def test_each_label_is_written_as_the_spec_says():
+    labels = ['home', 'work', 'mobile', 'homeFax', 'workFax', 'pager', 'Holiday house']
+    card = ''.join(vcard.iter_emit([{
+        'type': 'individual', 'name': 'Ann', 'emails': [], 'notes': None,
+        'phones': [('1', label) for label in labels]}]))
+    assert card.split('\r\n')[4:12] == [
+        'TEL;TYPE=HOME:1', 'TEL;TYPE=WORK:1', 'TEL;TYPE=CELL:1', 'TEL;TYPE=HOME,FAX:1',
+        'TEL;TYPE=WORK,FAX:1', 'TEL;TYPE=PAGER:1', 'item1.TEL:1',
+        'item1.X-ABLabel:Holiday house']
+
+
+# --- INV-9 ---------------------------------------------------------------------
+
+
+def test_inv_9_values_and_labels_are_escaped(client, db):
+    bad = "<script>alert('x')</script>"
+    models.create_contact(db, 'individual', 'Ann')
+    form = {'type': 'individual', 'name': 'Ann', 'phone': PHONE, 'phone_label': bad,
+            **_rows('phone', (OTHER_PHONE, bad))}
+    assert _post(client, '/contacts/1', **form).status_code == 302
+    assert _phones(db) == [(PHONE, bad), (OTHER_PHONE, bad)]
+    with db:        # as a sync stores it: the form would refuse such an email
+        models.write_values(db, 1, [(bad, ''), (bad + '2', bad)], _phones(db))
+    models.create_contact(db, 'individual', 'Ann', [(bad + '2', '')])
+    pages = {
+        'contact': client.get('/contacts/1'),
+        'form': client.get('/contacts/1/edit'),
+        'refused form': _post(client, '/contacts/1', **{**form, 'name': ''}),
+        'list': client.get('/contacts'),
+        'duplicates': client.get('/contacts/duplicates'),
+        'merge': _post(client, '/contacts/merge', selected=['1', '2']),
+        'search': client.get('/contacts', query_string={'q': bad + '2'}),
+    }
+    for name, resp in pages.items():
+        page = resp.get_data(as_text=True)
+        assert '<script>alert' not in page, name
+        assert bad in html.unescape(page), name
+
+
+# --- The form and the contact page ---------------------------------------------
+
+
+def test_the_form_shows_every_value_and_saves_the_same(client, db):
+    emails = [(EMAIL, 'work'), ('ann@example.org', 'My own')]
+    phones = [(PHONE, 'homeFax'), (OTHER_PHONE, ''), ('+27 82 000 0003', 'mobile')]
+    models.create_contact(db, 'individual', 'Ann', emails, phones)
+    page = client.get('/contacts/1/edit').get_data(as_text=True)
+    rows = {**_rows('email', ('ann@example.org', 'My own')),
+            **_rows('phone', (OTHER_PHONE, ''), ('+27 82 000 0003', 'Mobile'))}
+    for name, value in {'email': EMAIL, 'email_label': 'Work', 'phone': PHONE,
+                        'phone_label': 'Home fax', **rows}.items():
+        tag = page.split(f'name="{name}"', 1)[1].split('>', 1)[0]
+        assert f'value="{html.escape(value)}"' in tag, name
+    assert '<option value="Home fax">' in page
+    _post(client, '/contacts/1', type='individual', name='Ann', email=EMAIL, email_label='WORK',
+          phone=PHONE, phone_label='home FAX', **rows)
+    assert (_emails(db), _phones(db)) == (emails, phones)
+
+
+def test_a_removed_row_leaves_a_gap(client, db):
+    _post(client, '/contacts', type='individual', name='Ann', phone=PHONE, phone_count='3',
+          phone_value_2=OTHER_PHONE, phone_label_2='Work')
+    assert _phones(db) == [(PHONE, ''), (OTHER_PHONE, 'work')]
+
+
+@pytest.mark.parametrize('rows, message', [
+    (_rows('phone', ('call me', '')), 'Invalid phone number: "call me".'),
+    (_rows('email', ('nobody', '')), 'Invalid email address: "nobody".'),
+    (_rows('phone', (OTHER_PHONE, 'L' * 51)),
+     f'The label of "{OTHER_PHONE}" must be 50 characters or fewer.'),
+    (_rows('phone', *((f'+27 82 000 {i:04}', '') for i in range(21))),
+     'A contact can have at most 21 phones, and this one would have 22.'),
+])
+def test_a_refused_row_is_named_and_kept_on_the_form(client, db, rows, message):
+    resp = _post(client, '/contacts', type='individual', name='Ann', phone=PHONE, **rows)
+    page = html.unescape(resp.get_data(as_text=True))
+    assert resp.status_code == 400
+    assert message in page
+    assert all(f'value="{value}"' in page for name, value in rows.items() if '_value_' in name)
+    assert models.list_contacts(db)[1] == 0
+
+
+def test_a_contact_past_the_limits_through_google_can_be_edited(client, db):
+    held = [(PHONE, ''), ('*111#', 'L' * 60), *((f'+27 82 000 {i:04}', '') for i in range(23))]
+    models.create_contact(db, 'individual', 'Ann')
+    with db:
+        models.write_values(db, 1, [], held)
+    form = {'type': 'individual', 'name': 'Ann B', 'phone': PHONE}
+    assert _post(client, '/contacts/1', **form, **_rows('phone', *held[1:])).status_code == 302
+    assert _phones(db) == held
+    new = _post(client, '/contacts/1', **form, **_rows('phone', *held[2:], ('+27 82 111 1111', '')))
+    assert new.status_code == 400
+    with pytest.raises(ValueError, match='at most 21 phones'):
+        models.update_contact(db, 1, 'individual', 'Ann', [], [*held, ('+27 82 111 1111', '')])
+
+
+def test_the_contact_page_links_every_value(client, db):
+    models.create_contact(db, 'individual', 'Ann', [(EMAIL, ''), ('a?b@example.com', 'homeFax')],
+                          [(PHONE, 'mobile'), (OTHER_PHONE, 'Holiday')])
+    page = client.get('/contacts/1').get_data(as_text=True)
+    order = [page.index(text) for text in (
+        f'<a href="mailto:{EMAIL}">{EMAIL}</a>',
+        '<a href="mailto:a%3Fb@example.com">a?b@example.com</a> <small>Home fax</small>',
+        f'<a href="tel:{PHONE}">{PHONE}</a> <small>Mobile</small>',
+        f'<a href="tel:{OTHER_PHONE}">{OTHER_PHONE}</a> <small>Holiday</small>')]
+    assert order == sorted(order)
+
+
+@pytest.mark.parametrize('label', ['work', 'mobile'])
+def test_a_form_opened_before_an_extra_changed_is_not_saved(client, db, label):
+    """An extra and its label count as what the form showed (CL-0339)."""
+    models.create_contact(db, 'individual', 'Ann', [], [(PHONE, ''), (OTHER_PHONE, 'work')])
+    version = models.contact_version(db, [1])
+    with db:
+        models.write_values(db, 1, [], [(PHONE, ''), (OTHER_PHONE, label)])
+    resp = _post(client, '/contacts/1', type='individual', name='Ann', phone=PHONE,
+                 version=version, **_rows('phone', (OTHER_PHONE, 'work')))
+    page = html.unescape(resp.get_data(as_text=True))
+    assert (resp.status_code, f'Phone 2 is now: {OTHER_PHONE} (Mobile)' in page) == (
+        (302, False) if label == 'work' else (400, True))
+
+
+def test_store_label():
+    assert [models.store_label(t) for t in ('Home Fax', 'homefax', ' MOBILE ', 'My\n Own\x00', '')
+            ] == ['homeFax', 'homeFax', 'mobile', 'My Own', '']
+
+
+# --- What Google holds ----------------------------------------------------------
+
+
+def test_an_extra_keeps_its_google_mark_through_an_edit(db):
+    models.create_contact(db, 'individual', 'Ann', [], [
+        (PHONE, ''), (OTHER_PHONE, ''), ('+27 82 000 0003', '')])
+    _link(db)
+    db.execute('UPDATE contact_extras SET at_google = 1 WHERE position = 1')
+    # The main number becomes an extra: it was at Google. The new one never was.
+    models.update_contact(db, 1, 'individual', 'Ann', [], [
+        ('+27 82 000 0004', ''), ('082 000 0002', 'work'), ('+27 82 000 0003', ''), (PHONE, ''),
+        ('+27 82 000 0005', '')])
+    assert _marks(db) == {'082 000 0002': 1, '+27 82 000 0003': 0, PHONE: 1, '+27 82 000 0005': 0}
+
+
+def test_a_main_number_never_at_google_is_not_marked(db):
+    models.create_contact(db, 'individual', 'Ann', [], [(PHONE, '')])
+    models.update_contact(db, 1, 'individual', 'Ann', [], [(OTHER_PHONE, ''), (PHONE, '')])
+    assert _marks(db) == {PHONE: 0}
+
+
+def test_every_removed_value_of_a_linked_contact_is_recorded(db):
+    models.create_contact(db, 'individual', 'Ann', [(EMAIL, ''), ('b@example.com', '')], [
+        (PHONE, ''), (OTHER_PHONE, ''), ('+27 82 000 0003', '')])
+    _link(db)
+    models.update_contact(db, 1, 'individual', 'Ann', [(EMAIL_AGAIN, '')], [
+        ('+27 82 000 0003', ''), (PHONE_AGAIN, '')])
+    assert sorted(models.get_replaced_values(db, 1)) == [
+        ('email', 'b@example.com'), ('phone', OTHER_PHONE)]
+
+
+# --- Search and duplicates ------------------------------------------------------
+
+
+@pytest.mark.parametrize('typed', ['example.org', '000 0002', '082 0000 002'])
+def test_search_finds_an_extra(db, typed):
+    models.create_contact(db, 'individual', 'Ann', [(EMAIL, ''), ('ann@example.org', '')],
+                          [(PHONE, ''), (OTHER_PHONE, '')])
+    models.create_contact(db, 'individual', 'Ben', [('b@example.com', '')], [('+27 82 9', '')])
+    assert [c['name'] for c in models.list_contacts(db, search=typed)[0]] == ['Ann']
+
+
+def test_a_new_contact_is_warned_of_for_each_phone(db):
+    models.create_contact(db, 'individual', 'Ann', [], [(PHONE, ''), (OTHER_PHONE, '')])
+    assert models.find_duplicates(db, 'Ben', ['082 0000 002', PHONE_AGAIN, '123']) == [
+        'Phone number 082 0000 002 already used by "Ann".',
+        f'Phone number {PHONE_AGAIN} already used by "Ann".']
+    assert models.find_duplicates(db, 'Ben', [OTHER_PHONE], exclude_id=1) == []
+
+
+def test_the_duplicates_page_compares_extras(client, db):
+    ann = models.create_contact(db, 'individual', 'Ann', [(EMAIL, ''), ('b@example.com', '')],
+                                [(PHONE, ''), (OTHER_PHONE, '')])
+    ben = models.create_contact(db, 'individual', 'Ben', [('B@example.com', '')],
+                                [('+27 82 9', ''), ('0820000002', '')])
+    cat = models.create_contact(db, 'individual', 'Cat', [], [('1', ''), (OTHER_PHONE, '')])
+    groups = models.find_all_duplicates(db)
+    assert {key: [[r['id'] for r in group] for group in found] for key, found in groups.items()} \
+        == {'name': [], 'email': [[ann, ben]], 'phone': [[ann, ben, cat]]}
+    page = client.get('/contacts/duplicates').get_data(as_text=True)
+    assert f'<strong>{OTHER_PHONE}</strong>' in page     # the number they share, not Ann's main one
+    assert f'<strong>{PHONE}</strong>' not in page
+
+
+def test_a_new_phone_region_changes_the_keys_of_extras(db):
+    models.create_contact(db, 'individual', 'Ann', [], [('1', ''), ('0412345678', '')])
+    assert update_settings(db, {'phone_region': 'AU'}) == []
+    assert models.get_extras(db, 1)[0]['match_key'] == '+61412345678'
+
+
+# --- Import and export ----------------------------------------------------------
+
+
+def _import(db, **fields):
+    return models.import_contact(db, {'type': 'individual', 'name': 'Other', **fields})
+
+
+def test_an_import_adds_what_a_contact_lacks_and_changes_nothing(db):
+    models.create_contact(db, 'individual', 'Ann', [(EMAIL, ''), ('b@example.com', 'home')],
+                          [(PHONE, 'mobile'), (OTHER_PHONE, '')])
+    got = _import(db, emails=[('B@example.com', 'work'), ('c@example.com', 'work')],
+                  phones=[('+27 82 000 0003', ''), (PHONE_AGAIN, 'work'), ('082 000 0002', 'home')])
+    assert got == (1, 'updated', 0)     # matched on the extra email
+    assert _emails(db) == [(EMAIL, ''), ('b@example.com', 'home'), ('c@example.com', 'work')]
+    assert _phones(db) == [(PHONE, 'mobile'), (OTHER_PHONE, 'home'), ('+27 82 000 0003', '')]
+
+
+def test_an_import_that_adds_nothing_is_not_an_edit(db):
+    models.create_contact(db, 'individual', 'Ann', [(EMAIL, '')], [(PHONE, 'work'), ('1', '')])
+    db.execute('DELETE FROM contact_edits')
+    _import(db, emails=[(EMAIL, '')], phones=[('1', ''), (PHONE_AGAIN, 'home')])
+    assert models.get_edited_at(db, 1) is None
+
+
+@pytest.mark.parametrize('matched', [True, False])
+def test_an_import_stops_at_the_limit(db, matched):
+    numbers = [(f'+27 82 000 {i:04}', '') for i in range(25)]
+    if matched:
+        models.create_contact(db, 'individual', 'Ann', [(EMAIL, '')], numbers[:2])
+    assert _import(db, emails=[(EMAIL, '')], phones=numbers)[2] == 4
+    assert _phones(db) == numbers[:21]
+
+
+def test_an_imported_label_is_cut_at_its_limit(client, db):
+    card = f'BEGIN:VCARD\nFN:Ann\nitem1.TEL:{PHONE}\nitem1.X-ABLabel:{"L" * 60}\nEND:VCARD\n'
+    page = _post(client, '/contacts/import', file=(io.BytesIO(card.encode()), 'c.vcf'))
+    assert 'was cut to 50 characters' in page.get_data(as_text=True)
+    assert _phones(db) == [(PHONE, 'L' * 50)]
+
+
+def test_the_csv_export_has_a_column_for_each_extra(client, db):
+    models.create_contact(db, 'individual', 'Ann', [(EMAIL, 'work')], [
+        (PHONE, ''), (OTHER_PHONE, 'home'), ('+27 82 000 0003', '')])
+    models.create_contact(db, 'individual', 'Ben', [
+        ('b@example.com', ''), ('=1+1@example.com', '')])
+    rows = list(csv.reader(io.StringIO(client.get('/contacts/export').get_data(as_text=True))))
+    assert rows[0][7:] == ['Tags', 'Email 2', 'Phone 2', 'Phone 3']
+    assert [r[8:] for r in rows[1:]] == [
+        ['', OTHER_PHONE, '+27 82 000 0003'], ["'=1+1@example.com", '', '']]
+    only_ben = client.get('/contacts/export?q=Ben').get_data(as_text=True)
+    assert next(csv.reader(io.StringIO(only_ben)))[7:] == ['Tags', 'Email 2']
+
+
+# --- Merge ----------------------------------------------------------------------
+
+
+def test_a_merge_keeps_every_value_with_its_label(client, db):
+    models.create_contact(db, 'individual', 'Ann', [(EMAIL, 'home')], [
+        (PHONE, 'work'), (OTHER_PHONE, 'mobile')])
+    models.create_contact(db, 'individual', 'Ann', [], [
+        ('+27 82 000 0003', 'Holiday'), (PHONE_AGAIN, 'main'), ('+27 82 000 0004', 'pager')])
+    _post(client, '/contacts/merge/apply', survivor_id='1', loser_id=['2'], cf_count='0',
+          field_type='individual', field_name='Ann', field_email=EMAIL,
+          field_phone='+27 82 000 0003')
+    assert _emails(db) == [(EMAIL, 'home')]
+    assert _phones(db) == [('+27 82 000 0003', 'Holiday'), (PHONE, 'work'),
+                           (OTHER_PHONE, 'mobile'), ('+27 82 000 0004', 'pager')]
+
+
+def test_a_merge_past_the_limit_is_refused(client, db):
+    for start in (0, 11):
+        models.create_contact(db, 'individual', 'Ann', [], [
+            (f'+27 82 000 {i:04}', '') for i in range(start, start + 11)])
+    page = _post(client, '/contacts/merge/apply', follow=True, survivor_id='1', loser_id=['2'],
+                 cf_count='0', field_type='individual', field_name='Ann',
+                 field_phone='+27 82 000 0000').get_data(as_text=True)
+    assert 'at most 21 phones, and this one would have 22' in page
+    assert models.list_contacts(db)[1] == 2
+
+
+# --- Speed (DESIGN.md §7.1) -----------------------------------------------------
+
+
+def _best_ms(client, url: str) -> float:
+    times = []
+    for _ in range(3):
+        start = time.perf_counter()
+        assert client.get(url).status_code == 200
+        times.append((time.perf_counter() - start) * 1000)
+    return min(times)
+
+
+def test_the_list_and_a_search_stay_fast_with_many_extras(client, db):
+    with db:
+        db.executemany(
+            "INSERT INTO contacts (type, name, phone) VALUES ('individual', ?, ?)",
+            [(f'Person {i:05}', f'+27 82 1{i:02}') for i in range(10_000)])
+        # The first phone of each contact is its main one.
+        db.executemany(
+            'INSERT INTO contact_extras (contact_id, kind, position, value, match_key) '
+            "VALUES (?, 'phone', ?, ?, ?)",
+            [(i, p, f'+27 8{p} 2{i:06}', f'+278{p}2{i:06}')
+             for i in range(1, 10_001) for p in (1, 2)])
+    models.backfill_lookup(db)
+    assert b'Person 09998' in client.get('/contacts?q=081+2009999').data
+    assert _best_ms(client, '/contacts?per_page=100') < 100
+    assert _best_ms(client, '/contacts?q=2009999') < 200

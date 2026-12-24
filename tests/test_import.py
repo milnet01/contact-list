@@ -39,15 +39,15 @@ class TestSanitizeFieldName:
 class TestImportContact:
     def test_creates_new(self, db):
         cid, action, _dropped = models.import_contact(
-            db, {'type': 'individual', 'name': 'Alice', 'email': 'a@b.com'}, []
+            db, {'type': 'individual', 'name': 'Alice', 'emails': [('a@b.com', '')]}, []
         )
         assert action == 'created'
         assert models.get_contact(db, cid)['name'] == 'Alice'
 
     def test_matches_existing_by_email_case_insensitive(self, db):
-        existing = models.create_contact(db, 'individual', 'Alice', 'a@b.com')
+        existing = models.create_contact(db, 'individual', 'Alice', [('a@b.com', '')])
         cid, action, _dropped = models.import_contact(
-            db, {'type': 'individual', 'name': 'Alice Smith', 'email': 'A@B.COM'}, []
+            db, {'type': 'individual', 'name': 'Alice Smith', 'emails': [('A@B.COM', '')]}, []
         )
         assert action == 'updated'
         assert cid == existing
@@ -60,9 +60,9 @@ class TestImportContact:
 
     def test_same_name_with_another_email_is_a_new_contact(self, db):
         # CL-0145: a name match for a row that has an email merged two people.
-        models.create_contact(db, 'individual', 'John Smith', 'john1@y.com')
+        models.create_contact(db, 'individual', 'John Smith', [('john1@y.com', '')])
         cid, action, _dropped = models.import_contact(
-            db, {'type': 'individual', 'name': 'John Smith', 'email': 'john2@y.com'}, []
+            db, {'type': 'individual', 'name': 'John Smith', 'emails': [('john2@y.com', '')]}, []
         )
         assert action == 'created'
         assert models.get_contact(db, cid)['email'] == 'john2@y.com'
@@ -98,14 +98,14 @@ class TestImportContact:
         assert db.execute('SELECT COUNT(*) FROM contacts').fetchone()[0] == 1
 
     def test_additive_fills_blank_only_never_overwrites(self, db):
-        cid = models.create_contact(db, 'individual', 'Carol', 'c@x.com', None)
+        cid = models.create_contact(db, 'individual', 'Carol', [('c@x.com', '')], [])
         models.import_contact(
             db,
-            {'type': 'individual', 'name': 'Carol', 'phone': '555-9', 'notes': 'hi'},
+            {'type': 'individual', 'name': 'Carol', 'phones': [('555-9', '')], 'notes': 'hi'},
             [],
         )
         models.import_contact(
-            db, {'type': 'individual', 'name': 'Carol', 'phone': '555-0'}, [])
+            db, {'type': 'individual', 'name': 'Carol', 'phones': [('555-0', '')]}, [])
         c = models.get_contact(db, cid)
         assert c['email'] == 'c@x.com'   # existing non-empty kept
         assert c['phone'] == '555-9'     # was blank -> filled
@@ -125,15 +125,16 @@ class TestImportContact:
         assert cfs['city'] == 'Cape Town'  # new added
 
     @pytest.mark.parametrize(('row', 'wanted'), [
-        ({'name': 'Bob', 'email': 'home@x.com'}, 'Bob'),
-        ({'name': 'Ann', 'phone': '+1 202-555-0111'}, 'Ann 2'),
+        ({'name': 'Bob', 'emails': [('home@x.com', '')]}, 'Bob'),
+        ({'name': 'Ann', 'phones': [('+1 202-555-0111', '')]}, 'Ann 2'),
     ])
     def test_the_closest_of_several_matches(self, db, row, wanted):
         # CL-0330: the first one by id got the other person's details.
         ids = {
-            'Ann': models.create_contact(db, 'individual', 'Ann', 'home@x.com', '+1 202-555-0100'),
-            'Bob': models.create_contact(db, 'individual', 'Bob', 'home@x.com'),
-            'Ann 2': models.create_contact(db, 'individual', 'Ann', None, '+1 202-555-0111'),
+            'Ann': models.create_contact(db, 'individual', 'Ann', [('home@x.com', '')],
+                                         [('+1 202-555-0100', '')]),
+            'Bob': models.create_contact(db, 'individual', 'Bob', [('home@x.com', '')]),
+            'Ann 2': models.create_contact(db, 'individual', 'Ann', [], [('+1 202-555-0111', '')]),
         }
         assert models.import_contact(db, {'type': 'individual', **row})[:2] == (
             ids[wanted], 'updated')
@@ -145,7 +146,7 @@ class TestImportContact:
         db.execute("UPDATE contacts SET email = '' WHERE id = ?", [existing])
         db.commit()
         cid, action, _dropped = models.import_contact(
-            db, {'type': 'individual', 'name': 'Erin', 'email': ''}, []
+            db, {'type': 'individual', 'name': 'Erin', 'emails': [('', '')]}, []
         )
         assert action == 'updated'
         assert cid == existing
@@ -153,12 +154,12 @@ class TestImportContact:
 
 class TestMergeContacts:
     def test_merges_and_deletes_losers(self, db):
-        a = models.create_contact(db, 'individual', 'Ann', 'ann@x.com')
-        b = models.create_contact(db, 'individual', 'Ann', None, '555-1')
+        a = models.create_contact(db, 'individual', 'Ann', [('ann@x.com', '')])
+        b = models.create_contact(db, 'individual', 'Ann', [], [('555-1', '')])
         models.merge_contacts(
             db, a, [b],
-            {'type': 'individual', 'name': 'Ann', 'email': 'ann@x.com',
-             'phone': '555-1', 'notes': None},
+            {'type': 'individual', 'name': 'Ann', 'emails': [('ann@x.com', '')],
+             'phones': [('555-1', '')], 'notes': None},
             [],
         )
         survivor = models.get_contact(db, a)
@@ -174,7 +175,7 @@ class TestMergeContacts:
         assert len(b_cf_before) == 1
         models.merge_contacts(db, a, [b],
                               {'type': 'individual', 'name': 'Ann',
-                               'email': None, 'phone': None, 'notes': None}, [])
+                               'emails': [], 'phones': [], 'notes': None}, [])
         # Loser gone; its custom_fields row cascaded away (no orphan).
         orphan = db.execute(
             'SELECT COUNT(*) FROM custom_fields WHERE contact_id = ?', [b]
@@ -186,14 +187,14 @@ class TestMergeContacts:
         with pytest.raises(ValueError):
             models.merge_contacts(db, a, [a],
                                   {'type': 'individual', 'name': 'Ann',
-                                   'email': None, 'phone': None, 'notes': None}, [])
+                                   'emails': [], 'phones': [], 'notes': None}, [])
 
     def test_rejects_empty_losers(self, db):
         a = models.create_contact(db, 'individual', 'Ann')
         with pytest.raises(ValueError):
             models.merge_contacts(db, a, [],
                                   {'type': 'individual', 'name': 'Ann',
-                                   'email': None, 'phone': None, 'notes': None}, [])
+                                   'emails': [], 'phones': [], 'notes': None}, [])
 
     @pytest.mark.parametrize('gone', ['survivor', 'loser'])
     def test_a_contact_already_deleted_stops_the_whole_merge(self, db, gone):
@@ -206,7 +207,7 @@ class TestMergeContacts:
         with pytest.raises(ValueError, match=rf'not found: \[{missing}\]'):
             models.merge_contacts(db, survivor, losers,
                                   {'type': 'individual', 'name': 'Merged',
-                                   'email': None, 'phone': None, 'notes': None}, [])
+                                   'emails': [], 'phones': [], 'notes': None}, [])
         assert models.get_contact(db, a)['name'] == 'Ann'
         assert models.get_contact(db, b)['name'] == 'Bea'
 

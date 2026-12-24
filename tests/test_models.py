@@ -12,7 +12,8 @@ from db import get_db
 
 class TestCreateContact:
     def test_basic(self, db):
-        cid = models.create_contact(db, 'individual', 'Alice', 'a@b.com', '555-1234')
+        cid = models.create_contact(db, 'individual', 'Alice', [('a@b.com', '')],
+                                    [('555-1234', '')])
         assert cid is not None
 
         c = models.get_contact(db, cid)
@@ -48,8 +49,8 @@ class TestListContacts:
         assert len(page4) == 1
 
     def test_search(self, db):
-        models.create_contact(db, 'individual', 'Alice Smith', 'alice@example.com')
-        models.create_contact(db, 'individual', 'Bob Jones', 'bob@example.com')
+        models.create_contact(db, 'individual', 'Alice Smith', [('alice@example.com', '')])
+        models.create_contact(db, 'individual', 'Bob Jones', [('bob@example.com', '')])
 
         results, total = models.list_contacts(db, search='alice')
         assert total == 1
@@ -153,7 +154,7 @@ def test_custom_fields_keep_the_order_they_were_saved_in(db):
 class TestUpdateContact:
     def test_update_fields(self, db):
         cid = models.create_contact(db, 'individual', 'Alice')
-        models.update_contact(db, cid, 'company', 'Alice Corp', email='a@corp.com')
+        models.update_contact(db, cid, 'company', 'Alice Corp', emails=[('a@corp.com', '')])
 
         c = models.get_contact(db, cid)
         assert c['type'] == 'company'
@@ -249,43 +250,43 @@ class TestFindDuplicates:
         assert 'Alice' in warnings[0]
 
     def test_phone_duplicate(self, db):
-        models.create_contact(db, 'individual', 'Alice', phone='+27 11 555 0001')
-        warnings = models.find_duplicates(db, 'Bob', phone='+27 11 555 0001')
+        models.create_contact(db, 'individual', 'Alice', phones=[('+27 11 555 0001', '')])
+        warnings = models.find_duplicates(db, 'Bob', phones=['+27 11 555 0001'])
         assert len(warnings) == 1
         assert 'Phone' in warnings[0]
 
     def test_exclude_self(self, db):
-        cid = models.create_contact(db, 'individual', 'Alice', phone='+27 11 555 0001')
-        warnings = models.find_duplicates(db, 'Alice', phone='+27 11 555 0001', exclude_id=cid)
+        cid = models.create_contact(db, 'individual', 'Alice', phones=[('+27 11 555 0001', '')])
+        warnings = models.find_duplicates(db, 'Alice', phones=['+27 11 555 0001'], exclude_id=cid)
         assert warnings == []
 
 
 class TestFindAllDuplicates:
     def test_no_duplicates(self, db):
-        models.create_contact(db, 'individual', 'Alice', 'a@b.com', '555-0001')
-        models.create_contact(db, 'individual', 'Bob', 'b@b.com', '555-0002')
+        models.create_contact(db, 'individual', 'Alice', [('a@b.com', '')], [('555-0001', '')])
+        models.create_contact(db, 'individual', 'Bob', [('b@b.com', '')], [('555-0002', '')])
         dupes = models.find_all_duplicates(db)
         assert dupes['name'] == []
         assert dupes['email'] == []
         assert dupes['phone'] == []
 
     def test_duplicate_names(self, db):
-        models.create_contact(db, 'individual', 'Alice', 'a1@b.com')
-        models.create_contact(db, 'individual', 'Alice', 'a2@b.com')
+        models.create_contact(db, 'individual', 'Alice', [('a1@b.com', '')])
+        models.create_contact(db, 'individual', 'Alice', [('a2@b.com', '')])
         dupes = models.find_all_duplicates(db)
         assert len(dupes['name']) == 1
         assert len(dupes['name'][0]) == 2
 
     def test_duplicate_emails(self, db):
-        models.create_contact(db, 'individual', 'Alice', 'shared@b.com')
-        models.create_contact(db, 'individual', 'Bob', 'shared@b.com')
+        models.create_contact(db, 'individual', 'Alice', [('shared@b.com', '')])
+        models.create_contact(db, 'individual', 'Bob', [('shared@b.com', '')])
         dupes = models.find_all_duplicates(db)
         assert len(dupes['email']) == 1
         assert len(dupes['email'][0]) == 2
 
     def test_duplicate_phones(self, db):
-        models.create_contact(db, 'individual', 'Alice', phone='555-0001')
-        models.create_contact(db, 'individual', 'Bob', phone='555-0001')
+        models.create_contact(db, 'individual', 'Alice', phones=[('555-0001', '')])
+        models.create_contact(db, 'individual', 'Bob', phones=[('555-0001', '')])
         dupes = models.find_all_duplicates(db)
         assert len(dupes['phone']) == 1
         assert len(dupes['phone'][0]) == 2
@@ -303,8 +304,8 @@ class TestFindAllDuplicates:
         # CL-0066: the region is no longer a parameter -- each contact's E.164
         # key is derived on write from the stored phone_region setting, whose
         # default is ZA.
-        models.create_contact(db, 'individual', 'Alice', phone='+27 11 555 0001')
-        models.create_contact(db, 'individual', 'Bob', phone='0115550001')
+        models.create_contact(db, 'individual', 'Alice', phones=[('+27 11 555 0001', '')])
+        models.create_contact(db, 'individual', 'Bob', phones=[('0115550001', '')])
         dupes = models.find_all_duplicates(db)
         assert len(dupes['phone']) == 1
         assert len(dupes['phone'][0]) == 2
@@ -312,7 +313,7 @@ class TestFindAllDuplicates:
 
 class TestExportContacts:
     def test_export(self, db):
-        models.create_contact(db, 'individual', 'Alice', 'a@b.com', notes='Test note')
+        models.create_contact(db, 'individual', 'Alice', [('a@b.com', '')], notes='Test note')
         models.create_contact(db, 'company', 'Acme')
         cursor = models.export_contacts(db)
         # A cursor, not a list: the CSV export streams rows off it (CL-0067).
@@ -354,23 +355,23 @@ class TestPhoneNormalizedDuplicates:
 
     def test_same_number_different_format_flagged(self, db):
         self._set_region(db, 'US')
-        models.create_contact(db, 'individual', 'Alice', phone='+1 202-555-0123')
+        models.create_contact(db, 'individual', 'Alice', phones=[('+1 202-555-0123', '')])
         # A differently-typed form of the same US number.
-        warnings = models.find_duplicates(db, 'Bob', '2025550123')
+        warnings = models.find_duplicates(db, 'Bob', ['2025550123'])
         assert any('already used by "Alice"' in w for w in warnings)
 
     def test_different_number_not_flagged(self, db):
         self._set_region(db, 'US')
-        models.create_contact(db, 'individual', 'Alice', phone='+1 202-555-0123')
-        warnings = models.find_duplicates(db, 'Bob', '+1 202-555-9999')
+        models.create_contact(db, 'individual', 'Alice', phones=[('+1 202-555-0123', '')])
+        warnings = models.find_duplicates(db, 'Bob', ['+1 202-555-9999'])
         assert not any('already used' in w for w in warnings)
 
     def test_unparseable_phone_falls_back_to_exact(self, db):
         # 'ext-12345' parses to nothing under US, so both the stored key and the
         # lookup key fall back to the raw string and still match.
         self._set_region(db, 'US')
-        models.create_contact(db, 'individual', 'Alice', phone='ext-12345')
-        warnings = models.find_duplicates(db, 'Bob', 'ext-12345')
+        models.create_contact(db, 'individual', 'Alice', phones=[('ext-12345', '')])
+        warnings = models.find_duplicates(db, 'Bob', ['ext-12345'])
         assert any('already used by "Alice"' in w for w in warnings)
 
 
@@ -635,14 +636,14 @@ class TestEditedAt:
         assert models.get_edited_at(db, cid) > '2020-01-01T00:00:00Z'
 
     def test_merge_marks_survivor_edited(self, db):
-        keep = models.create_contact(db, 'individual', 'Alice', 'a@x.com')
-        loser = models.create_contact(db, 'individual', 'Alice', 'a2@x.com')
+        keep = models.create_contact(db, 'individual', 'Alice', [('a@x.com', '')])
+        loser = models.create_contact(db, 'individual', 'Alice', [('a2@x.com', '')])
         # Clear both edited rows to isolate what merge does.
         db.execute('DELETE FROM contact_edits')
         db.commit()
         models.merge_contacts(
             db, keep, [loser],
-            {'type': 'individual', 'name': 'Alice', 'email': 'a@x.com'},
+            {'type': 'individual', 'name': 'Alice', 'emails': [('a@x.com', '')]},
         )
         assert models.get_edited_at(db, keep) is not None
 
@@ -671,7 +672,7 @@ class TestEditedAt:
         google_sync._upsert_person(db, person, 'US')
         db.commit()
         cid, action, _dropped = models.import_contact(
-            db, {'name': 'Nora', 'email': 'nora@x.com', 'type': 'individual'})
+            db, {'name': 'Nora', 'emails': [('nora@x.com', '')], 'type': 'individual'})
         assert action == 'updated'
         assert models.get_edited_at(db, cid) is None
 
@@ -681,7 +682,7 @@ class TestEditedAt:
         google_sync._upsert_person(db, person, 'US')
         db.commit()
         cid, action, _dropped = models.import_contact(
-            db, {'name': 'Omar', 'phone': '+1 202-555-0111', 'type': 'individual'})
+            db, {'name': 'Omar', 'phones': [('+1 202-555-0111', '')], 'type': 'individual'})
         assert action == 'updated'
         assert models.get_edited_at(db, cid) is not None
 
@@ -832,7 +833,7 @@ class TestFieldCaps:
         cid = models.create_contact(db, 'individual', 'Alice')
         with pytest.raises(ValueError):
             models.import_contact(
-                db, {'name': 'Alice', 'type': 'individual', 'phone': '0115550001'},
+                db, {'name': 'Alice', 'type': 'individual', 'phones': [('0115550001', '')]},
                 custom_fields=[('Bio', 'V' * (models.MAX_IMPORTED_LEN + 1))])
         assert models.get_contact(db, cid)['phone'] is None
 
@@ -859,7 +860,7 @@ class TestFieldCaps:
             {
                 'name': 'Normal Person',
                 'type': 'individual',
-                'email': 'normal@example.com',
+                'emails': [('normal@example.com', '')],
                 'notes': 'Well within every cap.',
             },
             custom_fields=[('Nickname', 'Norm')],
@@ -890,15 +891,15 @@ class TestLookupKeys:
 
     def test_create_stores_both_keys(self, db):
         cid = models.create_contact(
-            db, 'individual', 'Élodie', phone='+27 11 555 0001'
+            db, 'individual', 'Élodie', phones=[('+27 11 555 0001', '')]
         )
         row = self._keys(db, cid)
         assert row['letter'] == 'E'          # accent folded, as the nav expects
         assert row['phone_key'] == '+27115550001'
 
     def test_update_rewrites_both_keys(self, db):
-        cid = models.create_contact(db, 'individual', 'Alice', phone='0115550001')
-        models.update_contact(db, cid, 'individual', 'Zoë', phone='0115550002')
+        cid = models.create_contact(db, 'individual', 'Alice', phones=[('0115550001', '')])
+        models.update_contact(db, cid, 'individual', 'Zoë', phones=[('0115550002', '')])
         row = self._keys(db, cid)
         assert row['letter'] == 'Z'
         assert row['phone_key'] == '+27115550002'
@@ -915,7 +916,7 @@ class TestLookupKeys:
             assert total == expected, f'letter {letter!r} filter disagrees with its count'
 
     def test_delete_reaps_the_lookup_row(self, db):
-        cid = models.create_contact(db, 'individual', 'Alice', phone='0115550001')
+        cid = models.create_contact(db, 'individual', 'Alice', phones=[('0115550001', '')])
         models.delete_contact(db, cid)
         assert self._keys(db, cid) is None
 
@@ -942,7 +943,7 @@ class TestLookupKeys:
 
         # Stored under the ZA default, where these digits parse as a possible
         # ZA number and key to a +27 form -- the wrong bucket for a US number.
-        cid = models.create_contact(db, 'individual', 'Alice', phone='2025550123')
+        cid = models.create_contact(db, 'individual', 'Alice', phones=[('2025550123', '')])
         assert self._keys(db, cid)['phone_key'] == '+272025550123'
 
         assert settings_mod.update_settings(db, {'phone_region': 'US'}) == []
@@ -951,22 +952,22 @@ class TestLookupKeys:
 
     def test_duplicates_are_found_under_a_changed_phone_region(self, db):
         import settings as settings_mod
-        models.create_contact(db, 'individual', 'Alice', phone='2025550123')
+        models.create_contact(db, 'individual', 'Alice', phones=[('2025550123', '')])
         assert settings_mod.update_settings(db, {'phone_region': 'US'}) == []
         # The same number typed another way.
-        warnings = models.find_duplicates(db, 'Bob', '+1 202-555-0123')
+        warnings = models.find_duplicates(db, 'Bob', ['+1 202-555-0123'])
         assert any('already used by "Alice"' in w for w in warnings)
 
     def test_search_finds_a_phone_however_it_is_typed(self, db):
         # CL-0154
-        models.create_contact(db, 'individual', 'Alice', phone='+27 82 123 4567')
-        models.create_contact(db, 'individual', 'Bob', phone='+27 82 999 9999')
+        models.create_contact(db, 'individual', 'Alice', phones=[('+27 82 123 4567', '')])
+        models.create_contact(db, 'individual', 'Bob', phones=[('+27 82 999 9999', '')])
         for typed in ('0821234567', '082 123 4567', '+27821234567', '82 123'):
             rows, _total = models.list_contacts(db, search=typed)
             assert [r['name'] for r in rows] == ['Alice'], typed
 
     def test_a_search_with_words_is_not_read_as_a_phone(self, db):
-        models.create_contact(db, 'individual', 'Alice', phone='+27 82 123 4567')
+        models.create_contact(db, 'individual', 'Alice', phones=[('+27 82 123 4567', '')])
         assert models.list_contacts(db, search='Bob 0821234567')[1] == 0
 
     def test_accented_names_match_in_any_case(self, db):
@@ -989,7 +990,7 @@ class TestLookupKeys:
             with open('migrations/009_lookup_keys.sql', encoding='utf-8') as f:
                 db.executescript('DROP TABLE contact_lookup;' + f.read())
             db.execute("INSERT INTO contact_lookup SELECT id, 'E', NULL FROM contacts")
-            db.execute("DELETE FROM schema_version WHERE filename > '013'")
+            db.execute("DELETE FROM schema_version WHERE filename = '013_name_key.sql'")
             db.commit()
         again = create_app({**app.config})
         with again.app_context():
@@ -1075,7 +1076,8 @@ class TestSmallDataFaults:
     def test_a_group_of_duplicates_is_capped(self, db, monkeypatch):
         monkeypatch.setattr(models, 'MAX_DUPLICATE_GROUP_SIZE', 2)
         for _ in range(5):
-            models.create_contact(db, 'individual', 'Ann', email='a@x.com', phone='0821234567')
+            models.create_contact(db, 'individual', 'Ann', [('a@x.com', '')],
+                                  [('0821234567', '')])
         found = models.find_all_duplicates(db)
         assert {key: [len(g) for g in groups] for key, groups in found.items()} == {
             'name': [3], 'email': [3], 'phone': [3]}
@@ -1086,7 +1088,7 @@ class TestSmallDataFaults:
         db.execute("UPDATE contacts SET google_id = 'people/a'")
         db.execute('INSERT INTO sync_state (id, last_synced_at) VALUES (1, ?)', [later])
         db.commit()
-        models.update_contact(db, cid, 'individual', 'Ann B', None, None, None)
+        models.update_contact(db, cid, 'individual', 'Ann B', [], [], None)
         assert models.get_edited_at(db, cid) == later
 
     def test_an_imported_name_is_one_line(self, db):

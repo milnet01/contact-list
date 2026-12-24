@@ -32,14 +32,14 @@ class TestModel:
         with app.app_context():
             db = get_db()
             models.update_contact(db, long_contact, 'individual', LONG_NAME,
-                                  'new@x.com', None, LONG_NOTES)
+                                  [('new@x.com', '')], [], LONG_NOTES)
             assert models.get_contact(db, long_contact)['email'] == 'new@x.com'
 
     def test_a_changed_long_value_is_still_refused(self, app, long_contact):
         with app.app_context():
             with pytest.raises(ValueError, match='Name exceeds'):
                 models.update_contact(get_db(), long_contact, 'individual',
-                                      LONG_NAME + 'x', None, None, LONG_NOTES)
+                                      LONG_NAME + 'x', [], [], LONG_NOTES)
 
     def test_a_new_contact_gets_no_such_allowance(self, app):
         with app.app_context():

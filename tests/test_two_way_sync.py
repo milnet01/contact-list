@@ -208,7 +208,7 @@ def _make_dirty_edit(db, cid, when='2099-01-01T00:00:00Z'):
 
 class TestPushCreate:
     def test_local_only_contact_is_created_on_google(self, app, db, monkeypatch):
-        cid = models.create_contact(db, 'individual', 'New Nancy', 'nancy@x.com')
+        cid = models.create_contact(db, 'individual', 'New Nancy', [('nancy@x.com', '')])
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
         service = _FakeService()
         result = _run_sync(app, db, service, monkeypatch)
@@ -236,7 +236,7 @@ class TestRateLimitRetries:
 
     def test_every_api_call_requests_retries(self, app, db, monkeypatch):
         models.create_contact(db, 'individual', 'New Nancy')
-        cid = models.create_contact(db, 'individual', 'Linked Lee', 'lee@x.com')
+        cid = models.create_contact(db, 'individual', 'Linked Lee', [('lee@x.com', '')])
         _link(db, cid, 'people/lee')
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
         _make_dirty_edit(db, cid)
@@ -283,7 +283,7 @@ class TestTombstoneForAnEditedContact:
 
     def _sync_an_edited_contact(self, app, db, monkeypatch):
         """Returns (the contact's row after the sync, the service, the result)."""
-        cid = models.create_contact(db, 'individual', 'Linked Lee', 'lee@x.com')
+        cid = models.create_contact(db, 'individual', 'Linked Lee', [('lee@x.com', '')])
         _link(db, cid, 'people/lee')
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
         _make_dirty_edit(db, cid)
@@ -308,7 +308,7 @@ class TestTombstoneForAnEditedContact:
         assert service.updated == [] and 'people/lee' not in service.got
 
     def test_unedited_contact_is_still_deleted(self, app, db, monkeypatch):
-        cid = models.create_contact(db, 'individual', 'Linked Lee', 'lee@x.com')
+        cid = models.create_contact(db, 'individual', 'Linked Lee', [('lee@x.com', '')])
         _link(db, cid, 'people/lee')
         _make_dirty_edit(db, cid, when='2019-01-01T00:00:00Z')  # before that sync: not dirty
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
@@ -321,7 +321,7 @@ class TestTombstoneForAnEditedContact:
 
 class TestPushUpdate:
     def test_edited_linked_contact_is_updated(self, app, db, monkeypatch):
-        cid = models.create_contact(db, 'individual', 'Linked Lee', 'lee@x.com')
+        cid = models.create_contact(db, 'individual', 'Linked Lee', [('lee@x.com', '')])
         _link(db, cid, 'people/lee')
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
         _make_dirty_edit(db, cid)
@@ -340,7 +340,7 @@ class TestPushUpdate:
         assert body['etag'] == 'fresh-etag'  # carries the fresh get etag
 
     def test_multi_value_phone_preserved(self, app, db, monkeypatch):
-        cid = models.create_contact(db, 'individual', 'Multi Mo', phone='+1 202-555-0100')
+        cid = models.create_contact(db, 'individual', 'Multi Mo', phones=[('+1 202-555-0100', '')])
         _link(db, cid, 'people/mo')
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
         _make_dirty_edit(db, cid)
@@ -360,7 +360,7 @@ class TestPushUpdate:
 
 class TestConflictLWW:
     def _setup(self, db, google_update_time, local_edit_time):
-        cid = models.create_contact(db, 'individual', 'Connie', 'connie@x.com')
+        cid = models.create_contact(db, 'individual', 'Connie', [('connie@x.com', '')])
         _link(db, cid, 'people/connie')
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
         _make_dirty_edit(db, cid, local_edit_time)
@@ -400,7 +400,7 @@ class TestUpdateMetadata:
     """CL-0318: the edit time is asked for, and the contact source goes back."""
 
     def test_an_edit_reaches_google(self, app, db, monkeypatch):
-        cid = models.create_contact(db, 'individual', 'Linked Lee', 'lee@x.com')
+        cid = models.create_contact(db, 'individual', 'Linked Lee', [('lee@x.com', '')])
         _link(db, cid, 'people/lee')
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
         _make_dirty_edit(db, cid)
@@ -419,7 +419,7 @@ class TestUpdateMetadata:
 
 class TestMissingUpdateTime:
     def test_absent_update_time_counts_and_does_not_push(self, app, db, monkeypatch):
-        cid = models.create_contact(db, 'individual', 'Timeless Tom', 'tom@x.com')
+        cid = models.create_contact(db, 'individual', 'Timeless Tom', [('tom@x.com', '')])
         _link(db, cid, 'people/tom')
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
         _make_dirty_edit(db, cid)
@@ -491,7 +491,7 @@ class TestNoBaseline:
 
 class TestDirtyDefer:
     def test_pull_does_not_overwrite_a_dirty_local_edit(self, app, db, monkeypatch):
-        cid = models.create_contact(db, 'individual', 'Local Name', 'x@x.com')
+        cid = models.create_contact(db, 'individual', 'Local Name', [('x@x.com', '')])
         _link(db, cid, 'people/dd')
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
         _make_dirty_edit(db, cid, '2021-01-01T00:00:00Z')
@@ -592,9 +592,9 @@ class TestFieldClear:
 
     def _cleared_phone(self, db, google_phones):
         cid = models.create_contact(
-            db, 'individual', 'Clara', phone='+1 202-555-0100')
+            db, 'individual', 'Clara', phones=[('+1 202-555-0100', '')])
         _link(db, cid, 'people/clara')
-        models.update_contact(db, cid, 'individual', 'Clara', phone=None)
+        models.update_contact(db, cid, 'individual', 'Clara', phones=[])
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
         _make_dirty_edit(db, cid)
         return _FakeService(get_responses={'people/clara': {
@@ -635,9 +635,13 @@ class TestFieldClear:
         google = {'email': 'emailAddresses', 'phone': 'phoneNumbers', 'notes': 'biographies'}
         old = {'email': 'a@x.com', 'phone': '+1 202-555-0100', 'notes': 'one\ntwo'}[field]
         new = {'email': 'b@x.com', 'phone': '+1 202-555-0111', 'notes': 'three'}[field]
-        cid = models.create_contact(db, 'individual', 'Clara', **{field: old})
+
+        def wrapped(value: str) -> dict:
+            return {field: value} if field == 'notes' else {f'{field}s': [(value, '')]}
+
+        cid = models.create_contact(db, 'individual', 'Clara', **wrapped(old))
         _link(db, cid, 'people/clara')
-        models.update_contact(db, cid, 'individual', 'Clara', **{field: new})
+        models.update_contact(db, cid, 'individual', 'Clara', **wrapped(new))
         models.update_contact(db, cid, 'individual', 'Clara')
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
         _make_dirty_edit(db, cid)
@@ -649,7 +653,7 @@ class TestFieldClear:
 
     def test_a_value_google_brought_back_later_is_kept(self, app, db, monkeypatch):
         # What was replaced here is forgotten once Google's copy has come in.
-        cid = models.create_contact(db, 'individual', 'Clara', phone='+1 202-555-0100')
+        cid = models.create_contact(db, 'individual', 'Clara', phones=[('+1 202-555-0100', '')])
         _link(db, cid, 'people/clara')
         models.update_contact(db, cid, 'individual', 'Clara')
         db.execute("UPDATE contact_edits SET edited_at = '2019-01-01T00:00:00Z'")
@@ -782,7 +786,7 @@ def test_a_google_profile_does_not_stop_an_edit(app, db, monkeypatch):
     def entry(source: str, **value) -> dict:
         return {**value, 'metadata': {'source': {'type': source}}}
 
-    cid = models.create_contact(db, 'individual', 'Bea', 'new@x.com', notes='new',
+    cid = models.create_contact(db, 'individual', 'Bea', [('new@x.com', '')], notes='new',
                                 custom_fields=[('birthday', '1990-02-03')])
     _link(db, cid, 'people/bea')
     _set_prev_sync(db, '2020-01-01T00:00:00Z')
@@ -888,7 +892,7 @@ class TestAFailedPushIsRetried:
         }})
 
     def test_a_skipped_push_is_marked_pending(self, app, db, monkeypatch):
-        cid = models.create_contact(db, 'individual', 'Lee', 'lee@x.com')
+        cid = models.create_contact(db, 'individual', 'Lee', [('lee@x.com', '')])
         _link(db, cid, 'people/lee')
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
         _make_dirty_edit(db, cid, '2021-01-01T00:00:00Z')
@@ -900,7 +904,7 @@ class TestAFailedPushIsRetried:
         assert _pending(db) == {cid: '2020-01-01T00:00:00Z'}
 
     def test_the_retry_pushes_the_edit_once_it_works(self, app, db, monkeypatch):
-        cid = models.create_contact(db, 'individual', 'Lee', 'lee@x.com')
+        cid = models.create_contact(db, 'individual', 'Lee', [('lee@x.com', '')])
         _link(db, cid, 'people/lee')
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
         _make_dirty_edit(db, cid, '2021-01-01T00:00:00Z')
@@ -942,7 +946,7 @@ class TestBaselineAlwaysAdvances:
 
     def test_first_sync_with_a_refused_create_sets_the_baseline(
             self, app, db, monkeypatch):
-        models.create_contact(db, 'individual', 'Local', 'l@x.com')
+        models.create_contact(db, 'individual', 'Local', [('l@x.com', '')])
         service = self._create_refusing_service(RuntimeError('refused'))
         result = _run_sync(app, db, service, monkeypatch)
         assert result.skipped == 1
@@ -950,7 +954,7 @@ class TestBaselineAlwaysAdvances:
 
     def test_refused_create_with_an_existing_baseline_advances(
             self, app, db, monkeypatch):
-        models.create_contact(db, 'individual', 'Local', 'l@x.com')
+        models.create_contact(db, 'individual', 'Local', [('l@x.com', '')])
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
         service = self._create_refusing_service(RuntimeError('refused'))
         result = _run_sync(app, db, service, monkeypatch)
@@ -959,8 +963,8 @@ class TestBaselineAlwaysAdvances:
 
     def test_scope_refusal_during_creates_marks_dirty_linked_pending(
             self, app, db, monkeypatch):
-        models.create_contact(db, 'individual', 'Local', 'l@x.com')
-        cid = models.create_contact(db, 'individual', 'Lee', 'lee@x.com')
+        models.create_contact(db, 'individual', 'Local', [('l@x.com', '')])
+        cid = models.create_contact(db, 'individual', 'Lee', [('lee@x.com', '')])
         _link(db, cid, 'people/lee')
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
         _make_dirty_edit(db, cid, '2021-01-01T00:00:00Z')
@@ -972,7 +976,7 @@ class TestBaselineAlwaysAdvances:
 
     def test_scope_refusal_with_nothing_dirty_linked_advances(
             self, app, db, monkeypatch):
-        models.create_contact(db, 'individual', 'Local', 'l@x.com')
+        models.create_contact(db, 'individual', 'Local', [('l@x.com', '')])
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
         service = self._create_refusing_service(_Denied())
         result = _run_sync(app, db, service, monkeypatch)
@@ -980,7 +984,7 @@ class TestBaselineAlwaysAdvances:
         _assert_baseline_advanced(db)
 
     def test_a_clean_run_advances(self, app, db, monkeypatch):
-        cid = models.create_contact(db, 'individual', 'Lee', 'lee@x.com')
+        cid = models.create_contact(db, 'individual', 'Lee', [('lee@x.com', '')])
         _link(db, cid, 'people/lee')
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
         _make_dirty_edit(db, cid, '2021-01-01T00:00:00Z')
@@ -1009,8 +1013,8 @@ class TestPendingPushMarker:
     that did push are not dirty again next sync."""
 
     def _two_dirty(self, db) -> tuple[int, int]:
-        a = models.create_contact(db, 'individual', 'Ann', 'ann@x.com')
-        b = models.create_contact(db, 'individual', 'Bob', 'bob@x.com')
+        a = models.create_contact(db, 'individual', 'Ann', [('ann@x.com', '')])
+        b = models.create_contact(db, 'individual', 'Bob', [('bob@x.com', '')])
         _link(db, a, 'people/ann')
         _link(db, b, 'people/bob')
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
@@ -1046,7 +1050,7 @@ class TestPendingPushMarker:
         assert second.updated == 1                 # Bob's edit is retried and pushed
 
     def test_an_edit_google_gave_no_time_for_is_retried(self, app, db, monkeypatch):
-        cid = models.create_contact(db, 'individual', 'Lee', 'lee@x.com')
+        cid = models.create_contact(db, 'individual', 'Lee', [('lee@x.com', '')])
         _link(db, cid, 'people/lee')
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
         _make_dirty_edit(db, cid, '2021-01-01T00:00:00Z')
@@ -1059,7 +1063,7 @@ class TestPendingPushMarker:
         assert second.updated == 1 and len(service.updated) == 1
 
     def _timeless_lee(self, db):
-        cid = models.create_contact(db, 'individual', 'Lee', 'lee@x.com')
+        cid = models.create_contact(db, 'individual', 'Lee', [('lee@x.com', '')])
         _link(db, cid, 'people/lee')
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
         _make_dirty_edit(db, cid, '2021-01-01T00:00:00Z')
@@ -1149,7 +1153,7 @@ class TestEditDuringASync:
 
     def test_an_edit_saved_during_the_pull_is_pushed_next_sync(
             self, app, db, monkeypatch):
-        cid = models.create_contact(db, 'individual', 'Ann', 'ann@x.com')
+        cid = models.create_contact(db, 'individual', 'Ann', [('ann@x.com', '')])
         _link(db, cid, 'people/ann')
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
         _make_dirty_edit(db, cid, '2019-01-01T00:00:00Z')  # clean at Step 0
@@ -1173,7 +1177,7 @@ class TestEditDuringASync:
         # The push sent the contact as it was before the edit, so Google's copy
         # is stamped with the push time, in the edit's second. The next sync
         # must still push the edit, not count the push as a newer Google change.
-        cid = models.create_contact(db, 'individual', 'Ann', 'ann@x.com')
+        cid = models.create_contact(db, 'individual', 'Ann', [('ann@x.com', '')])
         _link(db, cid, 'people/ann')
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
         _make_dirty_edit(db, cid, '2021-01-01T00:00:00Z')
@@ -1198,7 +1202,7 @@ class TestEditDuringASync:
             self, app, db, monkeypatch):
         # Saved just after the last sync committed, in the same second. Google's
         # copy carries that sync's own push, a fraction of a second later.
-        cid = models.create_contact(db, 'individual', 'Ann', 'ann@x.com')
+        cid = models.create_contact(db, 'individual', 'Ann', [('ann@x.com', '')])
         _link(db, cid, 'people/ann')
         _set_prev_sync(db, '2021-01-01T00:00:00Z')
         _make_dirty_edit(db, cid, '2021-01-01T00:00:00Z')
@@ -1232,7 +1236,7 @@ class TestContactGoneFromGoogle:
         return _S()
 
     def _dirty_ann(self, db) -> int:
-        cid = models.create_contact(db, 'individual', 'Ann', 'ann@x.com')
+        cid = models.create_contact(db, 'individual', 'Ann', [('ann@x.com', '')])
         _link(db, cid, 'people/ann')
         _set_prev_sync(db, '2020-01-01T00:00:00Z')
         _make_dirty_edit(db, cid, '2021-01-01T00:00:00Z')

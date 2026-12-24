@@ -10,6 +10,10 @@
 </nav>
 {% endblock %}
 
+{% macro labelled_link(href, value, label) %}
+<dd><a href="{{ href }}">{{ value }}</a>{% if label %} <small>{{ label|show_label }}</small>{% endif %}</dd>
+{% endmacro %}
+
 {% block content %}
 
 <div class="detail-header">
@@ -36,20 +40,24 @@
 
 <div class="card">
     <dl>
-        {% if contact.email %}
+        {% if emails %}
         <dt>
             {{ icon('mail') }}
             Email
         </dt>
-        <dd><a href="mailto:{{ contact.email|urlencode|replace('%40', '@') }}">{{ contact.email }}</a></dd>
+        {% for value, label in emails %}
+        {{ labelled_link('mailto:' ~ value|urlencode|replace('%40', '@'), value, label) }}
+        {% endfor %}
         {% endif %}
 
-        {% if contact.phone %}
+        {% if phones %}
         <dt>
             {{ icon('phone') }}
             Phone
         </dt>
-        <dd><a href="tel:{{ contact.phone }}">{{ contact.phone }}</a></dd>
+        {% for value, label in phones %}
+        {{ labelled_link('tel:' ~ value, value, label) }}
+        {% endfor %}
         {% endif %}
 
         {% if contact.notes %}

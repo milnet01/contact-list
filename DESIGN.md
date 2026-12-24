@@ -254,13 +254,15 @@ CREATE TABLE contacts (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     type        TEXT    NOT NULL CHECK(type IN ('individual', 'company')),
     name        TEXT    NOT NULL,
-    email       TEXT,
-    phone       TEXT,
+    email       TEXT,                     -- the main one; the others are in 4.9
+    phone       TEXT,                     -- likewise
     notes       TEXT,
     google_id   TEXT    UNIQUE,          -- resourceName from People API, NULL if local-only
     etag        TEXT,                     -- Google sync etag for conflict detection
     created_at  TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
-    updated_at  TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+    updated_at  TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    email_label TEXT    NOT NULL DEFAULT '',
+    phone_label TEXT    NOT NULL DEFAULT ''
 );
 
 CREATE INDEX idx_contacts_type ON contacts(type);
@@ -475,6 +477,34 @@ needs. A new column of `contacts`, or a new table with a row per contact, must b
 there too. The table is in `migrations/018_trash.sql` and the rules are in
 `docs/specs/CL-0300-trash.md`.
 
+### 4.9 `contact_extras` Table (CL-0299)
+
+```sql
+CREATE TABLE contact_extras (
+    id          INTEGER PRIMARY KEY,
+    contact_id  INTEGER NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+    kind        TEXT    NOT NULL CHECK(kind IN ('email', 'phone')),
+    position    INTEGER NOT NULL,             -- 1, 2, ... after the main one
+    label       TEXT    NOT NULL DEFAULT '',
+    value       TEXT    NOT NULL,
+    match_key   TEXT,                         -- models.value_key; NULL until filled
+    at_google   INTEGER NOT NULL DEFAULT 0,   -- 1: Google's copy has held it
+    UNIQUE(contact_id, kind, position)
+);
+CREATE INDEX idx_extras_key ON contact_extras(kind, match_key);
+```
+
+A contact's emails and phones after its main ones. The main ones stay in `contacts`, so a
+contact with an extra always has a main one of that kind. `models.write_values` is the one
+writer of both. A phone's `match_key` depends on the region, as `phone_key` in 4.7 does, and
+`models.rebuild_phone_keys` covers it too. `models.backfill_extra_keys` fills a missing key at
+startup.
+
+A label is stored as Google spells it (`models.LABELS`), or is the user's own text. A contact
+takes `models.MAX_EXTRAS` extras of each kind, and a label `models.MAX_LABEL_LEN` characters;
+what Google sends, or a contact already holds, may exceed both. The rules are in
+`docs/specs/CL-0299-several-phones-emails.md`.
+
 ---
 
 ## 5. Architecture
@@ -539,7 +569,7 @@ is escaped for the format it is written into, at the point it is written.
 |--------|------|
 | HTML | Jinja2 autoescaping (§6.1's XSS row). |
 | CSV export | Every contact-data field passes `_csv_safe` (`routes/import_export.py`): a leading `=`, `@`, tab or CR gets a `'` prefix, and so does a leading `+` or `-` unless the rest is number- or phone-shaped. This stops a spreadsheet running the field as a formula. Every field is also quoted, so a spreadsheet that splits on `;` still sees one cell per field. |
-| vCard export | Every text property value passes `vcard._escape` (backslash, comma, semicolon and line breaks, CR included, so a value cannot start a new property or card). A `BDAY` value is written only when it matches the app's birthday format, which is digits and hyphens. Parameter values come only from names that passed `valid_field_name`, a whole-string match, so a name cannot carry a line break. |
+| vCard export | Every text property value passes `vcard._escape` (backslash, comma, semicolon and line breaks, CR included, so a value cannot start a new property or card). A `BDAY` value is written only when it matches the app's birthday format, which is digits and hyphens. Parameter values come only from the fixed `TYPE` words or from names that passed `valid_field_name`, a whole-string match, so a name cannot carry a line break. The label of an email or phone is the user's own text, so it goes in an escaped `X-ABLabel` value, never in a parameter. |
 | Calendar export | The name, the only contact text in it, passes `vcard._escape`: iCalendar text has the same rules (`ics.py`). |
 | A new export format | Its escaping ships in the same change as the format, with a test that writes a hostile value and reads it back as data. |
 | HTTP headers | No contact data in a header. Download filenames are fixed strings. |
@@ -684,7 +714,7 @@ one JSON route, `/contacts/names`, is a helper for `static/app.js`.
 
 | Param | Description |
 |-------|-------------|
-| `q` | Search term (matches name, email, phone, notes, and custom-field values); cut to `routes/contacts.py`'s `_MAX_SEARCH_LEN` |
+| `q` | Search term (matches name, every email and phone, notes, and custom-field values); cut to `routes/contacts.py`'s `_MAX_SEARCH_LEN` |
 | `type` | Filter by `individual` or `company` |
 | `letter` | Filter by first letter (A-Z or `#` for non-alpha) |
 | `tag` | Filter by tag (repeatable; matches contacts carrying **all** given tags) |

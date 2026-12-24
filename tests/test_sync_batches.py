@@ -22,7 +22,7 @@ from tests.test_two_way_sync import (
 
 
 def _create(db, count: int) -> list[int]:
-    return [models.create_contact(db, 'individual', f'New {i}', f'n{i}@x.com')
+    return [models.create_contact(db, 'individual', f'New {i}', [(f'n{i}@x.com', '')])
             for i in range(count)]
 
 
@@ -30,7 +30,7 @@ def _edited(db, count: int, **fields) -> tuple[list[int], dict]:
     """Linked contacts edited here, and Google's unchanged copies of them."""
     ids, copies = [], {}
     for i in range(count):
-        cid = models.create_contact(db, 'individual', f'Old {i}', f'o{i}@x.com', **fields)
+        cid = models.create_contact(db, 'individual', f'Old {i}', [(f'o{i}@x.com', '')], **fields)
         name = f'people/o{i}'
         _link(db, cid, name)
         copies[name] = _person(name, '2019-06-01T00:00:00Z', f'Old {i}')
@@ -233,7 +233,7 @@ class TestLinksGoToTheRightContact:
 def test_contacts_writing_different_fields_do_not_share_a_call(app, db, monkeypatch):
     """A shared call would clear the notes of the contact that has none here."""
     _ids, copies = _edited(db, 2)
-    models.update_contact(db, _ids[0], 'individual', 'Old 0', 'o0@x.com', notes='hello')
+    models.update_contact(db, _ids[0], 'individual', 'Old 0', [('o0@x.com', '')], notes='hello')
     _make_dirty_edit(db, _ids[0], '2021-01-01T00:00:00Z')
     service = _FakeService(get_responses=copies)
     assert _run_sync(app, db, service, monkeypatch).updated == 2

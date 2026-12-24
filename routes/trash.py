@@ -15,6 +15,7 @@ import photos
 from db import get_db
 from models import (
     TRASH_DAYS,
+    contact_values,
     count_trash,
     delete_trashed,
     empty_trash,
@@ -78,7 +79,8 @@ def trash_restore() -> ResponseReturnValue:
     if restored:
         text = f'Restored {contacts_text(len(restored))}.'
         contacts = [c for c in (get_contact(db, i) for i in restored) if c]
-        if any(find_duplicates(db, c['name'], c['phone'], c['id']) for c in contacts):
+        if any(find_duplicates(db, c['name'], [p for p, _ in contact_values(db, c['id'], 'phone')],
+                               c['id']) for c in contacts):
             text += ' Some may now be here twice: see Duplicates.'
         flash(text, 'success')
     if already_here:

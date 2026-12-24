@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import io
 import itertools
+import json
 import re
 import sqlite3
 from collections.abc import Iterable, Iterator
@@ -35,7 +36,9 @@ from config import VALID_CONTACT_TYPES, Config, megabytes_text
 from db import get_db
 from models import (
     MAX_CUSTOM_FIELDS,
+    MAX_EXTRAS,
     MAX_IMPORTED_LEN,
+    MAX_LABEL_LEN,
     MAX_NAME_LEN,
     MAX_TAGS,
     add_imported_tags,
@@ -47,6 +50,7 @@ from models import (
     import_contact,
     import_transaction,
     last_contact_id,
+    most_extras,
     sanitize_field_name,
     save_import_profile,
     unix_lines,
@@ -81,15 +85,28 @@ def export() -> ResponseReturnValue:
             buf.truncate()
             return chunk
 
-        writer.writerow(['Name', 'Type', 'Email', 'Phone', 'Notes', 'Created', 'Updated', 'Tags'])
+        db = get_db()
+        # One snapshot for both reads: a contact given another phone meanwhile
+        # would have more columns than the header.
+        db.execute('BEGIN')
+        most = most_extras(db, filters)
+        writer.writerow([
+            'Name', 'Type', 'Email', 'Phone', 'Notes', 'Created', 'Updated', 'Tags',
+            *(f'{kind.capitalize()} {n + 2}' for kind in most for n in range(most[kind]))])
         yield take()
-        for c in export_contacts(get_db(), filters):
+        for c in export_contacts(db, filters):
+            extras: dict[str, list[str]] = {kind: [] for kind in most}
+            for kind, _, value in json.loads(c['extras']):
+                extras[kind].append(value)
             writer.writerow([
                 _csv_safe(c['name']), _csv_safe(c['type']), _csv_safe(c['email']),
                 _csv_safe(c['phone']), _csv_safe(c['notes']),
                 c['created_at'], c['updated_at'], _csv_safe(c['tags']),
+                *(_csv_safe(value) for kind in most for value in
+                  extras[kind] + [''] * (most[kind] - len(extras[kind]))),
             ])
             yield take()
+        db.rollback()       # end the snapshot; nothing was written
 
     return Response(
         stream_with_context(rows()),
@@ -158,35 +175,37 @@ def _read_csv(text: str) -> tuple[list[str], list[list[str]]] | None:
 
 def _as_the_form_stores(key: str, value: str) -> str | None:
     """An email or phone as the contact form would store it, or None when the
-    form would refuse it. ``key`` is 'email' or 'phone'."""
-    core = {'email': None, 'phone': None, key: value}
-    checked, errors = validate_core_fields(
-        'individual', 'any name', core['email'], core['phone'], None)
-    return None if errors else checked[key]
+    form would refuse it. ``key`` is 'emails' or 'phones'."""
+    emails, phones = ([(value, '')] if key == kind else [] for kind in ('emails', 'phones'))
+    checked, errors = validate_core_fields('individual', 'any name', emails, phones, None)
+    return None if errors else checked[key][0][0]
 
 
 def _check_email_phone(
     fields: dict, custom_fields: list[tuple[str, str]],
 ) -> tuple[dict, list[tuple[str, str]], list[tuple[str, str]]]:
-    """Hold an imported email and phone to the contact form's rules: a phone is
+    """Hold the imported emails and phones to the contact form's rules: a phone is
     formatted, and a value the form refuses moves to the row's next free
-    'Email 2' or 'Phone 2' field. Kept as the email or phone, it would block
+    'Email 2' or 'Phone 2' field. Kept as an email or phone, it would block
     every later edit of the contact (CL-0147). Returns (fields, custom_fields,
     moved), ``moved`` being the (label, value) pairs also put first in
     custom_fields, so that the field limit drops them last."""
     fields = dict(fields)
     moved: list[tuple[str, str]] = []
     used = {label.lower() for label, _ in custom_fields}
-    for key, kind in (('email', 'Email'), ('phone', 'Phone')):
-        value = fields[key]
-        if not value:
-            continue
-        fields[key] = _as_the_form_stores(key, value)
-        if fields[key] is None:
-            n = 2
+    for key, kind in (('emails', 'Email'), ('phones', 'Phone')):
+        kept: list[tuple[str, str]] = []
+        n = 2
+        for value, label in fields[key]:
+            stored = _as_the_form_stores(key, value)
+            if stored is not None:
+                kept.append((stored, label))
+                continue
             while f'{kind} {n}'.lower() in used:
                 n += 1
+            used.add(f'{kind} {n}'.lower())
             moved.append((f'{kind} {n}', value))
+        fields[key] = kept
     return fields, moved + custom_fields, moved
 
 
@@ -224,9 +243,12 @@ def _shorten(
         cut.append(f'{label} was too long and was cut to {cap} characters.')
         return value[:cap]
 
-    fields = {**fields, 'name': fit('Name', fields['name'], MAX_NAME_LEN)}
-    for key in ('notes', 'email', 'phone'):
-        fields[key] = fit(key.capitalize(), fields[key] or '', MAX_IMPORTED_LEN) or None
+    fields = {**fields, 'name': fit('Name', fields['name'], MAX_NAME_LEN),
+              'notes': fit('Notes', fields['notes'] or '', MAX_IMPORTED_LEN) or None}
+    for key, kind in (('emails', 'Email'), ('phones', 'Phone')):
+        fields[key] = [(fit(kind, value, MAX_IMPORTED_LEN),
+                        fit(f'The label of "{value[:40]}"', label, MAX_LABEL_LEN))
+                       for value, label in fields[key]]
     return fields, [(label, fit(f'"{label}"', value, MAX_IMPORTED_LEN))
                     for label, value in custom_fields], cut
 
@@ -242,9 +264,9 @@ def _import_rows(
     """Run ``import_contact`` over (fields, custom_fields) rows, for both import
     paths. A row it refuses (ValueError) counts as ``refused`` and gets a warning
     naming it, so the summary never reads as an unqualified success. Custom
-    fields that would take a contact past ``MAX_CUSTOM_FIELDS``, and tags past
-    ``MAX_TAGS``, are dropped, and an email or phone the form would refuse is
-    moved (_check_email_phone), each with a warning naming the row.
+    fields that would take a contact past ``MAX_CUSTOM_FIELDS``, emails and phones past
+    ``MAX_EXTRAS``, and tags past ``MAX_TAGS``, are dropped, and an email or phone the
+    form would refuse is moved (_check_email_phone), each with a warning naming the row.
 
     Returns the keyword arguments the summary page takes, minus ``skipped``:
     the caller adds the rows it dropped before this point.
@@ -271,8 +293,9 @@ def _import_rows(
                 warnings.extend(f'{name[:40]}: {text}' for text in _moved_warnings(db, cid, moved))
                 if dropped:
                     warnings.append(
-                        f'{name[:40]}: {dropped} custom field(s) past '
-                        f'the limit of {MAX_CUSTOM_FIELDS} were dropped.')
+                        f'{name[:40]}: {dropped} value(s) past the limit of '
+                        f'{MAX_CUSTOM_FIELDS} custom fields, or of {MAX_EXTRAS + 1} emails or '
+                        'phones, were dropped.')
                 lost_tags = add_imported_tags(db, cid, fields['tags'])
                 if lost_tags:
                     warnings.append(
@@ -333,8 +356,8 @@ def _import_vcard_text(text: str) -> ResponseReturnValue:
                 continue
             cfs.append((importer.unique_label(clean, used), value))
         fields = {
-            'type': card['type'], 'name': card['name'], 'email': card['email'],
-            'phone': card['phone'], 'notes': card['notes'],
+            'type': card['type'], 'name': card['name'], 'emails': card['emails'],
+            'phones': card['phones'], 'notes': card['notes'],
             'tags': ', '.join(card['tags']),
         }
         rows.append((fields, cfs))
