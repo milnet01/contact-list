@@ -158,7 +158,9 @@ the region, have the same key; two emails when they are equal in lower case. Thi
    follow in Google's order. Labels are Google's. Each gets `at_google = 1`.
 2. An extra here that Google lacks goes if its `at_google` is 1: it was removed there. If it is
    0, Google has never had it. It stays, last, and the contact is marked with
-   `mark_sync_pending(db, contact_id, started)`, so the next sync sends it.
+   `mark_sync_pending(db, contact_id, started)`, so the next sync sends it. `started` is this
+   sync's start, passed to `_upsert_person`. Where Google wins a conflict, `_resolve_update`
+   clears the old mark before it applies Google's copy, not after, or it would remove this one.
 
 Which value is the main one is this app's own choice and is not sent as such.
 
@@ -173,11 +175,11 @@ Which value is the main one is this app's own choice and is not sent as such.
 Then each unused live entry stays, after ours, unless its value is in `replaced_values`: the
 user removed that one. One in neither place was added at Google and is not here yet. A field is
 written only when the result differs from the live list. A push that Google accepts sets
-`at_google = 1` on what it sent.
+`at_google = 1` on each value it matched or sent.
 
-**A lost create:** `_identity` uses the single value as today, and a sorted list when an entry
-has several. Google may answer in another order, and a `creates_sent` row from before the
-upgrade still matches.
+**A lost create:** for emails and phones only, `_identity` uses the single value as today, and a
+sorted list when there are several. Google may answer in another order, and a `creates_sent`
+row from before the upgrade still matches.
 
 ## 5. Invariants
 
@@ -202,8 +204,9 @@ upgrade still matches.
   *Test:* the new tests, with `displayName` and `metadata` on the live entries, and a live phone
   written `082-123-4567`.
   *Breaks when:* entries are rebuilt from the values here.
-- **INV-5** — A second sync with no change on either side sends nothing.
-  *Test:* the new tests count `batchUpdateContacts` calls after each INV-2 and INV-3 case.
+- **INV-5** — Once Google has every extra here, a sync with no change on either side sends nothing.
+  *Test:* the new tests count `batchUpdateContacts` calls after each INV-2 and INV-3 case, once
+  its kept extra has been sent.
   *Breaks when:* a pull marks a contact edited, or a pending mark is never cleared.
 - **INV-6** — The migration keeps every value: each moved field is an extra with the same value,
   and every other custom field is unchanged.
@@ -287,10 +290,11 @@ Each changes in the commit that builds this:
 - **Two-way sync spec:** §6 and §6.1 (match by key, not entry 0; every email and phone is managed),
   INV-2 and INV-8 annotated, and its position-based test.
 - **Import-merge spec:** §2.3, §2.5, §3.1, §3.2 and the merge section (extras are values, not
-  custom fields). INV-1 and INV-2 stand.
+  custom fields). INV-1 stands. INV-2's round trip stands, but an extra is now a second `EMAIL` or
+  `TEL`, which it forbids.
 - **CL-0300 spec:** §4.1 and §4.2 (`data` and the table).
 - **CL-0301 spec:** §4.5 step 3 (`backfill_extra_keys`).
-- **DESIGN.md:** §4 (the table, the columns), §6 (the field mapping), the limits.
+- **DESIGN.md:** §4 (the table, the columns), §8.2 (the field mapping), the limits.
 - **README.md:** Features, and what a sync does.
 - **CHANGELOG.md.**
 
